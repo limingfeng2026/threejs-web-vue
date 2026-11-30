@@ -109,6 +109,11 @@
   // 背景色：直接给 scene.background（不透明），昼夜切换同步 lerp；容器 CSS 底色只在加载期可见
   const DAY_BG_COLOR = 0xc7ffff
   const NIGHT_BG_COLOR = 0x071018
+  // 外扩底板：比模型大一圈的地面，楼体不再像浮在背景里；颜色同属冷青系，昼夜跟着 lerp
+  const DAY_GROUND_COLOR = 0x14343f
+  const NIGHT_GROUND_COLOR = 0x0b1e28   // 比夜色背景亮一档，夜里仍能看出楼体脚下有地面
+  const GROUND_SCALE = 3        // 底板长宽 = 模型包围盒的 3 倍
+  const GROUND_Y_OFFSET = 0.6   // 沉到模型最低点下方一点，避开模型自带地砖的 z-fighting
   const SPRITE_LABEL_SCALE = 0.055   // 世界尺寸系数：13px 卡片 × 0.055 ≈ 原来的 30px × 0.03
   // HTML-in-Canvas 探测：只有 WebGL 上下文带 texElementImage2D 时，three 才能把真实 DOM 传成纹理
   // （Chrome 需在 chrome://flags/#canvas-draw-element 打开；没开就老老实实走 foreignObject 位图）
@@ -256,6 +261,7 @@
         closeDelay: 3000, // 门关闭延迟时间，单位为毫秒
         personMan: null,
         personWoman: null,
+        groundMesh: null, // 比模型大一圈的底板，昼夜切换时跟着变色
         cameraOffset: { x: 0, y: 18, z: -16 }, // 相机偏移量
         cameraTargetOffset: { x: 0, y: 10, z: 30 }, // 相机目标点
         // 新增漫游相机相关属性
@@ -458,6 +464,7 @@
           hemiGroundC: hemi ? hemi.groundColor.clone() : new THREE.Color(DAY_LIGHT.hemiGround),
           hemiI: hemi ? hemi.intensity : 0,
           bgC: scene.background && scene.background.isColor ? scene.background.clone() : new THREE.Color(DAY_BG_COLOR),
+          groundC: this.groundMesh ? this.groundMesh.material.color.clone() : new THREE.Color(DAY_GROUND_COLOR),
           bloomI: bloom ? bloom.strength : 0,
         }
         // 目标值全部走常量：白天 = 初始化那套，晚上 = NIGHT_LIGHT，避免两处写死后切回来走样
@@ -473,6 +480,7 @@
               hemiGroundC: new THREE.Color(NIGHT_LIGHT.hemiGround),
               hemiI: NIGHT_LIGHT.hemiIntensity,
               bgC: new THREE.Color(NIGHT_BG_COLOR),
+              groundC: new THREE.Color(NIGHT_GROUND_COLOR),
               bloomI: 0.55,                          // 只让真正的亮面（标签、屏幕、窗外）晕光
             }
           : {
@@ -486,6 +494,7 @@
               hemiGroundC: new THREE.Color(DAY_LIGHT.hemiGround),
               hemiI: DAY_LIGHT.hemiIntensity,
               bgC: new THREE.Color(DAY_BG_COLOR),
+              groundC: new THREE.Color(DAY_GROUND_COLOR),
               bloomI: 0,
             }
         // 泛光只在夜里参与渲染，白天整条 pass 跳过，保证白天的像素与原来一致
@@ -529,6 +538,10 @@
             // 背景色跟着一起过渡，和灯光同一时刻到位
             if (scene.background && scene.background.isColor) {
               scene.background.copy(from.bgC).lerp(to.bgC, t)
+            }
+            // 外扩底板同步过渡，不然夜里灯都暗了底板还亮着一块
+            if (this.groundMesh) {
+              this.groundMesh.material.color.copy(from.groundC).lerp(to.groundC, t)
             }
           })
           // 位图 sprite 不能靠 CSS 过渡，灯光过渡结束时统一重建一次昼夜配色
@@ -595,6 +608,30 @@
           enabled: true,
           min: { x: modelBox.min.x - panPadding, z: modelBox.min.z - panPadding },
           max: { x: modelBox.max.x + panPadding, z: modelBox.max.z + panPadding },
+        }
+
+        // 外扩底板：以模型包围盒中心为中心，铺一张比楼体大 3 倍的平面
+        // 俯视/漫游拉远时不会再看到楼体悬在纯背景上，边缘也不会有"地基被切掉"的缺口
+        {
+          const sizeX = (modelBox.max.x - modelBox.min.x) * GROUND_SCALE
+          const sizeZ = (modelBox.max.z - modelBox.min.z) * GROUND_SCALE
+          const groundGeo = new THREE.PlaneGeometry(sizeX, sizeZ)
+          const groundMat = new THREE.MeshStandardMaterial({
+            color: DAY_GROUND_COLOR,
+            roughness: 0.92,
+            metalness: 0.06,
+          })
+          const ground = new THREE.Mesh(groundGeo, groundMat)
+          ground.rotation.x = -Math.PI / 2
+          ground.position.set(
+            (modelBox.min.x + modelBox.max.x) / 2,
+            modelBox.min.y - GROUND_Y_OFFSET,
+            (modelBox.min.z + modelBox.max.z) / 2,
+          )
+          ground.receiveShadow = true   // 白天楼体的投影落在底板上
+          ground.name = 'acs_ground'
+          scene.add(ground)
+          this.groundMesh = markRaw(ground)
         }
         // 阴影：家具/隔断把影子投到地砖上，地砖自己接收；玻璃这类透明材质只接收不投射，避免出现黑块
         model.traverse((obj) => {
@@ -763,6 +800,7 @@
         window.removeEventListener('resize', this.resizeView)
         this.personMan = null
         this.personWoman = null
+        this.groundMesh = null
         this.activeDoorIndex = []
         this.actions = {}
         if (this.closeTimer) clearTimeout(this.closeTimer)
