@@ -111,13 +111,14 @@
   const NIGHT_BG_COLOR = 0x071018
   // 外扩底板：比模型大一圈的地面，楼体不再像浮在背景里；颜色同属冷青系，昼夜跟着 lerp
   const DAY_GROUND_COLOR = 0x14343f
-  const NIGHT_GROUND_COLOR = 0x0b1e28   // 比夜色背景亮一档，夜里仍能看出楼体脚下有地面
+  const NIGHT_GROUND_COLOR = 0x17333f   // 比夜色背景亮一档，夜里蜂巢的孔不会黑成一个洞
   // 底板蜂窝网格：青色线格 + 向外扩散的扫描波纹，昼夜只改亮度和透明度
-  const GROUND_GRID_COLOR_DAY = 0x54e0ff
-  const GROUND_GRID_COLOR_NIGHT = 0x7bf0ff
-  const GROUND_GRID_OPACITY_DAY = 0.2
-  const GROUND_GRID_OPACITY_NIGHT = 0.33
+  const GROUND_GRID_COLOR_DAY = 0x6ce8ff
+  const GROUND_GRID_COLOR_NIGHT = 0x9efeff
+  const GROUND_GRID_OPACITY_DAY = 0.28
+  const GROUND_GRID_OPACITY_NIGHT = 0.6
   const GROUND_GRID_SCALE = 16          // 单个六边形的半径（世界单位），越小越密
+  const GROUND_GRID_LINE_WIDTH = 0.95   // 格线宽度（世界单位），太细会因抗锯齿显出暗缝
   const GROUND_SCALE = 3        // 底板长宽 = 模型包围盒的 3 倍
   const GROUND_Y_OFFSET = 0.6   // 沉到模型最低点下方一点，避开模型自带地砖的 z-fighting
   const SPRITE_LABEL_SCALE = 0.055   // 世界尺寸系数：13px 卡片 × 0.055 ≈ 原来的 30px × 0.03
@@ -472,6 +473,7 @@
           hemiI: hemi ? hemi.intensity : 0,
           bgC: scene.background && scene.background.isColor ? scene.background.clone() : new THREE.Color(DAY_BG_COLOR),
           groundC: this.groundMesh ? this.groundMesh.material.color.clone() : new THREE.Color(DAY_GROUND_COLOR),
+          groundEI: this.groundMesh ? this.groundMesh.material.emissiveIntensity : 0.15,
           gridC: this.groundGrid ? this.groundGrid.material.uniforms.uColor.value.clone() : new THREE.Color(GROUND_GRID_COLOR_DAY),
           gridO: this.groundGrid ? this.groundGrid.material.uniforms.uOpacity.value : GROUND_GRID_OPACITY_DAY,
           bloomI: bloom ? bloom.strength : 0,
@@ -490,6 +492,7 @@
               hemiI: NIGHT_LIGHT.hemiIntensity,
               bgC: new THREE.Color(NIGHT_BG_COLOR),
               groundC: new THREE.Color(NIGHT_GROUND_COLOR),
+              groundEI: 0.7,
               gridC: new THREE.Color(GROUND_GRID_COLOR_NIGHT),
               gridO: GROUND_GRID_OPACITY_NIGHT,
               bloomI: 0.55,                          // 只让真正的亮面（标签、屏幕、窗外）晕光
@@ -506,6 +509,7 @@
               hemiI: DAY_LIGHT.hemiIntensity,
               bgC: new THREE.Color(DAY_BG_COLOR),
               groundC: new THREE.Color(DAY_GROUND_COLOR),
+              groundEI: 0.15,
               gridC: new THREE.Color(GROUND_GRID_COLOR_DAY),
               gridO: GROUND_GRID_OPACITY_DAY,
               bloomI: 0,
@@ -555,6 +559,7 @@
             // 外扩底板同步过渡，不然夜里灯都暗了底板还亮着一块
             if (this.groundMesh) {
               this.groundMesh.material.color.copy(from.groundC).lerp(to.groundC, t)
+              this.groundMesh.material.emissiveIntensity = from.groundEI + (to.groundEI - from.groundEI) * t
             }
             // 蜂窝网格跟着昼夜换亮度和透明度
             if (this.groundGrid) {
@@ -639,6 +644,8 @@
             color: DAY_GROUND_COLOR,
             roughness: 0.92,
             metalness: 0.06,
+            emissive: new THREE.Color(0x08222b),   // 自发光打底：夜里没灯照也留一层青底，蜂巢的孔不会黑成洞
+            emissiveIntensity: 0.15,
           })
           const ground = new THREE.Mesh(groundGeo, groundMat)
           ground.rotation.x = -Math.PI / 2
@@ -654,7 +661,9 @@
 
           // 蜂窝网格层：单独一张透明平面叠在底板上方，用 shader 画六边形线格
           // 拆成独立一层是为了不动底板的 MeshStandardMaterial —— 那个还得老老实实收阴影
-          const gridGeo = new THREE.PlaneGeometry(sizeX, sizeZ)
+          // 网格层不用铺满整块底板：2.1 倍足够盖住可视范围，又少一半的像素量，
+          // 软件渲染（swiftshader）时全屏透明大平面很容易把 WebGL 上下文撑丢
+          const gridGeo = new THREE.PlaneGeometry(sizeX * 0.7, sizeZ * 0.7)
           const cx = (modelBox.min.x + modelBox.max.x) / 2
           const cz = (modelBox.min.z + modelBox.max.z) / 2
           // 网格从楼体附近开始淡出、越往外越实：不然楼内缝隙里也会透出蜂窝，看着像地上贴了墙纸
@@ -662,6 +671,9 @@
           const gridMat = new THREE.ShaderMaterial({
             transparent: true,
             depthWrite: false,
+            // 加法混合：线是往底板上"叠光"，不是盖一层半透明色。
+            // 之前用默认 alpha 混合，扫光再怎么调也只能逼近底板亮度，永远亮不起来
+            blending: THREE.AdditiveBlending,
             uniforms: {
               uColor: { value: new THREE.Color(GROUND_GRID_COLOR_DAY) },
               uScale: { value: GROUND_GRID_SCALE },
@@ -670,6 +682,7 @@
               uCenter: { value: new THREE.Vector2(cx, cz) },
               uInner: { value: radius * 0.95 },
               uOuter: { value: radius * 1.75 },
+              uLineWidth: { value: GROUND_GRID_LINE_WIDTH },
             },
             vertexShader: `
               varying vec2 vXZ;
@@ -689,6 +702,7 @@
               uniform vec2 uCenter;
               uniform float uInner;
               uniform float uOuter;
+              uniform float uLineWidth;
 
               const vec2 R = vec2(1.0, 1.7320508);
 
@@ -696,32 +710,44 @@
                 p = abs(p);
                 return max(dot(p, R * 0.5), p.x);
               }
-              // 双格点法找最近的六边形中心，gv 是相对中心的局部坐标
-              vec4 hexCoords(vec2 uv) {
-                vec2 h = R * 0.5;
-                vec2 a = mod(uv, R) - h;
-                vec2 b = mod(uv - h, R) - h;
-                vec2 gv = dot(a, a) < dot(b, b) ? a : b;
-                float y = 0.5 - hexDist(gv);   // 0 恰好在六边形边界上
-                vec2 id = uv - gv;
-                return vec4(y, id.x, id.y, 0.0);
-              }
 
               void main() {
                 vec2 uv = vXZ / uScale;
-                vec4 hc = hexCoords(uv);
-                float aa = fwidth(hc.x) * 1.6;
-                float line = 1.0 - smoothstep(0.0, aa, hc.x);
-                // 从楼体中心向外扩散的环形波纹，扫过时把网格点亮
-                float wave = sin(length(vXZ) * 0.02 - uTime * 0.9);
-                float glow = smoothstep(0.72, 1.0, wave);
-                // 每个格子自己的微亮频率，让整片网格不是铁板一块
-                float twinkle = 0.5 + 0.5 * sin(hc.y * 2.7 + hc.z * 2.3 + uTime * 1.4);
+                vec2 h = R * 0.5;
+                vec2 a = mod(uv, R) - h;
+                vec2 b = mod(uv - h, R) - h;
+                vec2 gv = dot(a, a) < dot(b, b) ? a : b;   // 离得最近的那个格心
+                vec2 id = uv - gv;
+
+                float d = hexDist(gv);                      // 0 = 格心，0.5 = 格边
+                float aa = max(fwidth(d), 1e-4) * 1.2;
+                float w = uLineWidth / uScale;              // 世界单位线宽换算进格子坐标
+
+                // 线贴着 d→0.5 的格边画：相邻两个格各自算出同一位置的线，天然重合，不留暗缝
+                float line = smoothstep(0.5 - w - aa, 0.5 - w + aa, d);
+                // 线内侧一圈柔光：把线和格内之间的硬过渡糊开，否则看着像给格子描了道黑边
+                float halo = smoothstep(0.5 - w * 3.2, 0.5 - w, d) * 0.22;
+
+                // 由楼体中心向外扩散的扫光：只在蜂窝线上亮，格内留空不亮
+                float phase = length(vXZ - uCenter) * 0.03 - uTime * 1.4;
+                float band = smoothstep(0.5, 1.0, sin(phase));
+                band = band * band * band;        // 收窄成一条锐利的波带，不再糊成一整片
+
+                // 波峰附近线本身再加宽一点点，视觉上更"厚"、更抢眼
+                float wBoost = w * (1.0 + band * 0.8);
+                float lineHot = smoothstep(0.5 - wBoost - aa, 0.5 - wBoost + aa, d);
+
+                // 颜色往纯白推并超亮（HDR），加法混合下波峰会真的烧起来，夜间 bloom 才抓得住
+                vec3 col = mix(uColor, vec3(1.6, 1.7, 1.8), band);
+                col = mix(col, vec3(2.6, 2.7, 2.8), band * band);
+                col *= 1.0 + band * 1.6;
+
+                // alpha 只由"线"决定：格内（1-line）不参与，扫光扫过空白处不留光斑
+                float alpha = (line * (1.0 - band) + lineHot * band + halo * 0.5) * uOpacity;
+
                 // 距离掩码：楼体附近淡出，向外逐步变实
                 float fade = smoothstep(uInner, uOuter, length(vXZ - uCenter));
-                vec3 col = uColor * (1.0 + glow * 0.6 + twinkle * 0.18);
-                float alpha = (line * 0.8 + glow * 0.22 * (1.0 - line) + twinkle * 0.05) * uOpacity * fade;
-                gl_FragColor = vec4(col, min(alpha, 1.0));
+                gl_FragColor = vec4(col, min(alpha * fade, 1.0));
               }
             `,
           })
