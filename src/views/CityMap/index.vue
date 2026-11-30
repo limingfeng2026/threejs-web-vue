@@ -256,39 +256,83 @@ const buildPillar = (color) => {
   mesh.userData.pillarMat = mat
   return mesh
 }
-// 底部光波：一圈平铺在地面的环形波，向外扩散并淡出，循环播放
-const buildRipple = (color) => {
-  const geo = new THREE.RingGeometry(0.055, 0.085, 40)
-  const mat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(color),
+// 底部光波：10 个景点 × 2 道波 = 20 个环，全部并进一个 InstancedMesh。
+// 扩散、淡出、错相都由 shader 按 uTime 算：1 次 draw call、1 份材质、0 个 TWEEN。
+const RIPPLE_CFG = { dur: 2.6, from: 0.07, to: 5.5, alpha: 0.62 }
+const rippleBaseGeo = new THREE.PlaneGeometry(1, 1)
+rippleBaseGeo.rotateX(-Math.PI / 2) // 平铺到地面，uv 里直接就是平面坐标
+const poiRippleSpots = [] // {x, z, color}：先收点，全部收完再一次性建实例
+let poiRippleMat = null
+
+const buildRippleBatch = () => {
+  const count = poiRippleSpots.length * 2 // 每个点两条，相位错开半轮
+  if (!count) return null
+  const geo = rippleBaseGeo.clone()
+  const colors = new Float32Array(count * 3)
+  const phases = new Float32Array(count)
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 } },
     transparent: true,
-    opacity: 0.5,
     depthWrite: false,
-    side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
-    fog: false,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      attribute vec3 aColor;
+      attribute float aPhase;
+      varying vec2 vUv;
+      varying vec3 vColor;
+      varying float vPhase;
+      void main() {
+        vUv = uv;
+        vColor = aColor;
+        vPhase = aPhase;
+        vec4 mv = vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          mv = instanceMatrix * mv;
+        #endif
+        gl_Position = projectionMatrix * modelViewMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vColor;
+      varying float vPhase;
+      void main() {
+        // 平面边长 1 世界单位，uv 减中心就是世界半径
+        float r = length(vUv - vec2(0.5));
+        float p = fract(uTime / ${RIPPLE_CFG.dur.toFixed(1)} + vPhase);
+        float e = 1.0 - pow(1.0 - p, 2.0);           // 起步快、尾巴慢，和原来 Quadratic.Out 一致
+        float outer = ${RIPPLE_CFG.from.toFixed(3)} * (1.0 + ${(RIPPLE_CFG.to - 1).toFixed(1)} * e);
+        float band = exp(-pow((r / outer - 1.0) * 6.0, 2.0)); // 环带跟着扩散同比变宽
+        float alpha = ${RIPPLE_CFG.alpha.toFixed(2)} * (1.0 - p) * band;
+        if (alpha < 0.004) discard;
+        gl_FragColor = vec4(vColor, alpha);
+      }
+    `,
   })
-  const mesh = new THREE.Mesh(geo, mat)
-  mesh.rotation.x = -Math.PI / 2
-  mesh.position.y = 0.012
-  mesh.renderOrder = 11
-  return mesh
-}
-// 循环扩散：缩放 1→5.5，透明度 0.55→0，一轮结束重开（用 delay 错开相位）
-const playRipple = (ring, delay) => {
-  ring.scale.setScalar(1)
-  ring.material.opacity = 0.55
-  const state = { s: 1, o: 0.55 }
-  new TWEEN.Tween(state, true)
-    .delay(delay)
-    .to({ s: 5.5, o: 0 }, 2600)
-    .easing(TWEEN.Easing.Quadratic.Out)
-    .onUpdate(() => {
-      ring.scale.setScalar(state.s)
-      ring.material.opacity = state.o
-    })
-    .onComplete(() => playRipple(ring, 0))
-    .start()
+  const inst = new THREE.InstancedMesh(geo, mat, count)
+  const dummy = new THREE.Object3D()
+  poiRippleSpots.forEach((spot, i) => {
+    const c = new THREE.Color(spot.color)
+    for (let k = 0; k < 2; k++) {
+      const id = i * 2 + k
+      dummy.position.set(spot.x, 0.012, spot.z)
+      dummy.updateMatrix()
+      inst.setMatrixAt(id, dummy.matrix)
+      colors[id * 3] = c.r
+      colors[id * 3 + 1] = c.g
+      colors[id * 3 + 2] = c.b
+      phases[id] = k * 0.5
+    }
+  })
+  geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(colors, 3))
+  geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phases, 1))
+  inst.instanceMatrix.needsUpdate = true
+  inst.frustumCulled = false // 位置写在实例矩阵里，基础 quad 的包围球会误剔
+  inst.renderOrder = 11
+  poiRippleMat = mat
+  return inst
 }
 const poiPillarMats = [] // 帧循环里统一刷 uTime
 const buildPoints = () => {
@@ -299,11 +343,8 @@ const buildPoints = () => {
 
     const pillar = buildPillar(point.color)
     poiPillarMats.push(pillar.userData.pillarMat)
-    const ringA = buildRipple(point.color)
-    const ringB = buildRipple(point.color)
-    // 两条波错开半个周期，视觉上一直有环在扩散
-    playRipple(ringA, 0)
-    playRipple(ringB, 1300)
+    // 光波不在这里建 mesh，只登记位置和颜色，最后并成一个 InstancedMesh
+    poiRippleSpots.push({ x: pos.x, z: pos.z, color: point.color })
 
     // 标签：图片 + 名次 + 名称 + 评级/评分/票价，3ds 始终面向相机
     const tipElement = document.createElement('div')
@@ -336,14 +377,15 @@ const buildPoints = () => {
 
     const group = new THREE.Group()
     group.add(pillar)
-    group.add(ringA)
-    group.add(ringB)
     group.add(tip)
     group.position.copy(pos)
     group.userData = { pillar, tip, point }
 
     modelGroup.add(group)
   })
+  // 所有点位登记完，光波一次性实例化，整批只占 1 次 draw call
+  const rippleBatch = buildRippleBatch()
+  if (rippleBatch) modelGroup.add(rippleBatch)
   scene.add(modelGroup)
 }
 
@@ -1018,6 +1060,8 @@ const onFrame = (delta) => {
   elapsed += delta
   // 景点光柱：统一刷时间，让竖向流光一直在动
   for (let i = 0; i < poiPillarMats.length; i++) poiPillarMats[i].uniforms.uTime.value = elapsed
+  // 底部光波整批共用一份材质，刷一次时间就够
+  if (poiRippleMat) poiRippleMat.uniforms.uTime.value = elapsed
   // 描边相机跟随主相机（隔离场景只有几何、没有自己的相机）
   if (sceneView && sceneView.outlinePass) sceneView.outlinePass.renderCamera = camera
   // 地铁站标签按距离反向补偿：CSS3DSprite 会随距离缩小，远端站点会缩成看不清的小点
