@@ -104,8 +104,11 @@
     fillIntensity: 0.35,
     hemiSky: 0xc6e9f5,       // 半球光天光：冷青
     hemiGround: 0x2c4353,    // 半球光地面反光：暗青
-    hemiIntensity: 0.6,
+    hemiIntensity: 2.0,
   }
+  // 背景色：直接给 scene.background（不透明），昼夜切换同步 lerp；容器 CSS 底色只在加载期可见
+  const DAY_BG_COLOR = 0xc7ffff
+  const NIGHT_BG_COLOR = 0x071018
   const NIGHT_LIGHT = {
     ambColor: 0x1b2c42,
     ambIntensity: 2.4,
@@ -327,6 +330,7 @@
       init() {
         this.views = this.$refs.views
         sceneView = new SceneView(this.views, {
+          mode: '',
           bgColor: 0xc7ffff,              // 与原页面同色
           environment: false,
           shadowMapEnabled: true,         // 原页面虽开 shadowMap，但材质未开 receiveShadow，无可见阴影，这里保持一致
@@ -375,6 +379,7 @@
             output: { toneMapping: THREE.NoToneMapping, toneMappingExposure: 1 },
             bloom: { enabled: false, strength: 0.55, radius: 0.35, threshold: 0.78 },
             smaa: { enabled: true },
+            // 暗角：背景现在不透明（scene.background 有底色），vignette 能实打实压暗四角
             vignette: { enabled: true, darkness: 0.75, offset: 1.6 },
             gtao: { enabled: false },
             film: { enabled: false },
@@ -406,9 +411,9 @@
         // 白天不需要泛光（管线里本来就关了），留着这句兜底
         if (sceneView.bloomPass) sceneView.bloomPass.enabled = false
 
-        // 背景交给页面容器：渲染器是 alpha:true 的，清空 scene.background 后画布透出
-        // .asc-home-three-view 的 CSS 底色（白天 #C7FFFF / 夜间 #071018，各自带 0.7s 过渡）
-        scene.background = null
+        // 背景改用场景自身的不透明底色：这样后处理的 vignette 才压得到四角
+        // （以前清空 scene.background 靠 CSS 透色，画布 alpha=0 的像素暗角压不暗）
+        scene.background = new THREE.Color(DAY_BG_COLOR)
 
         // 漫游相机
         this.roamingCamera = markRaw(new THREE.PerspectiveCamera(45, this.views.clientWidth / this.views.clientHeight, 1, 5000))
@@ -421,7 +426,7 @@
       toggleDayNight() {
         this.applyDayNight(!this.isNight)
       },
-      // 一次把环境光 / 主光 / 补光同时换过去，平滑过渡 0.7s（背景色由容器的 CSS 过渡负责）
+      // 一次把背景色 / 环境光 / 主光 / 补光 / 半球光同时换过去，平滑过渡 0.7s
       applyDayNight(night, animate = true) {
         this.isNight = night
         if (!sceneView || !sceneView.ambLight) return
@@ -441,6 +446,7 @@
           hemiSkyC: hemi ? hemi.color.clone() : new THREE.Color(DAY_LIGHT.hemiSky),
           hemiGroundC: hemi ? hemi.groundColor.clone() : new THREE.Color(DAY_LIGHT.hemiGround),
           hemiI: hemi ? hemi.intensity : 0,
+          bgC: scene.background && scene.background.isColor ? scene.background.clone() : new THREE.Color(DAY_BG_COLOR),
           bloomI: bloom ? bloom.strength : 0,
         }
         // 目标值全部走常量：白天 = 初始化那套，晚上 = NIGHT_LIGHT，避免两处写死后切回来走样
@@ -455,6 +461,7 @@
               hemiSkyC: new THREE.Color(NIGHT_LIGHT.hemiSky),
               hemiGroundC: new THREE.Color(NIGHT_LIGHT.hemiGround),
               hemiI: NIGHT_LIGHT.hemiIntensity,
+              bgC: new THREE.Color(NIGHT_BG_COLOR),
               bloomI: 0.55,                          // 只让真正的亮面（标签、屏幕、窗外）晕光
             }
           : {
@@ -467,6 +474,7 @@
               hemiSkyC: new THREE.Color(DAY_LIGHT.hemiSky),
               hemiGroundC: new THREE.Color(DAY_LIGHT.hemiGround),
               hemiI: DAY_LIGHT.hemiIntensity,
+              bgC: new THREE.Color(DAY_BG_COLOR),
               bloomI: 0,
             }
         // 泛光只在夜里参与渲染，白天整条 pass 跳过，保证白天的像素与原来一致
@@ -506,6 +514,10 @@
               hemi.color.copy(from.hemiSkyC).lerp(to.hemiSkyC, t)
               hemi.groundColor.copy(from.hemiGroundC).lerp(to.hemiGroundC, t)
               hemi.intensity = from.hemiI + (to.hemiI - from.hemiI) * t
+            }
+            // 背景色跟着一起过渡，和灯光同一时刻到位
+            if (scene.background && scene.background.isColor) {
+              scene.background.copy(from.bgC).lerp(to.bgC, t)
             }
           })
           .start()
@@ -560,6 +572,17 @@
         model.position.set(1720, 0, -320);
         model.scale.set(10, 10, 10);
         scene.add(model);
+
+        // 平移限制：拿房间模型的世界包围盒去夹 controls.target 的 x/z，
+        // 拖到模型外面就会被边界推回，避免把整栋楼拖出屏幕只剩一片背景
+        model.updateMatrixWorld(true)
+        const modelBox = new THREE.Box3().setFromObject(model)
+        const panPadding = 60        // 留一点余量，目标点能稍微探出楼体边缘，手感不硬
+        sceneView.params.control.panLimit = {
+          enabled: true,
+          min: { x: modelBox.min.x - panPadding, z: modelBox.min.z - panPadding },
+          max: { x: modelBox.max.x + panPadding, z: modelBox.max.z + panPadding },
+        }
         // 阴影：家具/隔断把影子投到地砖上，地砖自己接收；玻璃这类透明材质只接收不投射，避免出现黑块
         model.traverse((obj) => {
           if (!obj.isMesh) return
@@ -1820,39 +1843,67 @@
     border-radius: 2px;
     font-family: 'kaiti';
   }
-  .point-text {
-    background: linear-gradient(to top, #45e6e2 0, transparent 100%);
-    color: #fff;
-    font-size: 14px;
-    padding: 4px 8px;
-    position: relative;
-    padding-left: 12px;
-    border-radius: 4px;
-    text-shadow: 1px 1px 2px rgba(0, 0, 0, 1); 
-    ::before {
-      content: "";
-      position: absolute;
-      left: 4px;
-      top: 50%;
-      transform: translateY(-50%);
-      display: inline-block;
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: orangered;
-    }
-  }
+  /* point-text 样式统一放在下方非 scoped 块：标签是 SceneView 动态建的 DOM，不带 scoped 标记 */
 </style>
 
-<!-- 夜间辉光要打在 CSS3D 标签上，那些 DOM 是 SceneView 动态建的（没有 scoped 的 data-v 标记），
-     所以单独开一块非 scoped 样式，只对夜间生效 -->
+<!-- CSS3D 标签（.point-text）是 SceneView 动态建的 DOM，不带 scoped 的 data-v 标记，
+     样式只能写在这块非 scoped 里；昼夜两套配色都靠 .is-night 切换 -->
 <style lang="scss">
 .asc-home-three-view {
   .point-text {
-    transition: filter 0.7s ease;
+    position: relative;
+    padding: 4px 14px 4px 18px;
+    border-radius: 3px;
+    font-family: 'Consolas', 'Microsoft YaHei', monospace;
+    font-size: 13px;
+    letter-spacing: 0.6px;
+    color: #eafdff;
+    /* 深青玻璃底：浅色地板上压得住，比原来半透明的青绿更有数据面板感 */
+    background: linear-gradient(100deg, rgba(8, 38, 50, 0.92) 0%, rgba(11, 58, 74, 0.88) 55%, rgba(14, 80, 96, 0.8) 100%);
+    border: 1px solid rgba(86, 232, 255, 0.5);
+    border-left: 2px solid #5ce9ff;
+    box-shadow:
+      0 2px 12px rgba(5, 34, 46, 0.5),
+      inset 0 0 12px rgba(72, 222, 255, 0.16);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 8px rgba(92, 233, 255, 0.35);
+    /* 右下角切一刀，做出仪表标签的斜角 */
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%);
+    transition: background 0.7s ease, border-color 0.7s ease, color 0.7s ease, box-shadow 0.7s ease, filter 0.7s ease;
+    /* 左侧信号点：冷青实心点 + 外发光 */
+    &::before {
+      content: "";
+      position: absolute;
+      left: 7px;
+      top: 50%;
+      width: 5px;
+      height: 5px;
+      margin-top: -2.5px;
+      border-radius: 50%;
+      background: #6ff2ff;
+      box-shadow: 0 0 6px rgba(111, 242, 255, 0.9);
+    }
+    /* 右侧竖线：一条渐隐光带，收住卡片右边界 */
+    &::after {
+      content: "";
+      position: absolute;
+      right: 8px;
+      top: 6px;
+      bottom: 6px;
+      width: 1px;
+      background: linear-gradient(to bottom, rgba(92, 233, 255, 0), rgba(92, 233, 255, 0.9), rgba(92, 233, 255, 0));
+    }
   }
+  /* 夜间：整张卡片转暗色系，只留冷青描边和文字辉光 */
   &.is-night .point-text {
-    /* 场景压暗后，让 RFID 标签自己发光，成为夜色里的亮点 */
+    color: #9ff2ff;
+    background: linear-gradient(100deg, rgba(4, 12, 20, 0.95) 0%, rgba(6, 20, 32, 0.92) 60%, rgba(8, 30, 44, 0.88) 100%);
+    border-color: rgba(70, 210, 255, 0.35);
+    border-left-color: #38d6ff;
+    box-shadow:
+      0 0 14px rgba(30, 160, 220, 0.28),
+      inset 0 0 14px rgba(40, 180, 240, 0.12);
+    text-shadow: 0 0 10px rgba(92, 233, 255, 0.85);
+    /* 让 RFID 标签成为夜色里的亮点 */
     filter: drop-shadow(0 0 6px rgba(69, 230, 226, 0.95)) drop-shadow(0 0 16px rgba(69, 230, 226, 0.5));
   }
 }
