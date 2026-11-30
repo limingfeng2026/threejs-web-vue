@@ -60,7 +60,15 @@ const container = ref(null)
 // 当前打开的景点详情（点 3D 里的卡片触发，左侧滑出详情板）
 const activePoi = ref(null)
 const openPoiDetail = (point) => {
+  if (activePoi.value === point) return
   activePoi.value = point
+  setPoiHighlight(point) // 被选中的景点转橙红
+  buildFlyLines(point)
+}
+const closePoiDetail = () => {
+  activePoi.value = null
+  setPoiHighlight(null) // 全部回到各自原色
+  buildFlyLines(null)
 }
 let sceneView = null
 let scene = null
@@ -79,13 +87,24 @@ const selectMetroLine = (i) => {
 }
 
 // 选中高亮统一走 SceneView 内置描边（postProcessing.outline + setOutlineObjects/clearOutline）
-const applyMetroOutline = () => {
+// 地铁选中与景点 hover 共用同一组 selectedObjects，谁都不能把谁覆盖掉
+let hoverPoiPoint = null
+const refreshOutline = () => {
   if (!sceneView) return
+  const list = []
   const idx = activeMetroLine.value
-  const obj = idx >= 0 ? metroOutlineTargets[idx] || metroLineObjs[idx] : null
-  if (obj) sceneView.setOutlineObjects([obj])
+  if (idx >= 0) {
+    const obj = metroOutlineTargets[idx] || metroLineObjs[idx]
+    if (obj) list.push(obj)
+  }
+  if (hoverPoiPoint) {
+    const hit = poiOutlineProxies.find((p) => p.point === hoverPoiPoint)
+    if (hit) list.push(hit.obj)
+  }
+  if (list.length) sceneView.setOutlineObjects(list)
   else sceneView.clearOutline()
 }
+const applyMetroOutline = refreshOutline
 
 // ============ 加载进度（瓦片 60% + 楼体 25% + 地铁 15%） ============
 const loading = ref(true)
@@ -124,7 +143,12 @@ const metroLineObjs = []
 // 主场景里的楼体是自定义 shader，OutlinePass 用 MeshDepthMaterial 整体渲染会炸出大片白斑，
 // 所以把描边目标隔离到独立场景，再把 outlinePass.renderScene 指过去。
 const outlineScene = new THREE.Scene()
+// 描边代理分两组：地铁重载时只清地铁那组，景点代理要一直留着
+const metroOutlineGroup = new THREE.Group()
+const poiOutlineGroup = new THREE.Group()
+outlineScene.add(metroOutlineGroup, poiOutlineGroup)
 const metroOutlineTargets = []
+const poiOutlineProxies = [] // { point, obj }：光柱 hover 时交给 OutlinePass
 // 地铁站标签集合：{ label, base, lines, k }，帧循环里按距离补偿缩放，选中线路时放大
 const metroLabels = []
 
@@ -161,7 +185,8 @@ const buildBaseLine = (curve) => {
   const colors = []
   const color = new THREE.Color()
   points.forEach((pt, j) => {
-    color.setHSL(0.81666 + j * 0.0025, 0.88, 0.88)
+    // 底纹和流光统一走冷青蓝（HSL 0.52~0.58 是青→蓝），不再用紫粉
+    color.setHSL(0.552 + j * 0.0004, 0.95, 0.55)
     positions.push(pt.x, pt.y, pt.z)
     colors.push(color.r, color.g, color.b)
   })
@@ -194,8 +219,9 @@ const buildFlyPoints = (curve) => {
       size: { value: 8 },
       uRange: { value: 30 },
       uTotal: { value: points.length },
-      uColor: { value: new THREE.Color(0x00ffff) },
-      uColor1: { value: new THREE.Color(0xff00ff) },
+      uColor: { value: new THREE.Color(0x4fd8ff) },
+      // 全城飞线统一冷青蓝，不再让尾端串到洋红
+      uColor1: { value: new THREE.Color(0x1e6dff) },
     },
     transparent: true,
     depthTest: true,
@@ -264,7 +290,11 @@ const RIPPLE_CFG = { dur: 2.6, from: 0.07, to: 5.5, alpha: 0.62 }
 const rippleBaseGeo = new THREE.PlaneGeometry(1, 1)
 rippleBaseGeo.rotateX(-Math.PI / 2) // 平铺到地面，uv 里直接就是平面坐标
 const poiRippleSpots = [] // {x, z, color}：先收点，全部收完再一次性建实例
+const poiVisuals = [] // { point, mat, spot, base }：选中景点要换成橙红高亮
+const POI_HILITE = 0xff3b12 // 被选中景点：光柱 + 光波都换这个橙红
 let poiRippleMat = null
+let poiRippleGeoRef = null // 光波几何，改单实例颜色后要标记 needsUpdate
+let poiRippleColors = null // 光波的 per-instance 颜色数组（直接改，避免重传整批矩阵）
 
 const buildRippleBatch = () => {
   const count = poiRippleSpots.length * 2 // 每个点两条，相位错开半轮
@@ -323,6 +353,7 @@ const buildRippleBatch = () => {
   const dummy = new THREE.Object3D()
   poiRippleSpots.forEach((spot, i) => {
     const c = new THREE.Color(spot.color)
+    spot.ids = [i * 2, i * 2 + 1] // 记下两个实例号，选中时要单独换色
     for (let k = 0; k < 2; k++) {
       const id = i * 2 + k
       dummy.position.set(spot.x, 0.012, spot.z)
@@ -340,9 +371,28 @@ const buildRippleBatch = () => {
   inst.frustumCulled = false // 位置写在实例矩阵里，基础 quad 的包围球会误剔
   inst.renderOrder = 11
   poiRippleMat = mat
+  poiRippleGeoRef = geo
+  poiRippleColors = colors
   return inst
 }
 const poiPillarMats = [] // 帧循环里统一刷 uTime
+// 选中景点换橙红：光柱换 uColor，光波只改对应两个实例的颜色，其余保持各自原色
+const setPoiHighlight = (target) => {
+  const hl = new THREE.Color(POI_HILITE)
+  poiVisuals.forEach((v) => {
+    const c = v.point === target ? hl : v.base
+    v.mat.uniforms.uColor.value.copy(c)
+    if (poiRippleColors && v.spot.ids) {
+      for (const id of v.spot.ids) {
+        poiRippleColors[id * 3] = c.r
+        poiRippleColors[id * 3 + 1] = c.g
+        poiRippleColors[id * 3 + 2] = c.b
+      }
+    }
+  })
+  const attr = poiRippleGeoRef && poiRippleGeoRef.attributes.aColor
+  if (attr) attr.needsUpdate = true
+}
 const buildPoints = () => {
   CITY_POINTS.forEach((point, index) => {
     // 瓦片包围盒外的点没有地板可踩，直接不画
@@ -350,9 +400,12 @@ const buildPoints = () => {
     const pos = sceneView.projectToScene(point.lng, point.lat, POINT_Y)
 
     const pillar = buildPillar(point.color)
-    poiPillarMats.push(pillar.userData.pillarMat)
+    const pillarMat = pillar.userData.pillarMat
+    poiPillarMats.push(pillarMat)
     // 光波不在这里建 mesh，只登记位置和颜色，最后并成一个 InstancedMesh
-    poiRippleSpots.push({ x: pos.x, z: pos.z, color: point.color })
+    const spot = { x: pos.x, z: pos.z, color: point.color }
+    poiRippleSpots.push(spot)
+    poiVisuals.push({ point, mat: pillarMat, spot, base: new THREE.Color(point.color) })
 
     // 标签：图片 + 名次 + 名称 + 评级/评分/票价，3ds 始终面向相机
     const tipElement = document.createElement('div')
@@ -382,13 +435,67 @@ const buildPoints = () => {
     // 卡片统一贴到光柱顶部（不再按 index 分层错开），只留一点缝不压住柱顶火光
     tip.position.set(0, PILLAR_H + 0.04, 0)
 
+    // 拾取代理：柱体太细、地面光波又一直在动，直接打射线很难稳稳命中。
+    // 用一个透明小球（罩住柱身）+ 一个透明圆盘（罩住地面光波范围），
+    // 它们和卡片放在同一个 group 里，hover / 点击都算"这一处景点"
+    const hitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, depthTest: false })
+    const hitBall = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), hitMat)
+    hitBall.position.y = 0.45
+    const hitDisc = new THREE.Mesh(new THREE.CircleGeometry(0.24, 24), hitMat)
+    hitDisc.rotation.x = -Math.PI / 2
+    hitDisc.position.y = 0.012 - POINT_Y // group 抬在 POINT_Y，这里落回地面
+    hitBall.renderOrder = 20
+    hitDisc.renderOrder = 20
+
     const group = new THREE.Group()
     group.add(pillar)
+    group.add(hitBall)
+    group.add(hitDisc)
     group.add(tip)
     group.position.copy(pos)
-    group.userData = { pillar, tip, point }
+    group.userData = { pillar, tip, point, hitBall, hitDisc }
 
     modelGroup.add(group)
+
+    // hover / 点击统一走 SceneView 自带的 Object3DEvent（Object3D.prototype.on）
+    // hover 状态由两路合成：场景射线（柱 / 圆盘）+ 卡片 DOM。卡片是 CSS3D 里的 DOM，
+    // 射线打不到它，而且鼠标在卡片上时场景射线会判定"没命中"，所以两路分开记
+    const hv = { scene: false, card: false }
+    const applyPoiHover = () => {
+      const on = hv.scene || hv.card
+      if (on) {
+        hoverPoiPoint = point
+        if (container.value) container.value.style.cursor = 'pointer'
+      } else if (hoverPoiPoint === point) {
+        hoverPoiPoint = null
+        if (container.value) container.value.style.cursor = ''
+      }
+      refreshOutline()
+    }
+    group.on('hover', () => { hv.scene = true; applyPoiHover() }, () => { hv.scene = false; applyPoiHover() })
+    group.on('click', () => openPoiDetail(point))
+    tipElement.addEventListener('mouseenter', () => { hv.card = true; applyPoiHover() })
+    tipElement.addEventListener('mouseleave', () => { hv.card = false; applyPoiHover() })
+
+    // 描边代理：柱身 + 地面圆环，只放进 outlineScene，
+    // 主场景看不见它，hover 时由 OutlinePass 描出轮廓
+    const pillarProxy = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.05, 0.05, PILLAR_H, 16, 1, false),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    )
+    pillarProxy.position.y = PILLAR_H / 2 - (POINT_Y - 0.012)
+    const ringProxy = new THREE.Mesh(
+      new THREE.RingGeometry(0.17, 0.26, 40),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    )
+    ringProxy.rotation.x = -Math.PI / 2
+    ringProxy.position.y = 0.012
+    const proxyGroup = new THREE.Group()
+    proxyGroup.add(pillarProxy)
+    proxyGroup.add(ringProxy)
+    proxyGroup.position.copy(pos)
+    poiOutlineGroup.add(proxyGroup)
+    poiOutlineProxies.push({ point, obj: proxyGroup })
   })
   // 所有点位登记完，光波一次性实例化，整批只占 1 次 draw call
   const rippleBatch = buildRippleBatch()
@@ -396,18 +503,36 @@ const buildPoints = () => {
   scene.add(modelGroup)
 }
 
-// ============ 飞线：各非枢纽点汇聚到橘子洲 ============
-const buildFlyLines = () => {
-  if (!HUB) return
-  const hubPos = sceneView.projectToScene(HUB.lng, HUB.lat, POINT_Y)
+// ============ 飞线：只在点开某个景点详情时才出现，且全部飞向被点开的那个景点 ============
+const clearFlyLines = () => {
+  for (let i = flyGroup.children.length - 1; i >= 0; i--) {
+    const obj = flyGroup.children[i]
+    flyGroup.remove(obj)
+    obj.geometry?.dispose()
+    if (obj.material) {
+      const mi = flyMats.indexOf(obj.material)
+      if (mi >= 0) flyMats.splice(mi, 1)
+      obj.material.dispose()
+    }
+  }
+}
+const buildFlyLines = (target) => {
+  clearFlyLines()
+  if (!flyGroup.parent) scene.add(flyGroup)
+  if (!target) {
+    flyGroup.visible = false
+    return
+  }
+  const endPos = sceneView.projectToScene(target.lng, target.lat, POINT_Y)
   CITY_POINTS.forEach((point) => {
-    if (point.hub || !point.onMap) return
+    if (point === target || !point.onMap) return
+    // 曲线起点是别的景点、终点是选中景点，也就决定了流光的飞行方向
     const start = sceneView.projectToScene(point.lng, point.lat, POINT_Y)
-    const curve = buildCurve(start, hubPos)
+    const curve = buildCurve(start, endPos)
     flyGroup.add(buildBaseLine(curve))
     flyGroup.add(buildFlyPoints(curve))
   })
-  scene.add(flyGroup)
+  flyGroup.visible = true
 }
 
 // ============ 主题切换的扩散波（地面瓦片 + 楼体共用一套半径） ============
@@ -599,7 +724,8 @@ const buildMetro = async () => {
   metroLineObjs.length = 0
   metroOutlineTargets.length = 0
   metroLabels.length = 0
-  outlineScene.clear()
+  // 只清地铁自己的代理，景点（光柱）描边代理不能被地铁重建带走
+  metroOutlineGroup.clear()
   ;(data.l || []).forEach((line, idx) => {
     const pts = (line.st || [])
       .map((s) => {
@@ -676,7 +802,7 @@ const buildMetro = async () => {
     const proxyGeo = new THREE.TubeGeometry(curve, 180, 0.045, 4, false)
     const proxy = new THREE.Mesh(proxyGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
     proxy.userData.legendIndex = lineMat.userData.legendIndex
-    outlineScene.add(proxy)
+    metroOutlineGroup.add(proxy)
     metroOutlineTargets.push(proxy)
     stationPts.push(...pts)
   })
@@ -897,7 +1023,8 @@ const finishSwap = () => {
   // 材质的 transparent 创建时就定死不开开关（改它会换绘制队列，收尾帧次序就变了）
   // 卫星主题也显示地铁（线 + 站点 + 标签），只收起飞线
   metroGroup.visible = true
-  flyGroup.visible = !sat
+  // 飞线只有开着景点详情时才出现，切主题不能把它当成常显对象
+  flyGroup.visible = !sat && !!activePoi.value
   setMetroBlending(sat)
   // 切卫星时 bloom 已经在扩散前关掉了；切回暗色才是扫完之后再淡入
   if (sceneView.bloomPass) {
@@ -1184,7 +1311,8 @@ onMounted(async () => {
     console.warn('[poi] 点位数据加载失败', e)
   }
   buildPoints()
-  buildFlyLines()
+  // 飞线不再默认常显：点开某个景点详情时才现建（飞向那个景点）
+  buildFlyLines(null)
   buildGround('dark')
   // 楼体、地铁数据异步加载，不阻塞点位入场
   buildBuildings()
@@ -1250,7 +1378,7 @@ onUnmounted(() => {
 
     <!-- 景点详情板：点 3D 卡片后从左侧滑出 -->
     <aside v-if="activePoi" class="poi-detail">
-      <button class="pd-close" @click="activePoi = null">×</button>
+      <button class="pd-close" @click="closePoiDetail">×</button>
       <div class="pd-cover">
         <img :src="activePoi.img" alt="" />
         <span class="pd-rank">TOP {{ activePoi.rank }}</span>
