@@ -127,8 +127,9 @@ void main() {
     dRise = min(dRise, 1.0 - dRise);
     // 高斯光带：越窄越像"一道光"，宽度由 uRiseWidth 控制
     float band = exp(-pow(dRise * uRiseWidth, 2.0));
-    // 楼顶处稍收一点，避免顶端堆成一坨亮斑（底端保持满强度，光才"从地面起"）
-    band *= mix(1.0, 0.7, smoothstep(0.85, 1.0, ht));
+    // 楼顶不亮：光带到顶前就收掉，顶部保持暗；
+    // 底端靠上面的环形距离自然接续（头走掉时底部已经在亮），所以流动不断档
+    band *= 1.0 - smoothstep(0.8, 0.96, ht);
     gl_FragColor.rgb += uRiseColor * band * uRiseOn * fadeUp;
   }
 }
