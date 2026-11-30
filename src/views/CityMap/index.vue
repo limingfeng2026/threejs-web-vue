@@ -207,24 +207,99 @@ const buildFlyPoints = (curve) => {
   return new THREE.Points(geo, mat)
 }
 
-// ============ 点位：锥体 + 图文标签卡 + 浮动/自转 ============
+// ============ 点位：光柱 + 底部扩散光波 + 图文标签卡 ============
 const POI_LABEL_SCALE = 0.006 // 卡片缩放：觉得大就调小（0.006~0.014 之间玩）
+const PILLAR_H = 1.1 // 光柱高度
+// 光柱：细圆柱 + 竖向渐隐，底部最亮、往上融进夜色，加色混合不遮挡后面的楼
+const buildPillar = (color) => {
+  const geo = new THREE.CylinderGeometry(0.026, 0.05, PILLAR_H, 12, 1, true)
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(color) }, uTime: { value: 0 } },
+    transparent: true,
+    // 关掉深度检测：光柱不被楼体和地面切掉，整根从地面一直亮到顶
+    depthTest: false,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    vertexShader: /* glsl */ `
+      varying float vH;
+      varying vec3 vN;
+      void main() {
+        vH = uv.y;
+        vN = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uTime;
+      varying float vH;
+      varying vec3 vN;
+      void main() {
+        // 竖向渐隐：底强顶弱，底段最亮，往上一路融进夜色
+        float fade = pow(1.0 - vH, 1.7) * 1.15 + 0.1;
+        // 圆柱边缘更亮一点，避免从侧面看像一根实心棍
+        float rim = 1.0 - abs(vN.x);
+        float glow = 0.6 + 0.4 * smoothstep(0.0, 0.6, rim);
+        // 一点点沿高度流动的呼吸，光柱才有"活"的感觉
+        float flow = 0.5 + 0.5 * sin(uTime * 2.2 - vH * 6.0);
+        gl_FragColor = vec4(uColor * (1.15 + 0.55 * flow), fade * glow);
+      }
+    `,
+  })
+  const mesh = new THREE.Mesh(geo, mat)
+  mesh.position.y = PILLAR_H / 2
+  mesh.userData.pillarMat = mat
+  return mesh
+}
+// 底部光波：一圈平铺在地面的环形波，向外扩散并淡出，循环播放
+const buildRipple = (color) => {
+  const geo = new THREE.RingGeometry(0.055, 0.085, 40)
+  const mat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(color),
+    transparent: true,
+    opacity: 0.5,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  })
+  const mesh = new THREE.Mesh(geo, mat)
+  mesh.rotation.x = -Math.PI / 2
+  mesh.position.y = 0.012
+  return mesh
+}
+// 循环扩散：缩放 1→5.5，透明度 0.55→0，一轮结束重开（用 delay 错开相位）
+const playRipple = (ring, delay) => {
+  ring.scale.setScalar(1)
+  ring.material.opacity = 0.55
+  const state = { s: 1, o: 0.55 }
+  new TWEEN.Tween(state, true)
+    .delay(delay)
+    .to({ s: 5.5, o: 0 }, 2600)
+    .easing(TWEEN.Easing.Quadratic.Out)
+    .onUpdate(() => {
+      ring.scale.setScalar(state.s)
+      ring.material.opacity = state.o
+    })
+    .onComplete(() => playRipple(ring, 0))
+    .start()
+}
+const poiPillarMats = [] // 帧循环里统一刷 uTime
 const buildPoints = () => {
   CITY_POINTS.forEach((point, index) => {
     // 瓦片包围盒外的点没有地板可踩，直接不画
     if (!point.onMap) return
     const pos = sceneView.projectToScene(point.lng, point.lat, POINT_Y)
 
-    const coneGeo = new THREE.ConeGeometry(0.1, 0.22, 4, 1, false)
-    const coneMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(point.color),
-      transparent: true,
-      depthTest: true,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-    })
-    const cone = new THREE.Mesh(coneGeo, coneMat)
-    cone.rotation.z = Math.PI
+    const pillar = buildPillar(point.color)
+    poiPillarMats.push(pillar.userData.pillarMat)
+    const ringA = buildRipple(point.color)
+    const ringB = buildRipple(point.color)
+    // 两条波错开半个周期，视觉上一直有环在扩散
+    playRipple(ringA, 0)
+    playRipple(ringB, 1300)
 
     // 标签：图片 + 名次 + 名称 + 评级/评分/票价，3ds 始终面向相机
     const tipElement = document.createElement('div')
@@ -252,36 +327,16 @@ const buildPoints = () => {
     // CSS3D 对象以 DOM 像素为世界单位，需显式缩放到场景尺度
     tip.scale.set(POI_LABEL_SCALE, POI_LABEL_SCALE, POI_LABEL_SCALE)
     // 市中心几个点挨得近：按 index 分三层高度错开，卡片才不会叠成一坨
-    tip.position.set(0, 0.5 + (index % 3) * 0.55, 0)
+    // 起点抬到光柱顶上方，卡片不再压在光柱上
+    tip.position.set(0, PILLAR_H + 0.25 + (index % 3) * 0.5, 0)
 
     const group = new THREE.Group()
-    group.add(cone)
+    group.add(pillar)
+    group.add(ringA)
+    group.add(ringB)
     group.add(tip)
     group.position.copy(pos)
-    group.userData = { cone, tip, point }
-
-    // 上下浮动：只动锥体，标签固定不动
-    // 注意 tween.js v25 的第二参是 TweenGroup：传 true 才会挂到 mainGroup 由 TWEEN.update() 驱动，
-    // 传 false/undefined 的 tween 不会被更新（表现就是“只有旋转、没有浮动”）
-    const CONE_BASE_Y = POINT_Y // 锥体基准高度（相对点位组）
-    const CONE_FLOAT_AMP = 0.12 // 浮动幅度
-    cone.position.y = CONE_BASE_Y
-    const rise = new TWEEN.Tween(cone.position, true)
-      .to({ y: CONE_BASE_Y + CONE_FLOAT_AMP }, point.time)
-      .easing(TWEEN.Easing.Quadratic.InOut)
-    const fall = new TWEEN.Tween(cone.position, true)
-      .to({ y: CONE_BASE_Y }, point.time)
-      .easing(TWEEN.Easing.Quadratic.InOut)
-    rise.start()
-    rise.chain(fall)
-    fall.chain(rise)
-
-    // 绕 y 轴自转
-    const spin1 = new TWEEN.Tween(cone.rotation, true).to({ y: Math.PI * 2 }, point.time * 5)
-    const spin2 = new TWEEN.Tween(cone.rotation, true).to({ y: 0 }, point.time * 5)
-    spin1.start()
-    spin1.chain(spin2)
-    spin2.chain(spin1)
+    group.userData = { pillar, tip, point }
 
     modelGroup.add(group)
   })
@@ -957,6 +1012,8 @@ const stepIntro = (delta) => {
 
 const onFrame = (delta) => {
   elapsed += delta
+  // 景点光柱：统一刷时间，让竖向流光一直在动
+  for (let i = 0; i < poiPillarMats.length; i++) poiPillarMats[i].uniforms.uTime.value = elapsed
   // 描边相机跟随主相机（隔离场景只有几何、没有自己的相机）
   if (sceneView && sceneView.outlinePass) sceneView.outlinePass.renderCamera = camera
   // 地铁站标签按距离反向补偿：CSS3DSprite 会随距离缩小，远端站点会缩成看不清的小点
