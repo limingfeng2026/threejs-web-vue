@@ -69,6 +69,7 @@
   let camera;
   let controler;   // = sceneView.controls（MapControls），业务里只做开关与 target
   let mixer; // 动画
+  let roamingPerson = null; // 正在走的人物：漫游相机每帧贴着他
   let roofObject; // 存储楼顶对象
   const roofHeight = 40; // 假设楼顶高度为 40，根据实际情况修改
   const roomLineData = {
@@ -91,6 +92,31 @@
   const textureLoader = new THREE.TextureLoader();
   const BASE = import.meta.env.BASE_URL   // 站点部署在子目录时，资源路径必须带 base
   const SCENE_GLB_SIZE = 1358912; // scene_opt.glb 字节数，用于加载进度
+  // 光照的唯一来源：SceneView 初始化与昼夜切换都从这里取值
+  // 以前两处各写一套数字，切回白天就会漂移成另一组颜色
+  // 这里的值以 init() 里 SceneView 初始化的配置为准：环境光压低、主光白色提亮，半球光只做墙面反光
+  const DAY_LIGHT = {
+    ambColor: 0x3c5265,      // 环境光：冷蓝灰
+    ambIntensity: 0.8,
+    dirColor: 0xffffff,      // 主光：白色，负责明暗对比
+    dirIntensity: 2.5,
+    fillColor: 0x8fc4e8,     // 对称补光：冷青，拉背光面
+    fillIntensity: 0.35,
+    hemiSky: 0xc6e9f5,       // 半球光天光：冷青
+    hemiGround: 0x2c4353,    // 半球光地面反光：暗青
+    hemiIntensity: 0.6,
+  }
+  const NIGHT_LIGHT = {
+    ambColor: 0x1b2c42,
+    ambIntensity: 2.4,
+    dirColor: 0x6f9cff,      // 月光：偏冷
+    dirIntensity: 0.28,
+    fillColor: 0x1b2c42,
+    fillIntensity: 0.18,
+    hemiSky: 0x12293d,       // 夜里的天光只剩一层深蓝
+    hemiGround: 0x060b12,
+    hemiIntensity: 1.2,
+  }
   const arrowTexture = textureLoader.load(BASE + 'glb/arrow.svg', (texture) => {
     texture.wrapS = THREE.RepeatWrapping;
     texture.wrapT = THREE.RepeatWrapping;
@@ -303,27 +329,36 @@
         sceneView = new SceneView(this.views, {
           bgColor: 0xc7ffff,              // 与原页面同色
           environment: false,
-          shadowMapEnabled: false,         // 原页面虽开 shadowMap，但材质未开 receiveShadow，无可见阴影，这里保持一致
+          shadowMapEnabled: true,         // 原页面虽开 shadowMap，但材质未开 receiveShadow，无可见阴影，这里保持一致
           fontUrl: '',                    // 本项目不内置 typeface，避免无谓 404
           dracoPath: BASE + '3d/draco/',
           floor: { enabled: false },
           floorReflection: { enabled: false },
           fog: { enabled: false },
-          hemiLight: { enabled: false },
-          ambLight: { enabled: true, color: 0x404040, intensity: 6 },   // r187 物理光照单位，原 r140 的 2 需放大约 π 倍
+          // 半球光负责“墙面反光”：天光冷青、地面反光暗青，白墙被压成青灰，背光面也不会死黑
+          hemiLight: { enabled: true, skyColor: DAY_LIGHT.hemiSky, groundColor: DAY_LIGHT.hemiGround, intensity: DAY_LIGHT.hemiIntensity },
+          // 环境光压到冷蓝灰、强度收得很低，阴影区域才不会被人造环境光填平
+          ambLight: { enabled: true, color: DAY_LIGHT.ambColor, intensity: DAY_LIGHT.ambIntensity },   // r187 物理光照单位，原 r140 的 2 需放大约 π 倍
           dirLight: {
             enabled: true,
-            color: 0xffffff,
-            intensity: 0.6,
-            position: { x: -150, y: 850, z: 300 },
-            castShadow: false,
-            shadowCameraLeft: -512,
-            shadowCameraRight: 512,
-            shadowCameraTop: -512,
-            shadowCameraBottom: 512,
-            shadowCameraNear: -512,
-            shadowCameraFar: 512,
+            // 主光颜色与强度都从 DAY_LIGHT 取，昼夜切换后的白天值与这里完全一致
+            color: DAY_LIGHT.dirColor,
+            intensity: DAY_LIGHT.dirIntensity,
+            // 压低了高度：原来 y=850 几乎是垂直顶光，阴影全缩在物体脚下；现在斜射才有可看的地面投影
+            position: { x: -110, y: 320, z: 220 },
+            castShadow: true,
+            // 正投影相机范围按楼体尺寸给（楼约 ±200），near/far 必须是正数
+            shadowCameraLeft: -350,
+            shadowCameraRight: 350,
+            shadowCameraTop: 350,
+            shadowCameraBottom: -350,
+            shadowCameraNear: 1,
+            shadowCameraFar: 1200,
             shadowCameraMapSize: { width: 2048, height: 2048 },
+            bias: -0.0002,
+            normalBias: 0.5,
+            shadowRadius: 1.5,
+            shadowIntensity: 1,          // 1 = 阴影吃到全黑程度，配合压暗的环境光才有实感
           },
           control: {
             enabled: true,
@@ -339,8 +374,8 @@
             enabled: true,
             output: { toneMapping: THREE.NoToneMapping, toneMappingExposure: 1 },
             bloom: { enabled: false, strength: 0.55, radius: 0.35, threshold: 0.78 },
-            smaa: { enabled: false },
-            vignette: { enabled: false },
+            smaa: { enabled: true },
+            vignette: { enabled: true, darkness: 0.75, offset: 1.6 },
             gtao: { enabled: false },
             film: { enabled: false },
             bokeh: { enabled: false },
@@ -361,9 +396,10 @@
         }
 
         // 原页面第二盏平行光（对称补光），组件只给一盏，这里补上
-        // 存引用：昼夜切换要一起调它的颜色与强度
-        const fillLight = new THREE.DirectionalLight(0xffffff, 0.6)
-        fillLight.position.set(150, 850, -300)
+        // 补光用冷青，把背光面拉成冷色调，避免整片灰白；颜色/强度同样取自 DAY_LIGHT
+        const fillLight = new THREE.DirectionalLight(DAY_LIGHT.fillColor, DAY_LIGHT.fillIntensity)
+        // 与主光严格对称，两个方向的光才是一套（主光是 (-110,320,220)）
+        fillLight.position.set(110, 320, -220)
         scene.add(fillLight)
         this.fillLight = fillLight
 
@@ -393,33 +429,44 @@
         const dir = sceneView.dirLight
         const fill = this.fillLight
         const bloom = sceneView.bloomPass
+        const hemi = sceneView.hemisphereLight
 
         const from = {
           ambC: amb.color.clone(),
           ambI: amb.intensity,
           dirC: dir.color.clone(),
           dirI: dir.intensity,
-          fillC: fill ? fill.color.clone() : new THREE.Color(0xffffff),
+          fillC: fill ? fill.color.clone() : new THREE.Color(DAY_LIGHT.fillColor),
           fillI: fill ? fill.intensity : 0,
+          hemiSkyC: hemi ? hemi.color.clone() : new THREE.Color(DAY_LIGHT.hemiSky),
+          hemiGroundC: hemi ? hemi.groundColor.clone() : new THREE.Color(DAY_LIGHT.hemiGround),
+          hemiI: hemi ? hemi.intensity : 0,
           bloomI: bloom ? bloom.strength : 0,
         }
+        // 目标值全部走常量：白天 = 初始化那套，晚上 = NIGHT_LIGHT，避免两处写死后切回来走样
         const to = night
           ? {
-              ambC: new THREE.Color(0x1b2c42),
-              ambI: 2.4,
-              dirC: new THREE.Color(0x6f9cff),       // 月光：偏冷
-              dirI: 0.28,
-              fillC: new THREE.Color(0x1b2c42),
-              fillI: 0.18,
+              ambC: new THREE.Color(NIGHT_LIGHT.ambColor),
+              ambI: NIGHT_LIGHT.ambIntensity,
+              dirC: new THREE.Color(NIGHT_LIGHT.dirColor),
+              dirI: NIGHT_LIGHT.dirIntensity,
+              fillC: new THREE.Color(NIGHT_LIGHT.fillColor),
+              fillI: NIGHT_LIGHT.fillIntensity,
+              hemiSkyC: new THREE.Color(NIGHT_LIGHT.hemiSky),
+              hemiGroundC: new THREE.Color(NIGHT_LIGHT.hemiGround),
+              hemiI: NIGHT_LIGHT.hemiIntensity,
               bloomI: 0.55,                          // 只让真正的亮面（标签、屏幕、窗外）晕光
             }
           : {
-              ambC: new THREE.Color(0x404040),
-              ambI: 6,
-              dirC: new THREE.Color(0xffffff),
-              dirI: 0.6,
-              fillC: new THREE.Color(0xffffff),
-              fillI: 0.6,
+              ambC: new THREE.Color(DAY_LIGHT.ambColor),
+              ambI: DAY_LIGHT.ambIntensity,
+              dirC: new THREE.Color(DAY_LIGHT.dirColor),
+              dirI: DAY_LIGHT.dirIntensity,
+              fillC: new THREE.Color(DAY_LIGHT.fillColor),
+              fillI: DAY_LIGHT.fillIntensity,
+              hemiSkyC: new THREE.Color(DAY_LIGHT.hemiSky),
+              hemiGroundC: new THREE.Color(DAY_LIGHT.hemiGround),
+              hemiI: DAY_LIGHT.hemiIntensity,
               bloomI: 0,
             }
         // 泛光只在夜里参与渲染，白天整条 pass 跳过，保证白天的像素与原来一致
@@ -428,6 +475,16 @@
           bloom.enabled = night
           bloom.threshold = night ? 0.78 : 0.2
           bloom.radius = night ? 0.35 : 0.45
+        }
+        // 阴影只在白天开：夜里主光是月光、强度 0.28，投影出来只会是一片脏灰，还白吃一张贴图的开销
+        const renderer = sceneView.renderer
+        if (renderer) {
+          renderer.shadowMap.enabled = !night
+          renderer.shadowMap.needsUpdate = true
+        }
+        if (dir) {
+          dir.castShadow = !night
+          dir.shadow.needsUpdate = true
         }
 
         const tw = { t: 0 }
@@ -445,6 +502,11 @@
               fill.intensity = from.fillI + (to.fillI - from.fillI) * t
             }
             if (bloom) bloom.strength = from.bloomI + (to.bloomI - from.bloomI) * t
+            if (hemi) {
+              hemi.color.copy(from.hemiSkyC).lerp(to.hemiSkyC, t)
+              hemi.groundColor.copy(from.hemiGroundC).lerp(to.hemiGroundC, t)
+              hemi.intensity = from.hemiI + (to.hemiI - from.hemiI) * t
+            }
           })
           .start()
       },
@@ -498,6 +560,14 @@
         model.position.set(1720, 0, -320);
         model.scale.set(10, 10, 10);
         scene.add(model);
+        // 阴影：家具/隔断把影子投到地砖上，地砖自己接收；玻璃这类透明材质只接收不投射，避免出现黑块
+        model.traverse((obj) => {
+          if (!obj.isMesh) return
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+          const hasTransparent = mats.some((m) => m && m.transparent)
+          obj.receiveShadow = true
+          obj.castShadow = !hasTransparent
+        })
         // 开门动画收集
         if (gltf.animations && gltf.animations.length > 0) {
           mixer = new THREE.AnimationMixer(model);
@@ -841,6 +911,23 @@
           this.switchToView(0)
         }
       },
+      // 漫游相机每帧贴住正在走的人物（人物停住时镜头也停在他身后，不会留在上一个机位）
+      updateRoamingCamera() {
+        const cam = this.roamingCamera
+        const person = roamingPerson
+        if (!cam || !person) return
+        const { y, z } = this.cameraOffset
+        const dir = new THREE.Vector3()
+        person.getWorldDirection(dir)
+        // 退到人物背后 z（z 为负值），再抬高 y
+        cam.position.copy(person.position).addScaledVector(dir, z)
+        cam.position.y += y
+        // 看向人物前方 cameraTargetOffset.z 处，高度取 cameraTargetOffset.y
+        const lookAtPoint = new THREE.Vector3().copy(person.position)
+        lookAtPoint.addScaledVector(dir, this.cameraTargetOffset.z)
+        lookAtPoint.y = this.cameraTargetOffset.y
+        cam.lookAt(lookAtPoint)
+      },
       // 重置轨迹
       resetTrajectory() {
         TWEEN.removeAll()
@@ -875,6 +962,7 @@
       async runPathAnimation(person) {
         let duration = 2000;
         let path = this.getMovePath()
+        roamingPerson = person
         for (let i = 0; i < path.length; i++) {
           const item = path[i];
           const nextItem = path[i + 1];
@@ -1121,28 +1209,31 @@
           this.viewIndex = index
           const viewCamera = this.modelCameras[index]
           const homeCamera = this.modelCameras[0]
-          // 回初始（俯视）机位一律硬切，不走动画；相机不在俯视图时先闪回原位再俯冲
-          const snapToHome = () => {
+          // 上一次视角动画还没跑完就先掐断，避免两条补间同时写相机位置
+          sceneView.stopFly(camera.position)
+          const fly = (pos, target) => {
+            controler.target.copy(target)
+            return sceneView.flyTo(
+              camera.position,
+              [new THREE.Vector3(pos.x, pos.y, pos.z)],
+              2500,
+              null,
+              TWEEN.Easing.Cubic.Out
+            )
+          }
+          // 点“俯视图”：从当前位置平滑飞回初始机位
+          if (index === 0) {
+            await fly(homeCamera.position, homeCamera.target)
+            return
+          }
+          // 从另一个房间切过来：先硬切回初始机位再俯冲，避免房间之间直线穿墙
+          if (prevIndex !== 0) {
             controler.target.copy(homeCamera.target)
             camera.position.copy({ x: homeCamera.position.x, y: homeCamera.position.y, z: homeCamera.position.z })
             controler.update()
           }
-          if (index === 0) {
-            snapToHome()
-            return
-          }
-          if (prevIndex !== 0) snapToHome()
-          // 目标点先切过去：flyTo 飞行期间每帧都会 lookAt 控制器 target，视线不会先飞后转
-          controler.target.copy(viewCamera.target)
-          // 组件统一飞行：内部会锁住控制器、按每段时长补间，落地后重建控制状态
-          // Cubic.Out 起步快、收尾缓，和页面原先的 thingAnimate 手感一致
-          await sceneView.flyTo(
-            camera.position,
-            [new THREE.Vector3(viewCamera.position.x, viewCamera.position.y, viewCamera.position.z)],
-            2500,
-            null,
-            TWEEN.Easing.Cubic.Out
-          )
+          // 目标点先切过去：飞行期间每帧都会 lookAt 控制器 target，视线不会先飞后转
+          await fly(viewCamera.position, viewCamera.target)
       },
       // 根据相机高度控制楼顶显示和隐藏
       async onChangeByDistance(renderCamera) {
@@ -1155,7 +1246,7 @@
         if(roofObject) {
           // 显示楼顶时加上延迟，解决进入时闪烁
           if(!roofObject.visible) await new Promise((resolve) => { setTimeout(() => resolve(), 100)})
-          roofObject.visible = roomTopShow
+          roofObject.visible = false
         }
         // 根据相机高度显示或隐藏精灵材质和 CSS2DObject
         this.doorDeviceGroup.children.forEach(child => {
@@ -1310,7 +1401,11 @@
       animationStep(delta) {
         // 漫游时把组件相机切到漫游相机，让渲染与文本层都跟着走
         const renderCamera = this.isRoaming ? this.roamingCamera : camera
-        if (sceneView.camera !== renderCamera) sceneView.camera = renderCamera
+        if (sceneView.camera !== renderCamera) sceneView.setCamera(renderCamera)
+        // 漫游时每帧跟随人物（不依赖移动 tween，人物站着也别让镜头僵在原地）
+        if (this.isRoaming) {
+          this.updateRoamingCamera()
+        }
 
         // 更新动画混合器
         if (mixer) {
@@ -1762,3 +1857,6 @@
   }
 }
 </style>
+
+
+

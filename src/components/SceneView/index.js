@@ -102,6 +102,8 @@ class SceneView {
         this.events = new THREE.EventDispatcher();
         this._running = false;
         this._animateLocks = 0;
+        // 正在运行的补间链（用于 stopFly 主动打断）
+        this._animChains = [];
 
         // 开发工具
         this.devTools = null;
@@ -267,11 +269,12 @@ class SceneView {
             this.dirLight.shadow.camera.far = shadow.shadowCameraFar;
             this.dirLight.shadow.mapSize.width = shadow.shadowCameraMapSize.width;
             this.dirLight.shadow.mapSize.height = shadow.shadowCameraMapSize.height;
-            this.dirLight.shadow.normalBias = shadow.normalBias;
-            this.dirLight.shadow.radius = shadow.shadowRadius;
-            this.dirLight.shadow.bias = shadow.bias;
-            this.dirLight.shadow.blurSamples = shadow.blurSamples;
-            this.dirLight.shadow.intensity = shadow.shadowIntensity;
+            // 下面这些只在调用方显式传了才覆盖，避免把 undefined 写进阴影参数里
+            if (shadow.normalBias !== undefined) this.dirLight.shadow.normalBias = shadow.normalBias;
+            if (shadow.shadowRadius !== undefined) this.dirLight.shadow.radius = shadow.shadowRadius;
+            if (shadow.bias !== undefined) this.dirLight.shadow.bias = shadow.bias;
+            if (shadow.blurSamples !== undefined) this.dirLight.shadow.blurSamples = shadow.blurSamples;
+            if (shadow.shadowIntensity !== undefined) this.dirLight.shadow.intensity = shadow.shadowIntensity;
 
             this.dirLight.target.position.set(target.x, target.y, target.z);
             this.scene.add(this.dirLight);
@@ -721,11 +724,15 @@ class SceneView {
         try {
             await new Promise((resolve) => {
                 let previous = null;
+                const chain = { target, tweens: [], resolve, finished: false };
+                if (!this._animChains) this._animChains = [];
+                this._animChains.push(chain);
                 for (const point of points) {
                     const segmentDuration = this._resolveDuration(target, point, duration);
                     const tween = new TWEEN.Tween(target, true)
                         .to(point, segmentDuration)
                         .easing(ease);
+                    chain.tweens.push(tween);
 
                     tween.onUpdate(() => {
                         if (typeof onUpdate === 'function') onUpdate(target);
@@ -736,8 +743,15 @@ class SceneView {
 
                     previous = tween;
                 }
-                if (previous) previous.onComplete(() => resolve());
-                else resolve();
+                const finish = () => {
+                    if (chain.finished) return;
+                    chain.finished = true;
+                    const idx = this._animChains ? this._animChains.indexOf(chain) : -1;
+                    if (idx > -1) this._animChains.splice(idx, 1);
+                    resolve();
+                };
+                if (previous) previous.onComplete(finish);
+                else finish();
             });
         } finally {
             this._animateLocks = Math.max(0, this._animateLocks - 1);
@@ -746,6 +760,43 @@ class SceneView {
                 this.controls.update();
                 if (this._animateLocks === 0) this.controls.enabled = true;
             }
+        }
+    }
+
+    /**
+     * 主动打断正在运行的补间链
+     * @param {object} [target] 只打断该对象上的补间（如 camera.position）；不传则全部打断
+     * @returns {number} 被打断的链数
+     */
+    stopFly(target) {
+        const list = this._animChains || [];
+        let stopped = 0;
+        for (let i = list.length - 1; i >= 0; i--) {
+            const chain = list[i];
+            if (target && chain.target !== target) continue;
+            chain.tweens.forEach((tw) => { try { tw.stop(); } catch (e) { /* 忽略已结束的 tween */ } });
+            if (chain.finished) continue;
+            chain.finished = true;
+            list.splice(i, 1);
+            chain.resolve();
+            stopped++;
+        }
+        return stopped;
+    }
+
+    /**
+     * 切换渲染相机（漫游 / 跟随视角用）
+     * 不能只写 this.camera：开了后处理时渲染走 composer 里的 RenderPass，
+     * 它构造时就把旧相机存了下来，不一起换的话画面永远停在旧机位
+     * @param {THREE.Camera} cam
+     */
+    setCamera(cam) {
+        if (!cam) return;
+        this.camera = cam;
+        const pp = this.postProcessing;
+        if (pp) {
+            if (pp.renderPass) pp.renderPass.camera = cam;
+            if (pp.gtaoPass) pp.gtaoPass.camera = cam;
         }
     }
 
