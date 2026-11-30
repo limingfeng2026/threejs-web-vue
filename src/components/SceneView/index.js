@@ -833,15 +833,19 @@ class SceneView {
      * @param {number} width 带宽，世界单位（如 0.3 表示总宽 0.3，不是像素）
      * @param {boolean} [closed=false] 是否闭合：true 时首尾自动相接（首尾重复的点会先去重），
      *        适合城市边界、环线这类绕一圈的轮廓；false 为开放折线
-     * @param {number} [y=0] 带子所在高度；贴地用时建议给 0.02 左右，防止和地面 z-fighting 闪烁
+     * @param {number|null} [y=0] 带子所在高度：给数字表示整条带压在同一高度（贴地用，建议 0.02 防 z-fighting）；
+     *        给 null 表示沿用每个点自身的 y，跟随三维轨迹起伏（楼层里画巡更路线就用这种）
      * @returns {THREE.BufferGeometry|null} 带状几何；点数不足时返回 null
      */
     ribbonGeometry(points, width, closed = false, y = 0) {
         const list = Array.isArray(points) ? points : [];
         if (list.length < 2) return null;
 
+        const is3D = (p) => typeof p.z === 'number';
         const getX = (p) => (typeof p.x === 'number' ? p.x : 0);
         const getZ = (p) => (typeof p.z === 'number' ? p.z : (typeof p.y === 'number' ? p.y : 0));
+        const getY = (p) => (is3D(p) && typeof p.y === 'number' ? p.y : 0);
+        const fixedY = typeof y === 'number' && !Number.isNaN(y) ? y : null;
         const almostSame = (a, b) => Math.hypot(getX(a) - getX(b), getZ(a) - getZ(b)) < 1e-6;
 
         let n = list.length;
@@ -880,8 +884,8 @@ class SceneView {
             // 水平面内垂直于切线的法线
             const nx = -tz / len;
             const nz = tx / len;
-            positions.set([getX(p) + nx * half, y, getZ(p) + nz * half], i * 6);
-            positions.set([getX(p) - nx * half, y, getZ(p) - nz * half], i * 6 + 3);
+            positions.set([getX(p) + nx * half, fixedY === null ? getY(p) : fixedY, getZ(p) + nz * half], i * 6);
+            positions.set([getX(p) - nx * half, fixedY === null ? getY(p) : fixedY, getZ(p) - nz * half], i * 6 + 3);
             const u = acc / total;
             uvs.set([u, 0, u, 1], i * 4);
             acc += segLength[i] || 0;

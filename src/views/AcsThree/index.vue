@@ -66,7 +66,7 @@
   import SceneView from '@/components/SceneView/index.js'   // 场景统一由组件库装配
   import SceneLoading from '@/components/SceneLoading/index.vue'   // 全局公共加载遮罩
   import TWEEN from '@tweenjs/tween.js'
-  import { PathPointList, PathGeometry } from 'three.path'
+  // 轨迹带已改用 SceneView.ribbonGeometry，不再依赖 three.path
   let sceneView;   // SceneView 实例：渲染循环 / 控制器 / 文本层都归它管
   let scene;
   let camera;
@@ -1016,14 +1016,12 @@
           points.push(new THREE.Vector3(roomB.startP.x, roomB.startP.y + tanslateY, roomB.startP.z));
           points.push(new THREE.Vector3(roomB.endP.x, roomB.endP.y + tanslateY, roomB.endP.z));
         }
-        // 使用 three.path 创建路径
-        let pathPointList = new PathPointList()
-        pathPointList.set(points, 1, 10, new THREE.Vector3(0,1,0), false)
-        let geometry = new PathGeometry()
-        geometry.update(pathPointList, {
-          width: 6,
-          arrow: false
-        })
+        // 轨迹带改用公共的 ribbonGeometry（带宽度的平面线），替掉 three.path 的 PathPointList + PathGeometry：
+        // 高度传 null 表示沿用每个点自己的 y；tension 0.1 让转角只留一点圆角，带宽不会在直角处被挤没
+        const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.1)
+        const samples = curve.getPoints(Math.max(60, Math.round(curve.getLength() / 1.5)))
+        const geometry = sceneView.ribbonGeometry(samples, 6, false, null)
+        if (!geometry) return
         const line = new THREE.Mesh(geometry, material);
       
         line.name = `line_${startKey}`;
