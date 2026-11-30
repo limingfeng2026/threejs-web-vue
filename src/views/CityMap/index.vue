@@ -547,7 +547,8 @@ const buildFlyLines = (target) => {
     flyGroup.add(buildBaseLine(curve))
     flyGroup.add(buildFlyPoints(curve))
   })
-  flyGroup.visible = true
+  // 卫星实景下不显示飞线：真影像上再叠一层光带更像"特效刷在照片上"，也糊住地面细节
+  flyGroup.visible = theme === 'dark'
 }
 
 // ============ 主题切换的扩散波（地面瓦片 + 楼体共用一套半径） ============
