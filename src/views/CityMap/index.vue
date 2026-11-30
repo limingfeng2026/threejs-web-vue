@@ -727,6 +727,8 @@ const buildBuildings = () => {
 // ============ 地铁线路与站点 ============
 const METRO_Y = 0.04
 const METRO_LABEL_Y = 0.12 // 站点标签离地高度
+// 地铁线带宽（世界单位）：1px 的 Line 在这个视距下几乎看不见，换成扁带后这个值就是实际宽度
+const METRO_LINE_W = 0.055
 const buildMetro = async () => {
   const resp = await fetch('/3d/source/cs_dt.json')
   const data = await resp.json()
@@ -764,20 +766,19 @@ const buildMetro = async () => {
 
     // tension 0.1：站点之间基本走直线，只在转角处留一点点圆角；原来默认 0.5 是"香肠状"的圆
     const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.1)
-    // 采样成密集折线（Line 只有 1px，靠采样密度保证缓弯不折棱）
-    const segCount = Math.max(160, pts.length * 24)
+    // 采样间距按弧长给：扁带相邻采样点间距一旦小于半宽，急弯处两侧会自相交、出现缺口，
+    // 所以固定每段约 0.05 世界单位（略大于 METRO_LINE_W 的半宽），而不是按站点数量拍 24
+    const segCount = Math.max(60, Math.min(1600, Math.round(curve.getLength() / 0.05)))
     const samples = curve.getPoints(segCount)
 
-    // 累计弧长归一化 → 每个顶点的流光坐标，替代原 tube 的 uv.x
-    const prog = new Float32Array(samples.length)
-    let total = 0
-    for (let i = 1; i < samples.length; i++) {
-      total += samples[i].distanceTo(samples[i - 1])
-      prog[i] = total
-    }
-    if (total > 0) for (let i = 0; i < prog.length; i++) prog[i] /= total
-
-    const lineGeo = new THREE.BufferGeometry().setFromPoints(samples)
+    // 线不再是 1px 的 THREE.Line，改成贴地的扁带（SceneView.ribbonGeometry）：
+    // 带宽是世界单位，跟着场景缩放；几何自带的 uv.x 就是按弧长算好的 0~1 进度，
+    // 直接搬给 shader 当 aProgress 用，流光的亮核/拖尾分布与原来一致
+    const lineGeo = sceneView.ribbonGeometry(samples, METRO_LINE_W, false, METRO_Y)
+    if (!lineGeo) return
+    const uvAttr = lineGeo.getAttribute('uv')
+    const prog = new Float32Array(uvAttr.count)
+    for (let i = 0; i < uvAttr.count; i++) prog[i] = uvAttr.getX(i)
     lineGeo.setAttribute('aProgress', new THREE.BufferAttribute(prog, 1))
 
     const lineMat = new THREE.ShaderMaterial({
@@ -806,7 +807,7 @@ const buildMetro = async () => {
     lineMat.userData.legendIndex = metroLegends.value.length
     metroLegends.value.push({ name: line.ln, color: '#' + line.cl })
     metroMats.push(lineMat)
-    const lineObj = new THREE.Line(lineGeo, lineMat)
+    const lineObj = new THREE.Mesh(lineGeo, lineMat)
     lineObj.renderOrder = 8 // 在所有透明楼体（1/2）之后画，线永远浮在上面
     lineObj.userData.legendIndex = lineMat.userData.legendIndex
     metroLineObjs.push(lineObj)
