@@ -1,6 +1,18 @@
 <template>
-  <div class="asc-home-three-view" ref="threeWrap">
+  <div class="asc-home-three-view" :class="{ 'is-night': isNight }" ref="threeWrap">
     <div class="home-view" ref="views"></div>
+    <!-- 昼夜切换：右上角，一点下去天空、灯光、泛光一起换 -->
+    <button
+      v-show="!showLoading"
+      class="day-night-btn"
+      :class="{ 'is-night': isNight }"
+      :title="isNight ? '切回白天' : '切到黑夜'"
+      @click="toggleDayNight"
+    >
+      <span class="dn-icon">{{ isNight ? '☾' : '☀' }}</span>
+      <span class="dn-text">{{ isNight ? '夜间模式' : '白天模式' }}</span>
+      <i class="dn-track"><i class="dn-knob" /></i>
+    </button>
     <!-- 添加视角切换按钮 -->
     <!-- 视角 / 演示控制区 -->
     <div class="view-buttons-bottom" :class="{ isRoaming }" v-show="!showLoading">
@@ -94,6 +106,7 @@
     data() {
       return {
         views: null,
+        isNight: false, // 昼夜状态：右上角按钮切换，天空/灯光/泛光一起换
         animateId: null,
         rooms: ['1901', '1902', '1904', '1905', '1906', '1907'], // 用于存储房间对象
         activeDoorIndex: [], // 用于存储当前激活的门的索引
@@ -324,9 +337,17 @@
             maxDistance: 1000,
           },
           postProcessing: {
-            enabled: false,
-            // 原页面是 r140 默认 NoToneMapping，组件默认 ACES 会把灰阶压暗，这里还原
+            // 只为了让 output 走 NoToneMapping：原页面 r140 就是不做色调映射，组件默认 ACES 会把灰阶压暗
+            // 夜景不使用泛光：这栋楼是大面积灰白面，阈值再高也会整屏泛白，改为压暗画布 + 标签自发光
+            enabled: true,
             output: { toneMapping: THREE.NoToneMapping, toneMappingExposure: 1 },
+            bloom: { enabled: false, strength: 0.55, radius: 0.35, threshold: 0.78 },
+            smaa: { enabled: false },
+            vignette: { enabled: false },
+            gtao: { enabled: false },
+            film: { enabled: false },
+            bokeh: { enabled: false },
+            outline: { enabled: false },
           },
         })
         scene = sceneView.scene
@@ -343,9 +364,17 @@
         }
 
         // 原页面第二盏平行光（对称补光），组件只给一盏，这里补上
+        // 存引用：昼夜切换要一起调它的颜色与强度
         const fillLight = new THREE.DirectionalLight(0xffffff, 0.6)
         fillLight.position.set(150, 850, -300)
         scene.add(fillLight)
+        this.fillLight = fillLight
+
+        // 白天不需要泛光（管线里本来就关了），留着这句兜底
+        if (sceneView.bloomPass) sceneView.bloomPass.enabled = false
+
+        // 天空球：白天是原来那块纯色，夜里换成"顶深蓝、地平线带城市光的"渐变
+        this.buildSky()
 
         // 漫游相机
         this.roamingCamera = markRaw(new THREE.PerspectiveCamera(45, this.views.clientWidth / this.views.clientHeight, 1, 5000))
@@ -353,6 +382,122 @@
         // 每帧业务回调交给组件驱动，start() 后自动跑
         sceneView.animateCallback = (delta) => this.animationStep(delta)
         sceneView.start()
+      },
+      // 天空球：r=2400（相机 far=5000 之内），背面渲染、不写深度，只负责背景渐变
+      // 白天两个颜色相同 → 与原来那块纯色背景像素级一致；夜里换成"顶墨蓝、地平线泛蓝"的城市夜空
+      buildSky() {
+        const uniforms = {
+          topColor: { value: new THREE.Color(0xc7ffff) },
+          bottomColor: { value: new THREE.Color(0xc7ffff) },
+        }
+        const sky = new THREE.Mesh(
+          new THREE.SphereGeometry(2400, 32, 16),
+          new THREE.ShaderMaterial({
+            uniforms,
+            side: THREE.BackSide,
+            depthWrite: false,
+            fog: false,
+            vertexShader: `
+              varying vec3 vWorld;
+              void main() {
+                vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+              }
+            `,
+            fragmentShader: `
+              uniform vec3 topColor;
+              uniform vec3 bottomColor;
+              varying vec3 vWorld;
+              void main() {
+                float h = normalize(vWorld).y;                       // -1 地平线 → 1 天顶
+                float t = pow(clamp(h * 0.5 + 0.5, 0.0, 1.0), 1.5);
+                gl_FragColor = vec4(mix(bottomColor, topColor, t), 1.0);
+              }
+            `,
+          })
+        )
+        sky.name = 'acs_sky'
+        sky.frustumCulled = false
+        scene.add(sky)
+        // 组件默认用 scene.background 纯色填底，它会把天空球整块盖住（夜里天空调不暗就是这原因）
+        // 交给天空球填充背景：白天两色都是 #c7ffff，与原来的纯色像素一致；夜里才有渐变
+        scene.background = null
+        this.skyUniforms = uniforms
+      },
+      // 昼夜切换入口（右上角按钮）
+      toggleDayNight() {
+        this.applyDayNight(!this.isNight)
+      },
+      // 一次把天空 / 环境光 / 主光 / 补光 / 泛光同时换过去，平滑过渡 0.7s
+      applyDayNight(night, animate = true) {
+        this.isNight = night
+        if (!sceneView || !sceneView.ambLight || !this.skyUniforms) return
+        const amb = sceneView.ambLight
+        const dir = sceneView.dirLight
+        const fill = this.fillLight
+        const bloom = sceneView.bloomPass
+
+        const from = {
+          skyTop: this.skyUniforms.topColor.value.clone(),
+          skyBottom: this.skyUniforms.bottomColor.value.clone(),
+          ambC: amb.color.clone(),
+          ambI: amb.intensity,
+          dirC: dir.color.clone(),
+          dirI: dir.intensity,
+          fillC: fill ? fill.color.clone() : new THREE.Color(0xffffff),
+          fillI: fill ? fill.intensity : 0,
+          bloomI: bloom ? bloom.strength : 0,
+        }
+        const to = night
+          ? {
+              skyTop: new THREE.Color(0x071018),     // 夜里就要一个干净的暗色，不做渐变
+              skyBottom: new THREE.Color(0x071018),
+              ambC: new THREE.Color(0x1b2c42),
+              ambI: 2.4,
+              dirC: new THREE.Color(0x6f9cff),       // 月光：偏冷
+              dirI: 0.28,
+              fillC: new THREE.Color(0x1b2c42),
+              fillI: 0.18,
+              bloomI: 0.55,                          // 只让真正的亮面（标签、屏幕、窗外）晕光
+            }
+          : {
+              skyTop: new THREE.Color(0xc7ffff),
+              skyBottom: new THREE.Color(0xc7ffff),
+              ambC: new THREE.Color(0x404040),
+              ambI: 6,
+              dirC: new THREE.Color(0xffffff),
+              dirI: 0.6,
+              fillC: new THREE.Color(0xffffff),
+              fillI: 0.6,
+              bloomI: 0,
+            }
+        // 泛光只在夜里参与渲染，白天整条 pass 跳过，保证白天的像素与原来一致
+        // 阈值必须高：这栋楼是灰白大块面，阈值一低整屏都会泛白糊成一团
+        if (bloom) {
+          bloom.enabled = night
+          bloom.threshold = night ? 0.78 : 0.2
+          bloom.radius = night ? 0.35 : 0.45
+        }
+
+        const tw = { t: 0 }
+        new TWEEN.Tween(tw, true) // 第二个参数 true = 加入主组，否则 TWEEN.update 永远推不动它
+          .to({ t: 1 }, animate ? 700 : 1)
+          .easing(TWEEN.Easing.Quadratic.InOut)
+          .onUpdate(() => {
+            const t = tw.t
+            this.skyUniforms.topColor.value.copy(from.skyTop).lerp(to.skyTop, t)
+            this.skyUniforms.bottomColor.value.copy(from.skyBottom).lerp(to.skyBottom, t)
+            amb.color.copy(from.ambC).lerp(to.ambC, t)
+            amb.intensity = from.ambI + (to.ambI - from.ambI) * t
+            dir.color.copy(from.dirC).lerp(to.dirC, t)
+            dir.intensity = from.dirI + (to.dirI - from.dirI) * t
+            if (fill) {
+              fill.color.copy(from.fillC).lerp(to.fillC, t)
+              fill.intensity = from.fillI + (to.fillI - from.fillI) * t
+            }
+            if (bloom) bloom.strength = from.bloomI + (to.bloomI - from.bloomI) * t
+          })
+          .start()
       },
       // 创建文本
       createText(model, className, text, position, type='2d', offset) {
@@ -1272,6 +1417,11 @@
   overflow: hidden;
   position: relative;
   background: #C7FFFF;
+  transition: background 0.7s ease;
+  &.is-night {
+    /* 画布外的兜底底色也跟着压暗，避免切换瞬间边缘闪一块亮青 */
+    background: #071018;
+  }
   border: none;
   .home-view {
     position: absolute;
@@ -1279,6 +1429,67 @@
     left: 0;
     width: 100%;
     height: 100%;
+  }
+  /* 昼夜切换：右上角悬浮胶囊，深色玻璃 + 青边，与页内 HUD 同一套语言 */
+  .day-night-btn {
+    position: absolute;
+    top: 18px;
+    right: 22px;
+    z-index: 12;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 12px;
+    cursor: pointer;
+    color: #eaf9ff;
+    font-size: 12px;
+    letter-spacing: 1px;
+    border-radius: 18px;
+    border: 1px solid rgba(79, 209, 255, 0.55);
+    background: linear-gradient(180deg, rgba(10, 32, 50, 0.86) 0%, rgba(5, 15, 26, 0.92) 100%);
+    box-shadow: 0 0 14px -6px rgba(79, 209, 255, 0.9), inset 0 0 12px -8px rgba(124, 247, 196, 0.9);
+    backdrop-filter: blur(4px);
+    transition: border-color 0.35s ease, box-shadow 0.35s ease;
+  }
+  .day-night-btn:hover {
+    border-color: rgba(124, 247, 196, 0.95);
+    box-shadow: 0 0 18px -4px rgba(124, 247, 196, 0.95), inset 0 0 14px -6px rgba(79, 209, 255, 0.9);
+  }
+  .day-night-btn.is-night {
+    color: #cfe4ff;
+    border-color: rgba(122, 167, 255, 0.7);
+  }
+  .dn-icon {
+    font-size: 14px;
+    line-height: 1;
+  }
+  .dn-text {
+    white-space: nowrap;
+  }
+  /* 小滑轨：左亮右暗，指示当前是白天还是夜里 */
+  .dn-track {
+    position: relative;
+    display: inline-block;
+    width: 26px;
+    height: 14px;
+    border-radius: 7px;
+    background: linear-gradient(90deg, rgba(79, 209, 255, 0.85), rgba(122, 167, 255, 0.5));
+    box-shadow: inset 0 0 6px -3px rgba(0, 0, 0, 0.9);
+  }
+  .dn-knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #eaf9ff;
+    box-shadow: 0 0 6px rgba(124, 247, 196, 0.9);
+    transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  .is-night .dn-knob {
+    transform: translateX(12px);
   }
   .view-buttons {
     position: absolute;
@@ -1315,7 +1526,7 @@
       background: linear-gradient(90deg, transparent, rgba(79, 209, 255, 0.55), rgba(124, 247, 196, 0.4), rgba(79, 209, 255, 0.55), transparent);
     }
     &.isRoaming {
-      transform: translateY(54px);
+      transform: translateY(100px);
       transition: 0.8s ease-out;
     }
     .view-button {
@@ -1594,4 +1805,18 @@
       background: orangered;
     }
   }
+</style>
+
+<!-- 夜间辉光要打在 CSS3D 标签上，那些 DOM 是 SceneView 动态建的（没有 scoped 的 data-v 标记），
+     所以单独开一块非 scoped 样式，只对夜间生效 -->
+<style lang="scss">
+.asc-home-three-view {
+  .point-text {
+    transition: filter 0.7s ease;
+  }
+  &.is-night .point-text {
+    /* 场景压暗后，让 RFID 标签自己发光，成为夜色里的亮点 */
+    filter: drop-shadow(0 0 6px rgba(69, 230, 226, 0.95)) drop-shadow(0 0 16px rgba(69, 230, 226, 0.5));
+  }
+}
 </style>
