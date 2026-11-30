@@ -1886,7 +1886,9 @@ onUnmounted(() => {
   line-height: 1;
   letter-spacing: 0.4px;
   white-space: nowrap;
-  pointer-events: none;
+  /* 必须 !important：CSS3DRenderer 会给每个元素写内联 pointer-events: auto，
+     普通类选择器压不过内联样式，标签就会变成全屏的"滚轮陷阱" */
+  pointer-events: none !important;
   color: rgba(232, 249, 255, 0.96);
   background: rgba(4, 18, 30, 0.74);
   border: 1px solid rgba(120, 230, 255, 0.34);
@@ -1905,12 +1907,12 @@ onUnmounted(() => {
   line-height: 1;
   white-space: nowrap;
   color: #eaf9ff;
-  pointer-events: none;
+  /* 同上：换乘站标签只是纯展示，不要接鼠标事件 */
+  pointer-events: none !important;
   background: rgba(4, 18, 30, 0.9);
   border: 1px solid rgba(120, 230, 255, 0.9);
   border-radius: 3px;
   box-shadow: 0 0 9px -3px rgba(120, 230, 255, 0.95);
-  pointer-events: auto !important;
 }
 
 .metro-hub i {
