@@ -726,8 +726,6 @@ const buildBuildings = () => {
 // ============ 地铁线路与站点 ============
 const METRO_Y = 0.04
 const METRO_LABEL_Y = 0.12 // 站点标签离地高度
-// 标签屏幕空间补偿的参考距离：开场飞入后相机距标签约 15 单位，取它做基准，观感与改动前一致
-const METRO_LABEL_REF_DIST = 16
 const buildMetro = async () => {
   const resp = await fetch('/3d/source/cs_dt.json')
   const data = await resp.json()
@@ -853,7 +851,7 @@ const buildMetro = async () => {
     }
     const label = sceneView.createText({ element: el, className: el.className, type: '3ds' })
     // 卡片化之后整体变宽，缩放比原来纯文字小一点，密度才不会被放大
-    const s = isHub ? 0.018 : 0.015
+    const s = isHub ? 0.008 : 0.006
     label.scale.set(s, s, s)
     label.position.set(x, METRO_LABEL_Y, -y)
     // 记下基准缩放，每帧按相机距离补偿成"屏幕恒定大小"，否则远端站点会缩成看不清的小点
@@ -1214,26 +1212,8 @@ const onFrame = (delta) => {
   if (poiRippleMat) poiRippleMat.uniforms.uTime.value = elapsed
   // 描边相机跟随主相机（隔离场景只有几何、没有自己的相机）
   if (sceneView && sceneView.outlinePass) sceneView.outlinePass.renderCamera = camera
-  // 地铁站标签按深度严格反向补偿：CSS3D 只是把 DOM 贴到 3D 坐标上，透视投影照样按距离缩放，
-  // 所以要让站名在屏幕上恒定，必须让缩放正比于它在相机空间的深度（而不是世界距离，后者在视场边缘会偏）
-  // 选中某条线时，该线站名放大到能读，其余线缩成小字当背景，避免 34 站挤成一团
-  if (camera && metroLabels.length) {
-    const act = activeMetroLine.value
-    camera.updateMatrixWorld()
-    camera.matrixWorldInverse.copy(camera.matrixWorld).invert()
-    metroGroup.updateMatrixWorld()
-    const inv = camera.matrixWorldInverse.elements
-    for (let i = 0; i < metroLabels.length; i++) {
-      const lab = metroLabels[i]
-      const target = act < 0 ? 1 : lab.lines.has(act) ? 2.1 : 0.75
-      lab.k += (target - lab.k) * Math.min(1, delta * 8)
-      // 用世界坐标（标签挂在 metroGroup 上，局部坐标直接喂相机逆矩阵会算错深度）
-      const mw = lab.label.matrixWorld.elements
-      const depth = -(inv[2] * mw[12] + inv[6] * mw[13] + inv[10] * mw[14] + inv[14])
-      const grow = Math.max(0.3, depth) / METRO_LABEL_REF_DIST
-      lab.label.scale.setScalar(lab.base * lab.k * grow)
-    }
-  }
+  // 站名标签不做任何逐帧缩放：尺寸就用 createText 创建时给的 scale，
+  // 远近变化交给透视投影自己表现（拉远变小、拉近变大），符合"标签属于空间"的直觉
   // 加载进度：真实资源进度为主，目标没满时自己再往 99 蹭，避免长时间钉在 75%
   if (loading.value) {
     const step = Math.min(1, delta * 6)
