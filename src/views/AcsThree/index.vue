@@ -112,6 +112,12 @@
   // 外扩底板：比模型大一圈的地面，楼体不再像浮在背景里；颜色同属冷青系，昼夜跟着 lerp
   const DAY_GROUND_COLOR = 0x14343f
   const NIGHT_GROUND_COLOR = 0x0b1e28   // 比夜色背景亮一档，夜里仍能看出楼体脚下有地面
+  // 底板蜂窝网格：青色线格 + 向外扩散的扫描波纹，昼夜只改亮度和透明度
+  const GROUND_GRID_COLOR_DAY = 0x54e0ff
+  const GROUND_GRID_COLOR_NIGHT = 0x7bf0ff
+  const GROUND_GRID_OPACITY_DAY = 0.2
+  const GROUND_GRID_OPACITY_NIGHT = 0.33
+  const GROUND_GRID_SCALE = 16          // 单个六边形的半径（世界单位），越小越密
   const GROUND_SCALE = 3        // 底板长宽 = 模型包围盒的 3 倍
   const GROUND_Y_OFFSET = 0.6   // 沉到模型最低点下方一点，避开模型自带地砖的 z-fighting
   const SPRITE_LABEL_SCALE = 0.055   // 世界尺寸系数：13px 卡片 × 0.055 ≈ 原来的 30px × 0.03
@@ -262,6 +268,7 @@
         personMan: null,
         personWoman: null,
         groundMesh: null, // 比模型大一圈的底板，昼夜切换时跟着变色
+        groundGrid: null, // 底板上的蜂窝网格层，逐帧推进 uTime 做流动
         cameraOffset: { x: 0, y: 18, z: -16 }, // 相机偏移量
         cameraTargetOffset: { x: 0, y: 10, z: 30 }, // 相机目标点
         // 新增漫游相机相关属性
@@ -465,6 +472,8 @@
           hemiI: hemi ? hemi.intensity : 0,
           bgC: scene.background && scene.background.isColor ? scene.background.clone() : new THREE.Color(DAY_BG_COLOR),
           groundC: this.groundMesh ? this.groundMesh.material.color.clone() : new THREE.Color(DAY_GROUND_COLOR),
+          gridC: this.groundGrid ? this.groundGrid.material.uniforms.uColor.value.clone() : new THREE.Color(GROUND_GRID_COLOR_DAY),
+          gridO: this.groundGrid ? this.groundGrid.material.uniforms.uOpacity.value : GROUND_GRID_OPACITY_DAY,
           bloomI: bloom ? bloom.strength : 0,
         }
         // 目标值全部走常量：白天 = 初始化那套，晚上 = NIGHT_LIGHT，避免两处写死后切回来走样
@@ -481,6 +490,8 @@
               hemiI: NIGHT_LIGHT.hemiIntensity,
               bgC: new THREE.Color(NIGHT_BG_COLOR),
               groundC: new THREE.Color(NIGHT_GROUND_COLOR),
+              gridC: new THREE.Color(GROUND_GRID_COLOR_NIGHT),
+              gridO: GROUND_GRID_OPACITY_NIGHT,
               bloomI: 0.55,                          // 只让真正的亮面（标签、屏幕、窗外）晕光
             }
           : {
@@ -495,6 +506,8 @@
               hemiI: DAY_LIGHT.hemiIntensity,
               bgC: new THREE.Color(DAY_BG_COLOR),
               groundC: new THREE.Color(DAY_GROUND_COLOR),
+              gridC: new THREE.Color(GROUND_GRID_COLOR_DAY),
+              gridO: GROUND_GRID_OPACITY_DAY,
               bloomI: 0,
             }
         // 泛光只在夜里参与渲染，白天整条 pass 跳过，保证白天的像素与原来一致
@@ -542,6 +555,12 @@
             // 外扩底板同步过渡，不然夜里灯都暗了底板还亮着一块
             if (this.groundMesh) {
               this.groundMesh.material.color.copy(from.groundC).lerp(to.groundC, t)
+            }
+            // 蜂窝网格跟着昼夜换亮度和透明度
+            if (this.groundGrid) {
+              const u = this.groundGrid.material.uniforms
+              u.uColor.value.copy(from.gridC).lerp(to.gridC, t)
+              u.uOpacity.value = from.gridO + (to.gridO - from.gridO) * t
             }
           })
           // 位图 sprite 不能靠 CSS 过渡，灯光过渡结束时统一重建一次昼夜配色
@@ -632,6 +651,88 @@
           ground.name = 'acs_ground'
           scene.add(ground)
           this.groundMesh = markRaw(ground)
+
+          // 蜂窝网格层：单独一张透明平面叠在底板上方，用 shader 画六边形线格
+          // 拆成独立一层是为了不动底板的 MeshStandardMaterial —— 那个还得老老实实收阴影
+          const gridGeo = new THREE.PlaneGeometry(sizeX, sizeZ)
+          const cx = (modelBox.min.x + modelBox.max.x) / 2
+          const cz = (modelBox.min.z + modelBox.max.z) / 2
+          // 网格从楼体附近开始淡出、越往外越实：不然楼内缝隙里也会透出蜂窝，看着像地上贴了墙纸
+          const radius = Math.max(modelBox.max.x - modelBox.min.x, modelBox.max.z - modelBox.min.z) / 2
+          const gridMat = new THREE.ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            uniforms: {
+              uColor: { value: new THREE.Color(GROUND_GRID_COLOR_DAY) },
+              uScale: { value: GROUND_GRID_SCALE },
+              uTime: { value: 0 },
+              uOpacity: { value: GROUND_GRID_OPACITY_DAY },
+              uCenter: { value: new THREE.Vector2(cx, cz) },
+              uInner: { value: radius * 0.95 },
+              uOuter: { value: radius * 1.75 },
+            },
+            vertexShader: `
+              varying vec2 vXZ;
+              void main() {
+                vec4 wp = modelMatrix * vec4(position, 1.0);
+                vXZ = wp.xz;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+              }
+            `,
+            fragmentShader: `
+              precision highp float;
+              varying vec2 vXZ;
+              uniform vec3 uColor;
+              uniform float uScale;
+              uniform float uTime;
+              uniform float uOpacity;
+              uniform vec2 uCenter;
+              uniform float uInner;
+              uniform float uOuter;
+
+              const vec2 R = vec2(1.0, 1.7320508);
+
+              float hexDist(vec2 p) {
+                p = abs(p);
+                return max(dot(p, R * 0.5), p.x);
+              }
+              // 双格点法找最近的六边形中心，gv 是相对中心的局部坐标
+              vec4 hexCoords(vec2 uv) {
+                vec2 h = R * 0.5;
+                vec2 a = mod(uv, R) - h;
+                vec2 b = mod(uv - h, R) - h;
+                vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+                float y = 0.5 - hexDist(gv);   // 0 恰好在六边形边界上
+                vec2 id = uv - gv;
+                return vec4(y, id.x, id.y, 0.0);
+              }
+
+              void main() {
+                vec2 uv = vXZ / uScale;
+                vec4 hc = hexCoords(uv);
+                float aa = fwidth(hc.x) * 1.6;
+                float line = 1.0 - smoothstep(0.0, aa, hc.x);
+                // 从楼体中心向外扩散的环形波纹，扫过时把网格点亮
+                float wave = sin(length(vXZ) * 0.02 - uTime * 0.9);
+                float glow = smoothstep(0.72, 1.0, wave);
+                // 每个格子自己的微亮频率，让整片网格不是铁板一块
+                float twinkle = 0.5 + 0.5 * sin(hc.y * 2.7 + hc.z * 2.3 + uTime * 1.4);
+                // 距离掩码：楼体附近淡出，向外逐步变实
+                float fade = smoothstep(uInner, uOuter, length(vXZ - uCenter));
+                vec3 col = uColor * (1.0 + glow * 0.6 + twinkle * 0.18);
+                float alpha = (line * 0.8 + glow * 0.22 * (1.0 - line) + twinkle * 0.05) * uOpacity * fade;
+                gl_FragColor = vec4(col, min(alpha, 1.0));
+              }
+            `,
+          })
+          const grid = new THREE.Mesh(gridGeo, gridMat)
+          grid.rotation.x = -Math.PI / 2
+          grid.position.copy(ground.position)
+          grid.position.y += 0.03          // 抬一点点，别和底板抢深度
+          grid.renderOrder = 1
+          grid.name = 'acs_ground_grid'
+          scene.add(grid)
+          this.groundGrid = markRaw(grid)
         }
         // 阴影：家具/隔断把影子投到地砖上，地砖自己接收；玻璃这类透明材质只接收不投射，避免出现黑块
         model.traverse((obj) => {
@@ -801,6 +902,7 @@
         this.personMan = null
         this.personWoman = null
         this.groundMesh = null
+        this.groundGrid = null
         this.activeDoorIndex = []
         this.actions = {}
         if (this.closeTimer) clearTimeout(this.closeTimer)
@@ -1447,6 +1549,10 @@
         })
         if (arrowTexture) {
           arrowTexture.offset.x -= 0.03
+        }
+        // 底板蜂窝网格的时间轴：扫描波纹靠它往前走
+        if (this.groundGrid) {
+          this.groundGrid.material.uniforms.uTime.value += delta
         }
         // 实现闪烁效果
         this.onFlashLight(1)
