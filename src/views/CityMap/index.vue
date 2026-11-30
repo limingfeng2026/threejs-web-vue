@@ -866,11 +866,12 @@ const buildMetro = async () => {
 }
 
 // ============ 路网瓦片地面 ============
-// 两套底图：暗色矢量砖（本地渲染）/ 卫星影像砖（Esri World Imagery，同为 WGS84）
-// 卫星砖用 z13（每块覆盖 2×2 个 z14 块），刚好贴住同一个包围盒，且体积只有 1.5MB
+// 两套底图：暗色矢量砖（OpenFreeMap fiord 离线渲染）/ 卫星影像砖（Esri World Imagery，同为 WGS84）
+// 两块共用同一套 z14 网格与经纬包围盒：暗色每块 512px（z14 数据 2 倍密度）、卫星每块 512px（z15 影像 2×2 拼）
+// 全部走 WebP（地图类画面压缩率极高），两套加起来约 6MB，仍在 20MB 预算内
 const TILE_SETS = {
-  dark: { dir: '/tiles-ofm', zoom: 14, xMin: 13324, xMax: 13343, yMin: 6843, yMax: 6859, ext: '.png', opacity: 0.95 },
-  sat: { dir: '/tiles-sat', zoom: 13, xMin: 6662, xMax: 6671, yMin: 3421, yMax: 3429, ext: '.jpg', opacity: 1 },
+  dark: { dir: '/tiles-ofm', zoom: 14, xMin: 13324, xMax: 13343, yMin: 6843, yMax: 6859, ext: '.webp', opacity: 0.95 },
+  sat: { dir: '/tiles-sat', zoom: 14, xMin: 13324, xMax: 13343, yMin: 6843, yMax: 6859, ext: '.webp', opacity: 1 },
 }
 // 轻微外扩，吃掉浮点误差与纹理采样的发丝缝（0.6% ≈ 1cm）
 const TILE_OVERLAP = 1.006
