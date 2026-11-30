@@ -1116,14 +1116,21 @@
       },
       // 视角切换
       async switchToView(index) {
-          if(this.viewIndex == index) return
+          if (this.viewIndex === index) return
           this.viewIndex = index
-          const viewCamera = this.modelCameras[index];
-          controler.target.copy(viewCamera.target);
-          if(index != 0) {
-            camera.position.copy({x: this.modelCameras[0].position.x, y: this.modelCameras[0].position.y, z: this.modelCameras[0].position.z});
-          }
-          await this.thingAnimate(camera.position, viewCamera.position, 2500)
+          const viewCamera = this.modelCameras[index]
+          const homeCamera = this.modelCameras[0]
+          // 目标点先切过去：flyTo 飞行期间每帧都会 lookAt 控制器 target，视线不会先飞后转
+          controler.target.copy(viewCamera.target)
+          // 换到具体房间时走两段：先回到俯视机位，再俯冲进房间；回俯视图本身就是一段
+          const points = index !== 0
+            ? [
+                new THREE.Vector3(homeCamera.position.x, homeCamera.position.y, homeCamera.position.z),
+                new THREE.Vector3(viewCamera.position.x, viewCamera.position.y, viewCamera.position.z)
+              ]
+            : [new THREE.Vector3(homeCamera.position.x, homeCamera.position.y, homeCamera.position.z)]
+          // 组件统一飞行：内部会锁住控制器、每段按时长补间，落地后重建控制状态
+          await sceneView.flyTo(camera.position, points, 1100)
       },
       // 根据相机高度控制楼顶显示和隐藏
       async onChangeByDistance(renderCamera) {
@@ -1473,7 +1480,7 @@
       background: linear-gradient(90deg, transparent, rgba(79, 209, 255, 0.55), rgba(124, 247, 196, 0.4), rgba(79, 209, 255, 0.55), transparent);
     }
     &.isRoaming {
-      transform: translateY(100px);
+      transform: translateY(60px);
       transition: 0.8s ease-out;
     }
     .view-button {
