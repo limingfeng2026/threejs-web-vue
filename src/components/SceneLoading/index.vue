@@ -126,6 +126,17 @@ const display = computed(() => String(Math.round(pct.value)).padStart(2, '0'))
   color: #0d2438;
 }
 
+/* 装饰层一律不吃指针事件：它们铺满整屏，若默认可命中会把画布的滚轮/拖拽全挡掉
+   （loading 淡出的一两秒里最明显：看着场景已经出来了，鼠标却怎么滚都不动） */
+.sl-bg-glow,
+.sl-bg-grid,
+.sl-bg-vignette,
+.sl-scanline,
+.sl-corner,
+.sl-hud {
+  pointer-events: none;
+}
+
 /* ---------- 背景 ---------- */
 .sl-bg-glow {
   position: absolute;
