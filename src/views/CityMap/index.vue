@@ -208,7 +208,7 @@ const buildFlyPoints = (curve) => {
 }
 
 // ============ 点位：锥体 + 图文标签卡 + 浮动/自转 ============
-const POI_LABEL_SCALE = 0.011 // 卡片缩放：觉得大就调小（0.006~0.014 之间玩）
+const POI_LABEL_SCALE = 0.006 // 卡片缩放：觉得大就调小（0.006~0.014 之间玩）
 const buildPoints = () => {
   CITY_POINTS.forEach((point, index) => {
     // 瓦片包围盒外的点没有地板可踩，直接不画
@@ -354,6 +354,16 @@ const sweepU = {
   uSweepOn: { value: 0 },
 }
 
+// 楼体上升流光：暗色主题下一条光带沿高度从地面往楼顶循环爬升（0.4s 一格，整城成波次）
+const RISE_CFG = { color: 0x7ff0ff, speed: 0.38, width: 11.0, intensity: 0.62 }
+const riseU = {
+  uRiseT: { value: 0 },
+  uRiseOn: { value: 0 },
+  uRiseSpeed: { value: RISE_CFG.speed },
+  uRiseWidth: { value: RISE_CFG.width },
+  uRiseColor: { value: new THREE.Color(RISE_CFG.color) },
+}
+
 const buildBuildingMaterial = () => {
   const mat = new THREE.ShaderMaterial({
     uniforms: THREE.UniformsUtils.merge([
@@ -382,6 +392,11 @@ const buildBuildingMaterial = () => {
   mat.uniforms.uSweepW = sweepU.uSweepW
   mat.uniforms.uSweepColor = sweepU.uSweepColor
   mat.uniforms.uSweepOn = sweepU.uSweepOn
+  mat.uniforms.uRiseT = riseU.uRiseT
+  mat.uniforms.uRiseOn = riseU.uRiseOn
+  mat.uniforms.uRiseSpeed = riseU.uRiseSpeed
+  mat.uniforms.uRiseWidth = riseU.uRiseWidth
+  mat.uniforms.uRiseColor = riseU.uRiseColor
   return mat
 }
 
@@ -430,6 +445,7 @@ const buildBuildings = () => {
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(payload.position), 3))
     geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(payload.normal), 3))
     if (payload.uv) geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(payload.uv), 2))
+    if (payload.buildH) geo.setAttribute('aBuildH', new THREE.BufferAttribute(new Float32Array(payload.buildH), 1))
     if (payload.index) {
       const IndexArr = payload.indexType === 'uint32' ? Uint32Array : Uint16Array
       geo.setIndex(new THREE.BufferAttribute(new IndexArr(payload.index), 1))
@@ -922,6 +938,9 @@ const stepIntro = (delta) => {
 
   // 扫光：暗色主题、楼体长完之后循环扫；卫星主题直接关掉
   if (theme === 'dark' && k >= 1) {
+    // 上升流光跟随同一时间轴，楼体长完才开始爬，避免生长中途光带穿到压缩后的楼顶
+    riseU.uRiseT.value = introClock
+    riseU.uRiseOn.value = RISE_CFG.intensity
     sweepClock += delta
     const p = sweepClock % SWEEP_CFG.interval
     if (p < SWEEP_CFG.duration) {
@@ -932,6 +951,7 @@ const stepIntro = (delta) => {
     }
   } else {
     sweepU.uSweepOn.value = 0
+    riseU.uRiseOn.value = 0
   }
 }
 

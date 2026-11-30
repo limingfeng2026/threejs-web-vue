@@ -46,6 +46,13 @@ self.addEventListener('message', async (e) => {
           else shape.lineTo(px, py)
         })
         geos.push(new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false, curveSegments: 1 }))
+        // 每栋楼自身高度写进顶点属性 aBuildH：shader 里用它做「地面→楼顶」归一化，
+        // 上升流光才能贴着这栋楼爬，而不是全城共用一个最大高度
+        const last = geos[geos.length - 1]
+        last.setAttribute(
+          'aBuildH',
+          new THREE.BufferAttribute(new Float32Array(last.attributes.position.count).fill(h), 1),
+        )
       })
     )
   })
@@ -60,12 +67,14 @@ self.addEventListener('message', async (e) => {
   const pos = merged.attributes.position.array
   const nor = merged.attributes.normal.array
   const uv = merged.attributes.uv ? merged.attributes.uv.array : null
+  const bh = merged.attributes.aBuildH ? merged.attributes.aBuildH.array : null
   const idx = merged.index ? merged.index.array : null
 
   const payload = {
     position: pos.buffer,
     normal: nor.buffer,
     uv: uv ? uv.buffer : null,
+    buildH: bh ? bh.buffer : null,
     index: idx ? idx.buffer : null,
     indexType: idx ? (idx instanceof Uint32Array ? 'uint32' : 'uint16') : null,
     indexItemSize: idx ? idx.BYTES_PER_ELEMENT : 0,
@@ -73,6 +82,6 @@ self.addEventListener('message', async (e) => {
   }
   merged.dispose()
 
-  const transfer = [payload.position, payload.normal, payload.uv, payload.index].filter(Boolean)
+  const transfer = [payload.position, payload.normal, payload.uv, payload.buildH, payload.index].filter(Boolean)
   self.postMessage(payload, transfer)
 })

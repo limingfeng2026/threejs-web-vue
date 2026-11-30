@@ -43,11 +43,15 @@ void main() {
 // ---------- 楼体：科技风高度渐变 + 波前抠图 ----------
 export const buildingVertex = /* glsl */ `
 uniform float uGrow;
+attribute float aBuildH;
 varying vec3 vPosition;
 varying vec2 vWaveXZ;
+varying float vBuildH;
 #include <fog_pars_vertex>
 void main() {
   vPosition = position;
+  // 每栋楼自身高度（worker 挤出时写入），上升流光按它做 0→1 归一化
+  vBuildH = aBuildH;
   // 高度生长：z 是楼体的高度轴，按 uGrow 从地面往上长
   vec3 grown = position;
   grown.z *= uGrow;
@@ -70,8 +74,14 @@ uniform float uSweepR;
 uniform float uSweepW;
 uniform vec3 uSweepColor;
 uniform float uSweepOn;
+uniform float uRiseT;
+uniform float uRiseOn;
+uniform float uRiseSpeed;
+uniform float uRiseWidth;
+uniform vec3 uRiseColor;
 varying vec3 vPosition;
 varying vec2 vWaveXZ;
+varying float vBuildH;
 #include <fog_pars_fragment>
 void main() {
   float t = clamp(vPosition.z / uMaxHeight, 0.0, 1.0);
@@ -96,6 +106,27 @@ void main() {
       #endif
     #endif
     gl_FragColor.rgb += uSweepColor * band * uSweepOn * fade;
+  }
+  // 上升流光：一条光带沿每栋楼自己的高度从地面爬到楼顶，循环往复。
+  // 相位按楼体世界位置错开，成片楼群才有"波浪翻上去"的感觉，而不是整齐划一地闪。
+  if (uRiseOn > 0.01) {
+    float fadeUp = 1.0;
+    #ifdef USE_FOG
+      #ifdef FOG_EXP2
+        fadeUp = exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+      #else
+        fadeUp = 1.0 - smoothstep(fogNear, fogFar, vFogDepth);
+      #endif
+    #endif
+    // 局部高度 0→1（每栋楼自己的高度），矮楼高楼都是"底→顶"一遍
+    float ht = clamp(vPosition.z / max(vBuildH, 0.001), 0.0, 1.0);
+    float phase = fract((vWaveXZ.x + vWaveXZ.y) * 0.035);
+    float head = fract(uRiseT * uRiseSpeed + phase);
+    // 高斯光带：越窄越像"一道光"，宽度由 uRiseWidth 控制
+    float band = exp(-pow((ht - head) * uRiseWidth, 2.0));
+    // 刚起步与到顶都收一点，避免地面和楼顶同时糊成亮斑
+    band *= smoothstep(0.0, 0.12, ht) * mix(1.0, 0.5, smoothstep(0.75, 1.0, ht));
+    gl_FragColor.rgb += uRiseColor * band * uRiseOn * fadeUp;
   }
 }
 `
