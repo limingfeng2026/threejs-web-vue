@@ -95,10 +95,14 @@ const markPartLoaded = () => {
 
 // ============ 边框管线 ============
 const addBorderLine = (borderLine, lineColor, opacity = 1) => {
-  const path = new THREE.Path()
-  path.setFromPoints(borderLine.map((p) => new THREE.Vector2(p.x, p.y)))
-  const points = path.getPoints()
-  const geometry = new THREE.BufferGeometry().setFromPoints(points)
+  // 用 ShapePath 描述 2D 折线（和城市轮廓扫光同一套写法）：它是以子路径为单位的路网式路径容器，
+  // 以后要给边框加描边/挤出也直接能 toShapes()。取点显式传 1 —— 直线段不需要细分，
+  // 否则每段都会被插成 12 段，顶点数白白膨胀 12 倍（Path.getPoints 的默认行为）
+  const sp = new THREE.ShapePath()
+  borderLine.forEach((p, i) => (i === 0 ? sp.moveTo(p.x, p.y) : sp.lineTo(p.x, p.y)))
+  const sampled = []
+  sp.subPaths.forEach((sub) => sampled.push(...sub.getPoints(1)))
+  const geometry = new THREE.BufferGeometry().setFromPoints(sampled)
   const material = new THREE.ShaderMaterial({
     uniforms: {
       lineColor: { value: new THREE.Color(lineColor) },

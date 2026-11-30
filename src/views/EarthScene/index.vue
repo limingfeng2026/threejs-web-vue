@@ -149,14 +149,15 @@ const buildBoundary = () => {
       position.push(new THREE.Vector3(p.x, p.y, p.z))
     })
     if (position.length < 3) return
-    // 与飞线同款：THREE.Path 描述轨迹 → 采样点 → BufferGeometry
-    const path = new THREE.Path()
-    path.setFromPoints(position)
-    const sampleCount = Math.min(256, position.length)
-    const pathPoints = path.getPoints(sampleCount)
-    // Path 只保留 x/y，z 按比例从原始球面采样点补回，保持 3D 轨迹
-    const points = pathPoints.map((p, i) => {
-      const src = position[Math.min(Math.round((i / Math.max(1, pathPoints.length - 1)) * (position.length - 1)), position.length - 1)]
+    // 用 ShapePath 描述轨迹（与 MapThree 边框、城市扫光同一套写法），取点传 1 表示直线段不细分
+    const sp = new THREE.ShapePath()
+    sp.moveTo(position[0].x, position[0].y)
+    for (let i = 1; i < position.length; i++) sp.lineTo(position[i].x, position[i].y)
+    const sampled = []
+    sp.subPaths.forEach((sub) => sampled.push(...sub.getPoints(1)))
+    // ShapePath 只保留 x/y，z 按索引从原始球面采样点补回，保持 3D 轨迹
+    const points = sampled.map((p, i) => {
+      const src = position[Math.min(i, position.length - 1)]
       return new THREE.Vector3(p.x, p.y, src.z)
     })
     const geometry = new THREE.BufferGeometry().setFromPoints(points)
@@ -523,12 +524,14 @@ const flyLine = (curve, type = 'out') => {
   const currentTheme = THEMES[themeIndex.value]
   const baseColor = type === 'in' ? currentTheme.inLine : currentTheme.outLine
   const bezierPoints = curve.getPoints(120)
-  // 用 THREE.Path 描述飞行轨迹
-  const path = new THREE.Path()
-  path.setFromPoints(bezierPoints)
-  const pathPoints = path.getPoints(120)
-  // Path 只保留 x/y，z 按序从原曲线采样点补回，保持球面 3D 轨迹
-  const points = pathPoints.map((p, i) => new THREE.Vector3(p.x, p.y, bezierPoints[Math.min(i, bezierPoints.length - 1)].z))
+  // 用 ShapePath 描述飞行轨迹（点列本身就是等分采样，取点传 1 不再二次细分）
+  const sp = new THREE.ShapePath()
+  sp.moveTo(bezierPoints[0].x, bezierPoints[0].y)
+  for (let i = 1; i < bezierPoints.length; i++) sp.lineTo(bezierPoints[i].x, bezierPoints[i].y)
+  const sampled = []
+  sp.subPaths.forEach((sub) => sampled.push(...sub.getPoints(1)))
+  // ShapePath 只保留 x/y，z 按序从原曲线采样点补回，保持球面 3D 轨迹
+  const points = sampled.map((p, i) => new THREE.Vector3(p.x, p.y, bezierPoints[Math.min(i, bezierPoints.length - 1)].z))
   const geometry = new THREE.BufferGeometry().setFromPoints(points)
   // 路径进度 UV（0~1），供流光片元取巡游进度
   const uv = new Float32Array(points.length)
