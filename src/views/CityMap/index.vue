@@ -249,7 +249,9 @@ const buildPillar = (color) => {
     `,
   })
   const mesh = new THREE.Mesh(geo, mat)
-  mesh.position.y = PILLAR_H / 2
+  // 柱子所在的 group 抬在 POINT_Y 高度，而光波圆盘贴地 0.012；
+  // 这里把柱底下沉到圆盘那个平面，柱子和扩散圆盘才接得上，不悬空
+  mesh.position.y = PILLAR_H / 2 - (POINT_Y - 0.012)
   // 楼体材质也是 transparent，会排在透明队列里按 renderOrder 覆盖光柱；
   // renderOrder 拉到楼体（1/2）和地铁（8/9）之上，光柱才真的画在最前面
   mesh.renderOrder = 12
