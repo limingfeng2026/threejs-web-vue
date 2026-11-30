@@ -172,15 +172,22 @@ let buildingWorker = null
 // 贝塞尔曲线：起终点 + 中部两段抬高控制点
 const buildCurve = (start, end) => {
   const d = start.distanceTo(end) / 3
-  const p = new THREE.LineCurve3(start, end).getPoints(120)
-  const v1 = new THREE.Vector3(p[40].x, p[40].y + d, p[40].z)
-  const v2 = new THREE.Vector3(p[80].x, p[80].y + d, p[80].z)
+  // 控制点直接按比例取 1/3、2/3 处，不再依赖固定的 120 段采样索引
+  const v1 = new THREE.Vector3().lerpVectors(start, end, 1 / 3)
+  const v2 = new THREE.Vector3().lerpVectors(start, end, 2 / 3)
+  v1.y += d
+  v2.y += d
   return new THREE.CubicBezierCurve3(start, v1, v2, end)
 }
 
+// 飞线取点密度：按世界长度走，长线多取点、短线少取点，点间距处处一致，
+// 这样流光的大小、密度在每条线上看起来才一样（固定 120 会让长线点稀、短线点挤）
+const FLY_PTS_PER_UNIT = 8
+const flyDivisions = (curve) => Math.max(24, Math.round(curve.getLength() * FLY_PTS_PER_UNIT))
+
 // 静态渐变曲线
 const buildBaseLine = (curve) => {
-  const points = curve.getPoints(150)
+  const points = curve.getPoints(flyDivisions(curve))
   const positions = []
   const colors = []
   const color = new THREE.Color()
@@ -198,8 +205,12 @@ const buildBaseLine = (curve) => {
 }
 
 // 巡游流光 Points
+// uRange 是按顶点个数算的拖尾长度，曲线长短不同的话同一个 30 会让长线拖一长串、
+// 短线只剩一点。这里按曲线实际长度换算：拖尾在世界空间里等长
+const FLY_TRAIL_LEN = 1.1 // 拖尾沿线长度（世界单位），所有飞线一致
 const buildFlyPoints = (curve) => {
-  const points = curve.getPoints(120)
+  // 点密度跟着线长走（同 baseLine），点间距恒定
+  const points = curve.getPoints(flyDivisions(curve))
   const positions = []
   const indexAttr = []
   const currentAttr = []
@@ -208,6 +219,8 @@ const buildFlyPoints = (curve) => {
     indexAttr.push(j / (points.length - 1))
     currentAttr.push(j)
   })
+  // 点间距已经均匀了，拖尾就固定按"世界长度 × 密度"换算成点数，各线视觉等长
+  const trailRange = Math.min(points.length, Math.max(4, Math.round(FLY_TRAIL_LEN * FLY_PTS_PER_UNIT)))
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   geo.setAttribute('index', new THREE.Float32BufferAttribute(indexAttr, 1))
@@ -217,7 +230,7 @@ const buildFlyPoints = (curve) => {
     uniforms: {
       iTime: { value: 0 },
       size: { value: 8 },
-      uRange: { value: 30 },
+      uRange: { value: trailRange },
       uTotal: { value: points.length },
       uColor: { value: new THREE.Color(0x4fd8ff) },
       // 全城飞线统一冷青蓝，不再让尾端串到洋红
