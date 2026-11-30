@@ -273,6 +273,8 @@ const buildRippleBatch = () => {
   const mat = new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 } },
     transparent: true,
+    // 和光柱一样关深度检测：波扫过楼体时也不被切掉
+    depthTest: false,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
@@ -304,7 +306,10 @@ const buildRippleBatch = () => {
         float p = fract(uTime / ${RIPPLE_CFG.dur.toFixed(1)} + vPhase);
         float e = 1.0 - pow(1.0 - p, 2.0);           // 起步快、尾巴慢，和原来 Quadratic.Out 一致
         float outer = ${RIPPLE_CFG.from.toFixed(3)} * (1.0 + ${(RIPPLE_CFG.to - 1).toFixed(1)} * e);
-        float band = exp(-pow((r / outer - 1.0) * 6.0, 2.0)); // 环带跟着扩散同比变宽
+        // 环带固定宽度、硬边：只在 1~2 像素内过渡，避免糊成一团，也避免锯齿闪烁
+        float d = abs(r - outer);
+        float aa = fwidth(r) * 1.5 + 0.0005;
+        float band = 1.0 - smoothstep(0.011 - aa, 0.011 + aa, d);
         float alpha = ${RIPPLE_CFG.alpha.toFixed(2)} * (1.0 - p) * band;
         if (alpha < 0.004) discard;
         gl_FragColor = vec4(vColor, alpha);
