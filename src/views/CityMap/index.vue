@@ -308,8 +308,9 @@ const buildRippleBatch = () => {
         float outer = ${RIPPLE_CFG.from.toFixed(3)} * (1.0 + ${(RIPPLE_CFG.to - 1).toFixed(1)} * e);
         // 环带固定宽度、硬边：只在 1~2 像素内过渡，避免糊成一团，也避免锯齿闪烁
         float d = abs(r - outer);
+        float w = 0.022;
         float aa = fwidth(r) * 1.5 + 0.0005;
-        float band = 1.0 - smoothstep(0.011 - aa, 0.011 + aa, d);
+        float band = 1.0 - smoothstep(w - aa, w + aa, d);
         float alpha = ${RIPPLE_CFG.alpha.toFixed(2)} * (1.0 - p) * band;
         if (alpha < 0.004) discard;
         gl_FragColor = vec4(vColor, alpha);
@@ -376,9 +377,8 @@ const buildPoints = () => {
     })
     // CSS3D 对象以 DOM 像素为世界单位，需显式缩放到场景尺度
     tip.scale.set(POI_LABEL_SCALE, POI_LABEL_SCALE, POI_LABEL_SCALE)
-    // 市中心几个点挨得近：按 index 分三层高度错开，卡片才不会叠成一坨
-    // 起点抬到光柱顶上方，卡片不再压在光柱上
-    tip.position.set(0, PILLAR_H + 0.25 + (index % 3) * 0.5, 0)
+    // 卡片统一贴到光柱顶部（不再按 index 分层错开），只留一点缝不压住柱顶火光
+    tip.position.set(0, PILLAR_H + 0.04, 0)
 
     const group = new THREE.Group()
     group.add(pillar)
