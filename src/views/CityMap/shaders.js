@@ -120,12 +120,15 @@ void main() {
     #endif
     // 局部高度 0→1（每栋楼自己的高度），矮楼高楼都是"底→顶"一遍
     float ht = clamp(vPosition.z / max(vBuildH, 0.001), 0.0, 1.0);
-    float phase = fract((vWaveXZ.x + vWaveXZ.y) * 0.035);
-    float head = fract(uRiseT * uRiseSpeed + phase);
+    // 全城同步：不加位置相位，所有楼体同一时刻处在同样的相对高度，整片墙一起往上爬
+    float head = fract(uRiseT * uRiseSpeed);
+    // 环形距离：楼顶与地面接成一条闭环，光带从顶出去的同时从底进来，流动不断档
+    float dRise = abs(ht - head);
+    dRise = min(dRise, 1.0 - dRise);
     // 高斯光带：越窄越像"一道光"，宽度由 uRiseWidth 控制
-    float band = exp(-pow((ht - head) * uRiseWidth, 2.0));
-    // 刚起步与到顶都收一点，避免地面和楼顶同时糊成亮斑
-    band *= smoothstep(0.0, 0.12, ht) * mix(1.0, 0.5, smoothstep(0.75, 1.0, ht));
+    float band = exp(-pow(dRise * uRiseWidth, 2.0));
+    // 楼顶处稍收一点，避免顶端堆成一坨亮斑（底端保持满强度，光才"从地面起"）
+    band *= mix(1.0, 0.7, smoothstep(0.85, 1.0, ht));
     gl_FragColor.rgb += uRiseColor * band * uRiseOn * fadeUp;
   }
 }

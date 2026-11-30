@@ -355,7 +355,7 @@ const sweepU = {
 }
 
 // 楼体上升流光：暗色主题下一条光带沿高度从地面往楼顶循环爬升（0.4s 一格，整城成波次）
-const RISE_CFG = { color: 0x7ff0ff, speed: 0.38, width: 11.0, intensity: 0.62 }
+const RISE_CFG = { color: 0x7ff0ff, speed: 0.22, width: 15.0, intensity: 0.7 }
 const riseU = {
   uRiseT: { value: 0 },
   uRiseOn: { value: 0 },
