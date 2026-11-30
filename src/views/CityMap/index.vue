@@ -182,7 +182,7 @@ const buildCurve = (start, end) => {
 
 // 飞线取点密度：按世界长度走，长线多取点、短线少取点，点间距处处一致，
 // 这样流光的大小、密度在每条线上看起来才一样（固定 120 会让长线点稀、短线点挤）
-const FLY_PTS_PER_UNIT = 8
+const FLY_PTS_PER_UNIT = 30
 const flyDivisions = (curve) => Math.max(24, Math.round(curve.getLength() * FLY_PTS_PER_UNIT))
 
 // 静态渐变曲线
