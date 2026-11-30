@@ -77,6 +77,7 @@ const selectMetroLine = (i) => {
   activeMetroLine.value = activeMetroLine.value === i ? -1 : i
   applyMetroOutline()
 }
+
 // 选中高亮统一走 SceneView 内置描边（postProcessing.outline + setOutlineObjects/clearOutline）
 const applyMetroOutline = () => {
   if (!sceneView) return
@@ -124,6 +125,8 @@ const metroLineObjs = []
 // 所以把描边目标隔离到独立场景，再把 outlinePass.renderScene 指过去。
 const outlineScene = new THREE.Scene()
 const metroOutlineTargets = []
+// 地铁站标签集合：{ label, base, lines, k }，帧循环里按距离补偿缩放，选中线路时放大
+const metroLabels = []
 
 // 卫星底图很亮，additive 混合等于往白色上加，线会被"加没"。
 // 切卫星时把地铁（线 + 站点白点）改成普通混合，颜色按本色画出来
@@ -459,6 +462,8 @@ const buildBuildings = () => {
 // ============ 地铁线路与站点 ============
 const METRO_Y = 0.04
 const METRO_LABEL_Y = 0.12 // 站点标签离地高度
+// 标签屏幕空间补偿的参考距离：开场飞入后相机距标签约 15 单位，取它做基准，观感与改动前一致
+const METRO_LABEL_REF_DIST = 16
 const buildMetro = async () => {
   const resp = await fetch('/3d/source/cs_dt.json')
   const data = await resp.json()
@@ -469,17 +474,23 @@ const buildMetro = async () => {
   metroLegends.value = []
   metroLineObjs.length = 0
   metroOutlineTargets.length = 0
+  metroLabels.length = 0
   outlineScene.clear()
   ;(data.l || []).forEach((line, idx) => {
     const pts = (line.st || [])
       .map((s) => {
-        const [lng, lat] = String(s.sl).split(',').map(Number)
-        if (Number.isNaN(lng) || Number.isNaN(lat)) return null
+        const [lng0, lat0] = String(s.sl).split(',').map(Number)
+        if (Number.isNaN(lng0) || Number.isNaN(lat0)) return null
+        // 数据源是高德 GCJ-02，底图是 WGS84，先逆算再投影，否则整条线偏东南 500+ 米
+        const [lng, lat] = sceneView.gcj02ToWgs84(lng0, lat0)
         const { x, y } = sceneView.projectPlane(lng, lat)
         if (s.n) {
-          const rec = stationMap.get(s.n)
+          // 按「站名 + 位置」去重：同名但坐标差很远的是两个不同位置（如 6号线与 1/2/3号线
+          // 的文昌阁、星沙），只按站名去重会把 6 号线这些站的标签顶到别的线上，本段就没有标签了
+          const key = s.n + '@' + Math.round(x * 2) + ',' + Math.round(y * 2)
+          const rec = stationMap.get(key)
           if (rec) rec.lines.add(idx)
-          else stationMap.set(s.n, { name: s.n, x, y, lines: new Set([idx]) })
+          else stationMap.set(key, { name: s.n, x, y, lines: new Set([idx]) })
         }
         // 线高 0.06：贴着地面走（地面 0.02），既压得住楼体又不和瓦片 z-fighting
         return new THREE.Vector3(x, METRO_Y, -y)
@@ -577,9 +588,11 @@ const buildMetro = async () => {
     }
     const label = sceneView.createText({ element: el, className: el.className, type: '3ds' })
     // 卡片化之后整体变宽，缩放比原来纯文字小一点，密度才不会被放大
-    const s = isHub ? 0.0058 : 0.0050
+    const s = isHub ? 0.012 : 0.01
     label.scale.set(s, s, s)
     label.position.set(x, METRO_LABEL_Y, -y)
+    // 记下基准缩放，每帧按相机距离补偿成"屏幕恒定大小"，否则远端站点会缩成看不清的小点
+    metroLabels.push({ label, base: s, lines, k: 1 })
     metroGroup.add(label)
   })
   scene.add(metroGroup)
@@ -926,6 +939,20 @@ const onFrame = (delta) => {
   elapsed += delta
   // 描边相机跟随主相机（隔离场景只有几何、没有自己的相机）
   if (sceneView && sceneView.outlinePass) sceneView.outlinePass.renderCamera = camera
+  // 地铁站标签按距离反向补偿：CSS3DSprite 会随距离缩小，远端站点会缩成看不清的小点
+  // 选中某条线时，该线站名放大到能读，其余线缩成小字当背景，避免 34 站挤成一团
+  if (camera && metroLabels.length) {
+    const act = activeMetroLine.value
+    for (let i = 0; i < metroLabels.length; i++) {
+      const lab = metroLabels[i]
+      const target = act < 0 ? 1 : lab.lines.has(act) ? 2.1 : 0.75
+      lab.k += (target - lab.k) * Math.min(1, delta * 8)
+      const d = lab.label.position.distanceTo(camera.position)
+      // 半恒定：距离越远放大越多，但不完全抵消（指数 0.65），否则拉全览时 34 个站名会叠满屏
+      const grow = Math.pow(Math.max(0.2, d / METRO_LABEL_REF_DIST), 0.65)
+      lab.label.scale.setScalar(lab.base * lab.k * grow)
+    }
+  }
   // 加载进度：真实资源进度为主，目标没满时自己再往 99 蹭，避免长时间钉在 75%
   if (loading.value) {
     const step = Math.min(1, delta * 6)

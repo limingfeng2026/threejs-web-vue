@@ -116,6 +116,8 @@ panLimit: {
 
 **地理投影**：`projectMercator(lng, lat)` → `{x, y}`（米制墨卡托）；`projectPlane(lng, lat)` → `{x, y}`（相对中心平面坐标）；`projectToScene(lng, lat, height = 5.5)` → `THREE.Vector3`（世界坐标，z 取负平面 y）。
 
+**坐标系换算**：`gcj02ToWgs84(lng, lat)` → `[lng, lat]`。高德/腾讯 POI 给的是 GCJ-02，本组件底图（OSM / Esri 影像砖）按 WGS84 投影，长沙一带两者固定差 东约 540m / 南约 380m，直接投影会整体错位；BD09（百度）需先转 GCJ-02 再调此方法。
+
 **文本**：`createText(options)`，`type: '2d' | '3d' | '3ds' | '3d-font'`。`options.element` 为字符串或 DOM；另有 `className / depthTest / color / position / fontUrl / size / depth`。
 
 **反射**：`addFloorReflection(mesh, options?)`、`addFloorReflections(meshes, options?)`、`removeFloorReflections()`、`createFloorReflectShader(options?)`。

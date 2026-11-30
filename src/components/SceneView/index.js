@@ -831,6 +831,57 @@ class SceneView {
         return new THREE.Vector3(x, height, -y);
     }
 
+    /**
+     * GCJ-02（高德/腾讯火星坐标）→ WGS84（OSM / Esri 底图坐标系）
+     *
+     * 高德、腾讯、百度（BD09 除外）POI 给的都是 GCJ-02，而本组件底图按 WGS84 投影；
+     * 长沙一带两者固定差 东约 540m / 南约 380m，不换算的话整条线路会压在城市东南侧。
+     *
+     * @param {number} lng GCJ-02 经度
+     * @param {number} lat GCJ-02 纬度
+     * @returns {[number, number]} [lng, lat] WGS84 经纬度
+     */
+    gcj02ToWgs84(lng, lat) {
+        const PI = Math.PI;
+        const A = 6378245.0;
+        const EE = 0.00669342162296594323;
+        const tLat = (x, y) => {
+            let r = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+            r += ((20 * Math.sin(6 * x * PI) + 20 * Math.sin(2 * x * PI)) * 2) / 3;
+            r += ((20 * Math.sin(y * PI) + 40 * Math.sin((y / 3) * PI)) * 2) / 3;
+            r += ((160 * Math.sin((y / 12) * PI) + 320 * Math.sin((y * PI) / 30)) * 2) / 3;
+            return r;
+        };
+        const tLon = (x, y) => {
+            let r = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+            r += ((20 * Math.sin(6 * x * PI) + 20 * Math.sin(2 * x * PI)) * 2) / 3;
+            r += ((20 * Math.sin(x * PI) + 40 * Math.sin((x / 3) * PI)) * 2) / 3;
+            r += ((150 * Math.sin((x / 12) * PI) + 300 * Math.sin((x / 30) * PI)) * 2) / 3;
+            return r;
+        };
+        // WGS84 → GCJ-02 的正算（内部用）
+        const wgs2gcj = (lon, lt) => {
+            let dLat = tLat(lon - 105, lt - 35);
+            let dLon = tLon(lon - 105, lt - 35);
+            const rad = (lt / 180) * PI;
+            let magic = Math.sin(rad);
+            magic = 1 - EE * magic * magic;
+            const sqrtMagic = Math.sqrt(magic);
+            dLat = (dLat * 180) / (((A * (1 - EE)) / (magic * sqrtMagic)) * PI);
+            dLon = (dLon * 180) / ((A / sqrtMagic) * Math.cos(rad) * PI);
+            return [lon + dLon, lt + dLat];
+        };
+        // 反解：迭代 3 次即收敛到厘米级
+        let wl = lng;
+        let wa = lat;
+        for (let i = 0; i < 3; i++) {
+            const [gl, ga] = wgs2gcj(wl, wa);
+            wl -= gl - lng;
+            wa -= ga - lat;
+        }
+        return [wl, wa];
+    }
+
     // ==================== 导出 ====================
 
     /** 模型居中（y 取包围盒底部） */
