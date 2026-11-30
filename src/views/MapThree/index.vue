@@ -237,7 +237,7 @@ const loadGeoJson = async () => {
 // 城市外轮廓扫光管引用（供运行时显隐）
 let citySweepGroup = null
 
-// 依据外环点列生成城市轮廓扫光管（复用边缘流光 shader）
+// 依据外环点列生成城市轮廓扫光带（复用边缘流光 shader）
 const buildCitySweep = (loops) => {
   const sweepGroup = new THREE.Group()
   const total = loops.length
@@ -250,13 +250,9 @@ const buildCitySweep = (loops) => {
     sp.subPaths.forEach((sub) => sampled.push(...sub.getPoints(1)))
     const world = sampled.map((p) => new THREE.Vector3(p.x, 0, -p.y))
 
-    const curvePath = new THREE.CurvePath()
-    for (let i = 0; i < world.length - 1; i++) {
-      curvePath.curves.push(new THREE.LineCurve3(world[i], world[i + 1]))
-    }
-    curvePath.curves.push(new THREE.LineCurve3(world[world.length - 1], world[0]))
-
-    const geo = new THREE.TubeGeometry(curvePath, Math.max(48, world.length), SWEEP.radius, 6, true)
+    // 扫描光不再是圆管（TubeGeometry），改成贴地的扁带：宽度仍按 2*radius 走
+    const geo = sceneView.ribbonGeometry(world, SWEEP.radius * 2, true, 0)
+    if (!geo) return
     const mat = new THREE.ShaderMaterial({
       uniforms: {
         lineColor: { value: new THREE.Color(0x3fc6ff) },
@@ -274,9 +270,9 @@ const buildCitySweep = (loops) => {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
-    const tube = new THREE.Mesh(geo, mat)
-    tube.position.y = EDGE_FLOW_Y
-    sweepGroup.add(tube)
+    const sweep = new THREE.Mesh(geo, mat)
+    sweep.position.y = EDGE_FLOW_Y
+    sweepGroup.add(sweep)
   })
   citySweepGroup = sweepGroup
   map.add(sweepGroup)

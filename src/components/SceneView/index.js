@@ -820,6 +820,95 @@ class SceneView {
     }
 
     /**
+     * 沿点列生成一条"有宽度的平面线"（ribbon 带状面）
+     *
+     * 线几何（Line / LineSegments）在 WebGL 里宽度永远只能是 1px，想要看得见的路带、边界光带、
+     * 扫描光，都得把它做成面。这里沿中心线在水平面内做法线偏移，直接生成一条躺在地面上的三角带：
+     * - 带宽是**世界单位**（跟着场景缩放），不是屏幕像素；
+     * - UV 的 u 取**累计弧长占比**（不是顶点序号），贴流动光时能保证沿线匀速，不会被密集顶点挤成一坨；
+     * - 带子法线朝 +Y（正面朝上），适合俯视地图。
+     *
+     * @param {Array<THREE.Vector3|{x:number,y:number}>} points 中心线点列，至少 2 个点；
+     *        传 Vector3 时取 x / z，传平面点 {x,y} 时把 y 当作 z 用
+     * @param {number} width 带宽，世界单位（如 0.3 表示总宽 0.3，不是像素）
+     * @param {boolean} [closed=false] 是否闭合：true 时首尾自动相接（首尾重复的点会先去重），
+     *        适合城市边界、环线这类绕一圈的轮廓；false 为开放折线
+     * @param {number} [y=0] 带子所在高度；贴地用时建议给 0.02 左右，防止和地面 z-fighting 闪烁
+     * @returns {THREE.BufferGeometry|null} 带状几何；点数不足时返回 null
+     */
+    ribbonGeometry(points, width, closed = false, y = 0) {
+        const list = Array.isArray(points) ? points : [];
+        if (list.length < 2) return null;
+
+        const getX = (p) => (typeof p.x === 'number' ? p.x : 0);
+        const getZ = (p) => (typeof p.z === 'number' ? p.z : (typeof p.y === 'number' ? p.y : 0));
+        const almostSame = (a, b) => Math.hypot(getX(a) - getX(b), getZ(a) - getZ(b)) < 1e-6;
+
+        let n = list.length;
+        // 闭合环的首尾一般是同一个点，先去重，最后由收口行补回来
+        if (closed && n > 2 && almostSame(list[0], list[n - 1])) n -= 1;
+        if (n < 2) return null;
+
+        const half = width * 0.5;
+        const rows = closed ? n + 1 : n;
+        const positions = new Float32Array(rows * 6);   // 每个点两个顶点（中心线两侧各一个）
+        const uvs = new Float32Array(rows * 4);
+        const indices = [];
+
+        // 各段长度与总长，用来算 u
+        const segLength = [];
+        let total = 0;
+        const segCount = closed ? n : n - 1;
+        for (let i = 0; i < segCount; i++) {
+            const a = list[i];
+            const b = list[(i + 1) % n];
+            const d = Math.hypot(getX(b) - getX(a), getZ(b) - getZ(a));
+            segLength.push(d);
+            total += d;
+        }
+        if (total <= 0) return null;
+
+        let acc = 0;
+        for (let i = 0; i < n; i++) {
+            const p = list[i];
+            // 端点用相邻点兜一下，中间点用前后点求切线
+            const prev = list[closed ? (i - 1 + n) % n : Math.max(0, i - 1)];
+            const next = list[closed ? (i + 1) % n : Math.min(n - 1, i + 1)];
+            const tx = getX(next) - getX(prev);
+            const tz = getZ(next) - getZ(prev);
+            const len = Math.hypot(tx, tz) || 1;
+            // 水平面内垂直于切线的法线
+            const nx = -tz / len;
+            const nz = tx / len;
+            positions.set([getX(p) + nx * half, y, getZ(p) + nz * half], i * 6);
+            positions.set([getX(p) - nx * half, y, getZ(p) - nz * half], i * 6 + 3);
+            const u = acc / total;
+            uvs.set([u, 0, u, 1], i * 4);
+            acc += segLength[i] || 0;
+        }
+
+        if (closed) {
+            // 收口行：位置和法线照抄第 0 行，只把 u 拉到 1；
+            // 否则最后一格的 u 会从 ~0.99 插值回 0，贴流光时接缝处会断一截
+            for (let c = 0; c < 6; c++) positions[n * 6 + c] = positions[c];
+            uvs.set([1, 0, 1, 1], n * 4);
+        }
+
+        // 相邻两列拼成四边形，绕序保证法线朝 +Y
+        for (let i = 0; i < (closed ? n : n - 1); i++) {
+            const a = i * 2;
+            indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        return geo;
+    }
+
+    /**
      * 经纬度 → 场景三维坐标（世界 z 取负平面 y）
      * @param {number} lng 经度
      * @param {number} lat 纬度
