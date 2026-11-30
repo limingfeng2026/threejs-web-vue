@@ -853,7 +853,7 @@ const buildMetro = async () => {
     }
     const label = sceneView.createText({ element: el, className: el.className, type: '3ds' })
     // 卡片化之后整体变宽，缩放比原来纯文字小一点，密度才不会被放大
-    const s = isHub ? 0.012 : 0.01
+    const s = isHub ? 0.018 : 0.015
     label.scale.set(s, s, s)
     label.position.set(x, METRO_LABEL_Y, -y)
     // 记下基准缩放，每帧按相机距离补偿成"屏幕恒定大小"，否则远端站点会缩成看不清的小点
@@ -1214,17 +1214,23 @@ const onFrame = (delta) => {
   if (poiRippleMat) poiRippleMat.uniforms.uTime.value = elapsed
   // 描边相机跟随主相机（隔离场景只有几何、没有自己的相机）
   if (sceneView && sceneView.outlinePass) sceneView.outlinePass.renderCamera = camera
-  // 地铁站标签按距离反向补偿：CSS3DSprite 会随距离缩小，远端站点会缩成看不清的小点
+  // 地铁站标签按深度严格反向补偿：CSS3D 只是把 DOM 贴到 3D 坐标上，透视投影照样按距离缩放，
+  // 所以要让站名在屏幕上恒定，必须让缩放正比于它在相机空间的深度（而不是世界距离，后者在视场边缘会偏）
   // 选中某条线时，该线站名放大到能读，其余线缩成小字当背景，避免 34 站挤成一团
   if (camera && metroLabels.length) {
     const act = activeMetroLine.value
+    camera.updateMatrixWorld()
+    camera.matrixWorldInverse.copy(camera.matrixWorld).invert()
+    metroGroup.updateMatrixWorld()
+    const inv = camera.matrixWorldInverse.elements
     for (let i = 0; i < metroLabels.length; i++) {
       const lab = metroLabels[i]
       const target = act < 0 ? 1 : lab.lines.has(act) ? 2.1 : 0.75
       lab.k += (target - lab.k) * Math.min(1, delta * 8)
-      const d = lab.label.position.distanceTo(camera.position)
-      // 半恒定：距离越远放大越多，但不完全抵消（指数 0.65），否则拉全览时 34 个站名会叠满屏
-      const grow = Math.pow(Math.max(0.2, d / METRO_LABEL_REF_DIST), 0.65)
+      // 用世界坐标（标签挂在 metroGroup 上，局部坐标直接喂相机逆矩阵会算错深度）
+      const mw = lab.label.matrixWorld.elements
+      const depth = -(inv[2] * mw[12] + inv[6] * mw[13] + inv[10] * mw[14] + inv[14])
+      const grow = Math.max(0.3, depth) / METRO_LABEL_REF_DIST
       lab.label.scale.setScalar(lab.base * lab.k * grow)
     }
   }
