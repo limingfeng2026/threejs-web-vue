@@ -373,8 +373,9 @@
         // 白天不需要泛光（管线里本来就关了），留着这句兜底
         if (sceneView.bloomPass) sceneView.bloomPass.enabled = false
 
-        // 天空球：白天是原来那块纯色，夜里换成"顶深蓝、地平线带城市光的"渐变
-        this.buildSky()
+        // 背景交给页面容器：渲染器是 alpha:true 的，清空 scene.background 后画布透出
+        // .asc-home-three-view 的 CSS 底色（白天 #C7FFFF / 夜间 #071018，各自带 0.7s 过渡）
+        scene.background = null
 
         // 漫游相机
         this.roamingCamera = markRaw(new THREE.PerspectiveCamera(45, this.views.clientWidth / this.views.clientHeight, 1, 5000))
@@ -383,63 +384,20 @@
         sceneView.animateCallback = (delta) => this.animationStep(delta)
         sceneView.start()
       },
-      // 天空球：r=2400（相机 far=5000 之内），背面渲染、不写深度，只负责背景渐变
-      // 白天两个颜色相同 → 与原来那块纯色背景像素级一致；夜里换成"顶墨蓝、地平线泛蓝"的城市夜空
-      buildSky() {
-        const uniforms = {
-          topColor: { value: new THREE.Color(0xc7ffff) },
-          bottomColor: { value: new THREE.Color(0xc7ffff) },
-        }
-        const sky = new THREE.Mesh(
-          new THREE.SphereGeometry(2400, 32, 16),
-          new THREE.ShaderMaterial({
-            uniforms,
-            side: THREE.BackSide,
-            depthWrite: false,
-            fog: false,
-            vertexShader: `
-              varying vec3 vWorld;
-              void main() {
-                vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-              }
-            `,
-            fragmentShader: `
-              uniform vec3 topColor;
-              uniform vec3 bottomColor;
-              varying vec3 vWorld;
-              void main() {
-                float h = normalize(vWorld).y;                       // -1 地平线 → 1 天顶
-                float t = pow(clamp(h * 0.5 + 0.5, 0.0, 1.0), 1.5);
-                gl_FragColor = vec4(mix(bottomColor, topColor, t), 1.0);
-              }
-            `,
-          })
-        )
-        sky.name = 'acs_sky'
-        sky.frustumCulled = false
-        scene.add(sky)
-        // 组件默认用 scene.background 纯色填底，它会把天空球整块盖住（夜里天空调不暗就是这原因）
-        // 交给天空球填充背景：白天两色都是 #c7ffff，与原来的纯色像素一致；夜里才有渐变
-        scene.background = null
-        this.skyUniforms = uniforms
-      },
       // 昼夜切换入口（右上角按钮）
       toggleDayNight() {
         this.applyDayNight(!this.isNight)
       },
-      // 一次把天空 / 环境光 / 主光 / 补光 / 泛光同时换过去，平滑过渡 0.7s
+      // 一次把环境光 / 主光 / 补光同时换过去，平滑过渡 0.7s（背景色由容器的 CSS 过渡负责）
       applyDayNight(night, animate = true) {
         this.isNight = night
-        if (!sceneView || !sceneView.ambLight || !this.skyUniforms) return
+        if (!sceneView || !sceneView.ambLight) return
         const amb = sceneView.ambLight
         const dir = sceneView.dirLight
         const fill = this.fillLight
         const bloom = sceneView.bloomPass
 
         const from = {
-          skyTop: this.skyUniforms.topColor.value.clone(),
-          skyBottom: this.skyUniforms.bottomColor.value.clone(),
           ambC: amb.color.clone(),
           ambI: amb.intensity,
           dirC: dir.color.clone(),
@@ -450,8 +408,6 @@
         }
         const to = night
           ? {
-              skyTop: new THREE.Color(0x071018),     // 夜里就要一个干净的暗色，不做渐变
-              skyBottom: new THREE.Color(0x071018),
               ambC: new THREE.Color(0x1b2c42),
               ambI: 2.4,
               dirC: new THREE.Color(0x6f9cff),       // 月光：偏冷
@@ -461,8 +417,6 @@
               bloomI: 0.55,                          // 只让真正的亮面（标签、屏幕、窗外）晕光
             }
           : {
-              skyTop: new THREE.Color(0xc7ffff),
-              skyBottom: new THREE.Color(0xc7ffff),
               ambC: new THREE.Color(0x404040),
               ambI: 6,
               dirC: new THREE.Color(0xffffff),
@@ -485,8 +439,6 @@
           .easing(TWEEN.Easing.Quadratic.InOut)
           .onUpdate(() => {
             const t = tw.t
-            this.skyUniforms.topColor.value.copy(from.skyTop).lerp(to.skyTop, t)
-            this.skyUniforms.bottomColor.value.copy(from.skyBottom).lerp(to.skyBottom, t)
             amb.color.copy(from.ambC).lerp(to.ambC, t)
             amb.intensity = from.ambI + (to.ambI - from.ambI) * t
             dir.color.copy(from.dirC).lerp(to.dirC, t)
