@@ -1315,6 +1315,8 @@ onMounted(async () => {
   buildPoints()
   // 飞线不再默认常显：点开某个景点详情时才现建（飞向那个景点）
   buildFlyLines(null)
+  // 进页面默认就选中橘子洲：详情板打开、该景点转橙红、飞线朝它汇聚
+  if (HUB) openPoiDetail(HUB)
   buildGround('dark')
   // 楼体、地铁数据异步加载，不阻塞点位入场
   buildBuildings()
