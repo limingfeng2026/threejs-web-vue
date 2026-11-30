@@ -109,6 +109,58 @@
   // 背景色：直接给 scene.background（不透明），昼夜切换同步 lerp；容器 CSS 底色只在加载期可见
   const DAY_BG_COLOR = 0xc7ffff
   const NIGHT_BG_COLOR = 0x071018
+  // Sprite 门牌：把 HTML 卡片塞进 SVG <foreignObject> 再画到 canvas，样式交给浏览器排版，
+  // 这份 CSS 是自包含的（foreignObject 里拿不到页面样式），数值需与下方 .point-text 保持一致
+  const SPRITE_LABEL_SCALE = 0.055   // 世界尺寸系数：13px 卡片 × 0.055 ≈ 原来的 30px × 0.03
+  const LABEL_SVG_CSS = `
+.acs-label {
+  box-sizing: border-box;
+  position: relative;
+  padding: 4px 14px 4px 18px;
+  border-radius: 3px;
+  font-family: Consolas, "Microsoft YaHei", monospace;
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: 0.6px;
+  white-space: nowrap;
+  color: #eafdff;
+  background: linear-gradient(100deg, rgba(8,38,50,0.97) 0%, rgba(11,58,74,0.95) 55%, rgba(14,80,96,0.92) 100%);
+  border: 1px solid rgba(86,232,255,0.5);
+  border-left: 2px solid #5ce9ff;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.9), 0 0 8px rgba(92,233,255,0.35);
+}
+.acs-label::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin-top: -2.5px;
+  border-radius: 50%;
+  background: #6ff2ff;
+  box-shadow: 0 0 6px rgba(111,242,255,0.9);
+}
+.acs-label::after {
+  content: "";
+  position: absolute;
+  right: 8px;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: linear-gradient(to bottom, rgba(92,233,255,0), rgba(92,233,255,0.9), rgba(92,233,255,0));
+}
+.acs-label.night {
+  color: #9ff2ff;
+  background: linear-gradient(100deg, rgba(4,12,20,0.99) 0%, rgba(6,20,32,0.97) 60%, rgba(8,30,44,0.95) 100%);
+  border-color: rgba(70,210,255,0.35);
+  border-left-color: #38d6ff;
+  text-shadow: 0 0 10px rgba(92,233,255,0.85);
+  filter: drop-shadow(0 0 6px rgba(69,230,226,0.95)) drop-shadow(0 0 16px rgba(69,230,226,0.5));
+}
+`
+  // SVG / HTML 文本转义：标签里可能带 & < >，不转义整个 foreignObject 就解析失败
+  const escapeLabelText = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const NIGHT_LIGHT = {
     ambColor: 0x1b2c42,
     ambIntensity: 2.4,
@@ -520,6 +572,8 @@
               scene.background.copy(from.bgC).lerp(to.bgC, t)
             }
           })
+          // 位图 sprite 不能靠 CSS 过渡，灯光过渡结束时统一重建一次昼夜配色
+          .onComplete(() => this.refreshSpriteLabels(night))
           .start()
       },
       // 创建文本
@@ -1269,12 +1323,12 @@
         if(roofObject) {
           // 显示楼顶时加上延迟，解决进入时闪烁
           if(!roofObject.visible) await new Promise((resolve) => { setTimeout(() => resolve(), 100)})
-          roofObject.visible = false
+          roofObject.visible = roomTopShow
         }
         // 根据相机高度显示或隐藏精灵材质和 CSS2DObject
         this.doorDeviceGroup.children.forEach(child => {
           if (child.isSprite) {
-            child.visible = renderCamera.position.y < roofHeight;
+            child.visible = roomTopShow;
           } else if (child.isCSS2DObject) {
             child.visible = renderCamera.position.y >= roofHeight;
           }
@@ -1293,132 +1347,82 @@
         // 将门设备组添加到场景
         scene.add(this.doorDeviceGroup); 
       },
-      // 创建文本精灵
+      // 创建文本精灵：内容走 HTML 渲染，不再手画圆角/渐变/红点
       createTextSprite(text) {
-        const canvas = document.createElement('canvas');
-        const context = canvas.getContext('2d');
-        // 获取设备像素比
-        const dpr = window.devicePixelRatio || 1;
-        // 设置字体样式
-        const fontSize = 30; 
-        context.font = `${fontSize}px Arial`;
-        // 测量文本宽度
-        const metrics = context.measureText(text); 
-        const textWidth = metrics.width;
-
-        // 定义圆圈半径和间距
-        const circleRadius = 8;
-        const circleTextSpacing = 8;
-        const horizontalPadding = 10;
-        const verticalPadding = 10;
-        const borderRadius = 6; // 圆角半径
-
-        // 计算原始画布尺寸
-        const originalWidth = textWidth + circleRadius * 2 + circleTextSpacing + horizontalPadding * 2;
-        const originalHeight = fontSize + verticalPadding * 2;
-
-        // 根据设备像素比设置画布尺寸
-        canvas.width = originalWidth * dpr;
-        canvas.height = originalHeight * dpr;
-        // 通过 CSS 设置画布显示尺寸
-        canvas.style.width = `${originalWidth}px`;
-        canvas.style.height = `${originalHeight}px`;
-
-        // 缩放上下文以匹配设备像素比
-        context.scale(dpr, dpr);
-
-        // 创建从下到上的渐变背景
-        const gradient = context.createLinearGradient(0, originalHeight, 0, 0);
-        gradient.addColorStop(0, '#10e9e6'); // 底部颜色
-        gradient.addColorStop(1, 'transparent'); // 顶部颜色
-
-        // 绘制带圆角的背景
-        context.fillStyle = gradient;
-        context.beginPath();
-        context.moveTo(borderRadius, 0);
-        context.lineTo(originalWidth - borderRadius, 0);
-        context.quadraticCurveTo(originalWidth, 0, originalWidth, borderRadius);
-        context.lineTo(originalWidth, originalHeight - borderRadius);
-        context.quadraticCurveTo(originalWidth, originalHeight, originalWidth - borderRadius, originalHeight);
-        context.lineTo(borderRadius, originalHeight);
-        context.quadraticCurveTo(0, originalHeight, 0, originalHeight - borderRadius);
-        context.lineTo(0, borderRadius);
-        context.quadraticCurveTo(0, 0, borderRadius, 0);
-        context.closePath();
-        context.fill();
-
-        // 绘制红色圆圈
-        context.fillStyle = 'red';
-        const circleX = horizontalPadding + circleRadius;
-        const circleY = originalHeight / 2;
-        context.beginPath();
-        context.arc(circleX, circleY, circleRadius, 0, Math.PI * 2);
-        context.fill();
-
-        // 重新设置字体样式
-        context.font = `${fontSize}px Arial`; 
-        
-        // 添加 text-shadow 效果
-        const shadowOffsetX = 2;
-        const shadowOffsetY = 2;
-        const shadowBlur = 4;
-        const shadowColor = 'rgba(0, 0, 0, 1)';
-        
-        context.shadowOffsetX = shadowOffsetX;
-        context.shadowOffsetY = shadowOffsetY;
-        context.shadowBlur = shadowBlur;
-        context.shadowColor = shadowColor;
-
-        context.fillStyle = 'rgba(255, 255, 255, 1.0)';
-        // 绘制文本
-        const textX = circleX + circleRadius + circleTextSpacing;
-        const textY = circleY + fontSize / 3;
-        context.fillText(text, textX, textY); 
-
-        // 重置阴影设置
-        context.shadowOffsetX = 0;
-        context.shadowOffsetY = 0;
-        context.shadowBlur = 0;
-        context.shadowColor = 'rgba(0, 0, 0, 0)';
-
-        // 创建纹理
-        const texture = new THREE.Texture(canvas);
-        // 设置纹理过滤模式
-        texture.minFilter = THREE.LinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-        // 禁用 mipmap 生成
-        texture.generateMipmaps = false; 
-        texture.needsUpdate = true;
-
-        // 创建精灵材质
-        const spriteMaterial = new THREE.SpriteMaterial({
-          map: texture,
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
           transparent: true,
           depthWrite: false,
-          depthTest: false 
-        });
+          depthTest: false,
+        }))
+        sprite.visible = false
+        sprite.userData.labelText = text
+        sprite.userData.distanceThreshold = 50
+        // 近距离不参与深度测试，避免被门框吃掉；缩放按位图像素尺寸换算
+        sprite.updateScale = (cam) => {
+          const distance = cam.position.distanceTo(sprite.position)
+          sprite.material.depthTest = distance >= sprite.userData.distanceThreshold
+          const pixelW = sprite.userData.pixelW || 140
+          const pixelH = sprite.userData.pixelH || 40
+          sprite.scale.set(pixelW * SPRITE_LABEL_SCALE, pixelH * SPRITE_LABEL_SCALE, 1)
+        }
+        this.renderSpriteLabel(sprite, this.isNight)
+        return sprite
+      },
+      // 把 HTML 卡片画成 sprite 纹理：HTML → SVG <foreignObject> → canvas，
+      // 圆角、渐变、描边、伪元素点全由浏览器排版，省掉 canvas 手绘那套
+      renderSpriteLabel(sprite, night) {
+        const text = sprite.userData.labelText
+        if (!text || !this.views) return
+        // 1. 借页面里真实的 .point-text 量尺寸（昼夜只差颜色，尺寸一致）
+        const probe = document.createElement('div')
+        probe.className = 'point-text'
+        probe.textContent = text
+        probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;pointer-events:none;white-space:nowrap'
+        this.views.appendChild(probe)
+        const w = Math.ceil(probe.offsetWidth)
+        const h = Math.ceil(probe.offsetHeight)
+        this.views.removeChild(probe)
+        if (!w || !h) return
 
-        // 创建精灵对象
-        const sprite = new THREE.Sprite(spriteMaterial);
-        sprite.visible = false;
-        // 定义距离阈值，可根据实际情况调整
-        const distanceThreshold = 50; 
-        // 添加更新缩放的方法
-        sprite.updateScale = (camera) => {
-          const distance = camera.position.distanceTo(sprite.position);
-          // 根据距离设置深度检测
-          if (distance < distanceThreshold) {
-            sprite.material.depthTest = false;
-          } else {
-            sprite.material.depthTest = true;
-          }
-          // 根据距离计算缩放比例，可根据实际情况调整系数
-          sprite.scale.set(originalWidth * 0.03, originalHeight * 0.03, 1);
-        };
-        // 初始缩放
-        sprite.updateScale(camera);
+        const pad = 8      // 四周留边，卡片阴影不被 foreignObject 裁掉
+        const scale = 3    // 3 倍超采样：贴近门牌看也够锐（纹理仍然很小，7 张不占显存）
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + (w + pad * 2) + '" height="' + (h + pad * 2) + '">'
+          + '<foreignObject x="' + pad + '" y="' + pad + '" width="' + w + '" height="' + h + '">'
+          + '<div xmlns="http://www.w3.org/1999/xhtml">'
+          + '<style>' + LABEL_SVG_CSS + '</style>'
+          + '<div class="acs-label' + (night ? ' night' : '') + '">' + escapeLabelText(text) + '</div>'
+          + '</div></foreignObject></svg>'
 
-        return sprite;
+        const img = new Image()
+        img.onload = () => {
+          if (sprite.userData.disposed) return
+          const canvas = document.createElement('canvas')
+          canvas.width = Math.round((w + pad * 2) * scale)
+          canvas.height = Math.round((h + pad * 2) * scale)
+          // SVG 位图按画布尺寸铺满，缩放系数已在 CSS 里定好，这里只管放大
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
+          const tex = new THREE.CanvasTexture(canvas)
+          // 关键：canvas 里存的是 sRGB 像素，不标 sRGB 会被当成线性数据解码，颜色会整体偏亮发灰
+          tex.colorSpace = THREE.SRGBColorSpace
+          tex.minFilter = THREE.LinearFilter
+          tex.magFilter = THREE.LinearFilter
+          tex.generateMipmaps = false
+          tex.needsUpdate = true
+          if (sprite.material.map) sprite.material.map.dispose()
+          sprite.material.map = tex
+          sprite.material.needsUpdate = true
+          sprite.userData.pixelW = w + pad * 2
+          sprite.userData.pixelH = h + pad * 2
+          sprite.updateScale(sceneView.camera)
+        }
+        img.onerror = () => console.warn('sprite 标签渲染失败', text)
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+      },
+      // 昼夜切换后重建一遍 sprite 纹理（位图没法靠 CSS 过渡）
+      refreshSpriteLabels(night) {
+        this.doorDeviceGroup.children.forEach((child) => {
+          if (child.isSprite) this.renderSpriteLabel(child, night)
+        })
       },
       // 每帧业务逻辑（由 SceneView.animateCallback 驱动，渲染本身由组件完成）
       animationStep(delta) {
@@ -1859,7 +1863,7 @@
     letter-spacing: 0.6px;
     color: #eafdff;
     /* 深青玻璃底：浅色地板上压得住，比原来半透明的青绿更有数据面板感 */
-    background: linear-gradient(100deg, rgba(8, 38, 50, 0.92) 0%, rgba(11, 58, 74, 0.88) 55%, rgba(14, 80, 96, 0.8) 100%);
+    background: linear-gradient(100deg, rgba(8, 38, 50, 0.97) 0%, rgba(11, 58, 74, 0.95) 55%, rgba(14, 80, 96, 0.92) 100%);
     border: 1px solid rgba(86, 232, 255, 0.5);
     border-left: 2px solid #5ce9ff;
     box-shadow:
@@ -1896,7 +1900,7 @@
   /* 夜间：整张卡片转暗色系，只留冷青描边和文字辉光 */
   &.is-night .point-text {
     color: #9ff2ff;
-    background: linear-gradient(100deg, rgba(4, 12, 20, 0.95) 0%, rgba(6, 20, 32, 0.92) 60%, rgba(8, 30, 44, 0.88) 100%);
+    background: linear-gradient(100deg, rgba(4, 12, 20, 0.99) 0%, rgba(6, 20, 32, 0.97) 60%, rgba(8, 30, 44, 0.95) 100%);
     border-color: rgba(70, 210, 255, 0.35);
     border-left-color: #38d6ff;
     box-shadow:
