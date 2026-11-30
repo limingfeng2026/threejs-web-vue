@@ -236,6 +236,8 @@ const buildFlyPoints = (curve) => {
 // ============ 点位：光柱 + 底部扩散光波 + 图文标签卡 ============
 const POI_LABEL_SCALE = 0.006 // 卡片缩放：觉得大就调小（0.006~0.014 之间玩）
 const PILLAR_H = 1.1 // 光柱高度
+// 所有景点光柱 + 地面光波统一这个冷青蓝，只有被选中的那只换橙红
+const POI_BASE_COLOR = 0x64e8ff
 // 光柱：细圆柱 + 竖向渐隐，底部最亮、往上融进夜色，加色混合不遮挡后面的楼
 const buildPillar = (color) => {
   const geo = new THREE.CylinderGeometry(0.026, 0.05, PILLAR_H, 12, 1, true)
@@ -399,13 +401,13 @@ const buildPoints = () => {
     if (!point.onMap) return
     const pos = sceneView.projectToScene(point.lng, point.lat, POINT_Y)
 
-    const pillar = buildPillar(point.color)
+    const pillar = buildPillar(POI_BASE_COLOR)
     const pillarMat = pillar.userData.pillarMat
     poiPillarMats.push(pillarMat)
     // 光波不在这里建 mesh，只登记位置和颜色，最后并成一个 InstancedMesh
-    const spot = { x: pos.x, z: pos.z, color: point.color }
+    const spot = { x: pos.x, z: pos.z, color: POI_BASE_COLOR }
     poiRippleSpots.push(spot)
-    poiVisuals.push({ point, mat: pillarMat, spot, base: new THREE.Color(point.color) })
+    poiVisuals.push({ point, mat: pillarMat, spot, base: new THREE.Color(POI_BASE_COLOR) })
 
     // 标签：图片 + 名次 + 名称 + 评级/评分/票价，3ds 始终面向相机
     const tipElement = document.createElement('div')
