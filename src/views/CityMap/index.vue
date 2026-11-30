@@ -75,6 +75,15 @@ const metroLegends = ref([])
 const activeMetroLine = ref(-1)
 const selectMetroLine = (i) => {
   activeMetroLine.value = activeMetroLine.value === i ? -1 : i
+  applyMetroOutline()
+}
+// 选中高亮统一走 SceneView 内置描边（postProcessing.outline + setOutlineObjects/clearOutline）
+const applyMetroOutline = () => {
+  if (!sceneView) return
+  const idx = activeMetroLine.value
+  const obj = idx >= 0 ? metroOutlineTargets[idx] || metroLineObjs[idx] : null
+  if (obj) sceneView.setOutlineObjects([obj])
+  else sceneView.clearOutline()
 }
 
 // ============ 加载进度（瓦片 60% + 楼体 25% + 地铁 15%） ============
@@ -108,6 +117,13 @@ const metroGroup = new THREE.Group()
 const flyMats = []
 // 地铁流管材质集合，帧循环内刷新 iTime
 const metroMats = []
+// 地铁线对象集合（与图例下标一一对应），选中高亮交给 SceneView 内置 outline
+const metroLineObjs = []
+// 描边专用场景：只装地铁线的"描边代理"细管。
+// 主场景里的楼体是自定义 shader，OutlinePass 用 MeshDepthMaterial 整体渲染会炸出大片白斑，
+// 所以把描边目标隔离到独立场景，再把 outlinePass.renderScene 指过去。
+const outlineScene = new THREE.Scene()
+const metroOutlineTargets = []
 
 // 卫星底图很亮，additive 混合等于往白色上加，线会被"加没"。
 // 切卫星时把地铁（线 + 站点白点）改成普通混合，颜色按本色画出来
@@ -451,6 +467,9 @@ const buildMetro = async () => {
   // 站点记录：按站名去重，同时记下它出现在几条线上——2 条以上是换乘站，标签换成图标
   const stationMap = new Map()
   metroLegends.value = []
+  metroLineObjs.length = 0
+  metroOutlineTargets.length = 0
+  outlineScene.clear()
   ;(data.l || []).forEach((line, idx) => {
     const pts = (line.st || [])
       .map((s) => {
@@ -514,7 +533,16 @@ const buildMetro = async () => {
     metroMats.push(lineMat)
     const lineObj = new THREE.Line(lineGeo, lineMat)
     lineObj.renderOrder = 8 // 在所有透明楼体（1/2）之后画，线永远浮在上面
+    lineObj.userData.legendIndex = lineMat.userData.legendIndex
+    metroLineObjs.push(lineObj)
     metroGroup.add(lineObj)
+    // 描边代理：同一根曲线生成一根极细的管，只进 outlineScene，主场景看不见，
+    // 但 OutlinePass 能在它身上算出稳定的轮廓
+    const proxyGeo = new THREE.TubeGeometry(curve, 180, 0.045, 4, false)
+    const proxy = new THREE.Mesh(proxyGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
+    proxy.userData.legendIndex = lineMat.userData.legendIndex
+    outlineScene.add(proxy)
+    metroOutlineTargets.push(proxy)
     stationPts.push(...pts)
   })
 
@@ -896,6 +924,8 @@ const stepIntro = (delta) => {
 
 const onFrame = (delta) => {
   elapsed += delta
+  // 描边相机跟随主相机（隔离场景只有几何、没有自己的相机）
+  if (sceneView && sceneView.outlinePass) sceneView.outlinePass.renderCamera = camera
   // 加载进度：真实资源进度为主，目标没满时自己再往 99 蹭，避免长时间钉在 75%
   if (loading.value) {
     const step = Math.min(1, delta * 6)
@@ -924,15 +954,11 @@ const onFrame = (delta) => {
   flyMats.forEach((mat) => {
     mat.uniforms.iTime.value = elapsed
   })
-  // 地铁：流光时间 + 选中高亮（uHi 平滑逼近）+ 呼吸（uBreath）
+  // 地铁：流光时间 + 选中态压暗其余线（高亮描边由 SceneView 内置 outline 负责）
   const activeIdx = activeMetroLine.value
   metroMats.forEach((mat) => {
     mat.uniforms.iTime.value = elapsed
     const isActive = mat.userData.legendIndex === activeIdx
-    const cur = mat.userData.hi || 0
-    mat.userData.hi = cur + ((isActive ? 1 : 0) - cur) * Math.min(1, delta * 9)
-    mat.uniforms.uHi.value = mat.userData.hi
-    mat.uniforms.uBreath.value = 0.5 + 0.5 * Math.sin(elapsed * 3.2)
     // 有选中时其它线压暗，让高亮那条跳出来
     mat.uniforms.uOpacity.value = activeIdx >= 0 ? (isActive ? 1 : 0.4) : 0.95
   })
@@ -973,13 +999,24 @@ onMounted(async () => {
       vignette: { enabled: true, darkness: 0.75, offset: 1.6 },
       film: { enabled: false },
       bokeh: { enabled: false },
-      outline: { enabled: false },
+      // 地铁选中高亮走内置描边：pulsePeriod 给呼吸，颜色取青绿以贴合整体科技风
+      outline: {
+        enabled: true,
+        edgeStrength: 3.4,
+        edgeGlow: 0.2,
+        edgeThickness: 1.2,
+        pulsePeriod: 3,
+        visibleEdgeColor: new THREE.Color(0x7ff9d2),
+        hiddenEdgeColor: new THREE.Color(0x7ff9d2),
+      },
     },
   })
 
   scene = sceneView.scene
   camera = sceneView.camera
   camera.position.set(0, 34, 30)
+  // 描边只跑在隔离场景（只含地铁细管），主场景的自定义 shader 楼体不参与深度渲染
+  if (sceneView.outlinePass) sceneView.outlinePass.renderScene = outlineScene
 
   // 点位数据先就位，再建锥体与飞线（飞线要按枢纽点算）
   try {
@@ -1009,6 +1046,15 @@ onUnmounted(() => {
   document.body.classList.remove('cm-sat')
   buildingWorker?.terminate()
   buildingWorker = null
+  // 描边代理在独立场景里，sceneView.clear() 管不到，这里手动回收
+  outlineScene.traverse((o) => {
+    if (o.isMesh) {
+      o.geometry?.dispose()
+      o.material?.dispose()
+    }
+  })
+  outlineScene.clear()
+  metroOutlineTargets.length = 0
   if (sceneView) {
     sceneView.clear()
     sceneView = null

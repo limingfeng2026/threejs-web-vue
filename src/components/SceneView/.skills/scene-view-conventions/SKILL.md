@@ -43,6 +43,7 @@ description: vue3-element-app 项目内基于 SceneView 组件库搭建 three.js
 - 迁移过来的项目要按本规范改造：删掉自建渲染层 → `new SceneView(container, options)`；每帧业务逻辑放进 `animateCallback`；文本走 `sceneView.createText`；模型走 `sceneView.loadGLB`；销毁走 `sceneView.clear()`。
 - 迁移时需核对两处版本差异：r150+ 的 `position/rotation/scale` 是只读访问器，只能 `.copy()` 不能整体赋值；r155+ 改为物理光照单位，老项目的光强要按约 π 倍放大才能还原亮度。
 - `@tweenjs/tween.js` 升到 25.x 后，`new Tween(object)` 必须显式传第二个参数 `true`（或一个 `Group` 实例）才会被注册进更新组：`new TWEEN.Tween(obj, true)`。漏传时补间变成"孤儿"，`TWEEN.update()` 永远不推进它——表现是位置/旋转/透明度全都不动、`onUpdate`/`onComplete` 从不触发，但页面不报任何错。迁移老项目时 `new TWEEN.Tween(x)` 全部要补 `, true`。
+- 内置描边（`postProcessing.outline` + `setOutlineObjects`）内部会用 `MeshDepthMaterial` 对整个 `outlinePass.renderScene` 做深度预渲染。如果主场景里有自定义 `ShaderMaterial` / instanced 楼体，深度预渲染会画出大片白斑（描边一选中就"糊脸"）。解法：把需要描边的对象放进一个独立的 `THREE.Scene`（只装描边代理几何），建例后 `sceneView.outlinePass.renderScene = 该场景`，每帧同步 `outlinePass.renderCamera = camera`。另外 `THREE.Line` 只有 1px、描边极弱，需要为它生成一根同曲线的细管（如 `TubeGeometry`，半径 0.04 左右）当描边代理。
 
 ## 资源导航
 
