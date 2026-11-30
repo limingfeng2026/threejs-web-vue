@@ -109,58 +109,7 @@
   // 背景色：直接给 scene.background（不透明），昼夜切换同步 lerp；容器 CSS 底色只在加载期可见
   const DAY_BG_COLOR = 0xc7ffff
   const NIGHT_BG_COLOR = 0x071018
-  // Sprite 门牌：把 HTML 卡片塞进 SVG <foreignObject> 再画到 canvas，样式交给浏览器排版，
-  // 这份 CSS 是自包含的（foreignObject 里拿不到页面样式），数值需与下方 .point-text 保持一致
   const SPRITE_LABEL_SCALE = 0.055   // 世界尺寸系数：13px 卡片 × 0.055 ≈ 原来的 30px × 0.03
-  const LABEL_SVG_CSS = `
-.acs-label {
-  box-sizing: border-box;
-  position: relative;
-  padding: 4px 14px 4px 18px;
-  border-radius: 3px;
-  font-family: Consolas, "Microsoft YaHei", monospace;
-  font-size: 13px;
-  line-height: 18px;
-  letter-spacing: 0.6px;
-  white-space: nowrap;
-  color: #eafdff;
-  background: linear-gradient(100deg, rgba(8,38,50,0.97) 0%, rgba(11,58,74,0.95) 55%, rgba(14,80,96,0.92) 100%);
-  border: 1px solid rgba(86,232,255,0.5);
-  border-left: 2px solid #5ce9ff;
-  text-shadow: 0 1px 3px rgba(0,0,0,0.9), 0 0 8px rgba(92,233,255,0.35);
-}
-.acs-label::before {
-  content: "";
-  position: absolute;
-  left: 7px;
-  top: 50%;
-  width: 5px;
-  height: 5px;
-  margin-top: -2.5px;
-  border-radius: 50%;
-  background: #6ff2ff;
-  box-shadow: 0 0 6px rgba(111,242,255,0.9);
-}
-.acs-label::after {
-  content: "";
-  position: absolute;
-  right: 8px;
-  top: 6px;
-  bottom: 6px;
-  width: 1px;
-  background: linear-gradient(to bottom, rgba(92,233,255,0), rgba(92,233,255,0.9), rgba(92,233,255,0));
-}
-.acs-label.night {
-  color: #9ff2ff;
-  background: linear-gradient(100deg, rgba(4,12,20,0.99) 0%, rgba(6,20,32,0.97) 60%, rgba(8,30,44,0.95) 100%);
-  border-color: rgba(70,210,255,0.35);
-  border-left-color: #38d6ff;
-  text-shadow: 0 0 10px rgba(92,233,255,0.85);
-  filter: drop-shadow(0 0 6px rgba(69,230,226,0.95)) drop-shadow(0 0 16px rgba(69,230,226,0.5));
-}
-`
-  // SVG / HTML 文本转义：标签里可能带 & < >，不转义整个 foreignObject 就解析失败
-  const escapeLabelText = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   // HTML-in-Canvas 探测：只有 WebGL 上下文带 texElementImage2D 时，three 才能把真实 DOM 传成纹理
   // （Chrome 需在 chrome://flags/#canvas-draw-element 打开；没开就老老实实走 foreignObject 位图）
   const htmlTextureSupported = () => {
@@ -1335,26 +1284,31 @@
           if(!roofObject.visible) await new Promise((resolve) => { setTimeout(() => resolve(), 100)})
           roofObject.visible = roomTopShow
         }
-        // 根据相机高度显示或隐藏精灵材质和 CSS2DObject
+        // 根据相机高度切换 sprite 和 CSS2DObject
+        // 没有 HTMLTexture 时不再造位图 sprite，门牌就靠 CSS2D 一直显示，避免位图与 DOM 两套样式并存
         this.doorDeviceGroup.children.forEach(child => {
           if (child.isSprite) {
-            child.visible = roomTopShow;
+            child.visible = this.htmlTextureEnabled && roomTopShow;
           } else if (child.isCSS2DObject) {
-            child.visible = renderCamera.position.y >= roofHeight;
+            child.visible = this.htmlTextureEnabled ? renderCamera.position.y >= roofHeight : true;
           }
         });
       },
-      // 使用精灵材质设置门禁文本信息
+      // 使用精灵材质设置门禁文本信息（HTMLTexture 可用才造 sprite，否则只用 CSS2D 那套标签）
       createDoorTextWithSprite() {
-        for (let key in this.personObject) {
-          const { doorDeviceP } = this.personObject[key];
-          const text = `${key}室 RFID设备`;
-          const sprite = this.createTextSprite(text);
-          sprite.position.copy(doorDeviceP);
-          // 将精灵添加到门设备组
-          this.doorDeviceGroup.add(sprite); 
+        // 一次性探测，onChangeByDistance 每帧直接读它，别反复拿 WebGL 上下文
+        this.htmlTextureEnabled = htmlTextureSupported()
+        if (this.htmlTextureEnabled) {
+          for (let key in this.personObject) {
+            const { doorDeviceP } = this.personObject[key];
+            const text = `${key}室 RFID设备`;
+            const sprite = this.createTextSprite(text);
+            sprite.position.copy(doorDeviceP);
+            // 将精灵添加到门设备组
+            this.doorDeviceGroup.add(sprite); 
+          }
         }
-        // 将门设备组添加到场景
+        // 将门设备组添加到场景（CSS2D 标签就在这个组里，不管走不走 sprite 都要 add）
         scene.add(this.doorDeviceGroup); 
       },
       // 创建文本精灵：内容走 HTML 渲染，不再手画圆角/渐变/红点
@@ -1399,59 +1353,7 @@
         // 浏览器开了 HTML-in-Canvas 就优先走"真实 DOM 当纹理"，配色与切角天然一致
         if (htmlTextureSupported()) {
           this.bindHtmlTexture(sprite, text)
-          return
         }
-
-        const pad = 8      // 四周留边，卡片阴影不被 foreignObject 裁掉
-        const scale = 3    // 3 倍超采样：贴近门牌看也够锐（纹理仍然很小，7 张不占显存）
-        // 卡片是 inline-block，宽度按内容（≈ w）；foreignObject 只取整、留不到 1px 透明边，
-        // 卡片真实右边界就是 pad + w，擦切角必须按这个坐标，否则缺角外面会剩一圈描边
-        const foW = Math.ceil(w)
-        const foH = Math.ceil(h)
-        const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + (foW + pad * 2) + '" height="' + (foH + pad * 2) + '">'
-          + '<foreignObject x="' + pad + '" y="' + pad + '" width="' + foW + '" height="' + foH + '">'
-          + '<div xmlns="http://www.w3.org/1999/xhtml" style="font-size:0;line-height:0">'
-          + '<style>' + LABEL_SVG_CSS + '</style>'
-          + '<div class="acs-label' + (night ? ' night' : '') + '">' + escapeLabelText(text) + '</div>'
-          + '</div></foreignObject></svg>'
-
-        const img = new Image()
-        img.onload = () => {
-          if (sprite.userData.disposed) return
-          const canvas = document.createElement('canvas')
-          canvas.width = Math.round((foW + pad * 2) * scale)
-          canvas.height = Math.round((foH + pad * 2) * scale)
-          const ctx = canvas.getContext('2d')
-          // SVG 位图按画布尺寸铺满，缩放系数已在 CSS 里定好，这里只管放大
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-          // foreignObject 里 clip-path 不生效，切角在画布上补一刀：右下角擦掉 7px 三角，
-          // 与 CSS3D 的 polygon(0 0,100% 0,100% calc(100%-7px),calc(100%-7px) 100%,0 100%) 对齐
-          const corner = 7 * scale
-          ctx.globalCompositeOperation = 'destination-out'
-          ctx.beginPath()
-          ctx.moveTo((pad + w) * scale - corner, (pad + h) * scale)
-          ctx.lineTo((pad + w) * scale, (pad + h) * scale - corner)
-          ctx.lineTo((pad + w) * scale, (pad + h) * scale)
-          ctx.closePath()
-          ctx.fill()
-          ctx.globalCompositeOperation = 'source-over'
-
-          const tex = new THREE.CanvasTexture(canvas)
-          // 关键：canvas 里存的是 sRGB 像素，不标 sRGB 会被当成线性数据解码，颜色会整体偏亮发灰
-          tex.colorSpace = THREE.SRGBColorSpace
-          tex.minFilter = THREE.LinearFilter
-          tex.magFilter = THREE.LinearFilter
-          tex.generateMipmaps = false
-          tex.needsUpdate = true
-          if (sprite.material.map) sprite.material.map.dispose()
-          sprite.material.map = tex
-          sprite.material.needsUpdate = true
-          sprite.userData.pixelW = foW + pad * 2
-          sprite.userData.pixelH = foH + pad * 2
-          sprite.updateScale(sceneView.camera)
-        }
-        img.onerror = () => console.warn('sprite 标签渲染失败', text)
-        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
       },
       // 直接把页面上的 .point-text 元素交给 three 当纹理（HTML-in-Canvas 路径）
       bindHtmlTexture(sprite, text) {
