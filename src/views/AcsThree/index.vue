@@ -161,6 +161,16 @@
 `
   // SVG / HTML 文本转义：标签里可能带 & < >，不转义整个 foreignObject 就解析失败
   const escapeLabelText = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  // HTML-in-Canvas 探测：只有 WebGL 上下文带 texElementImage2D 时，three 才能把真实 DOM 传成纹理
+  // （Chrome 需在 chrome://flags/#canvas-draw-element 打开；没开就老老实实走 foreignObject 位图）
+  const htmlTextureSupported = () => {
+    try {
+      const gl = sceneView && sceneView.renderer ? sceneView.renderer.getContext() : null
+      return !!gl && typeof gl.texElementImage2D === 'function' && typeof THREE.HTMLTexture === 'function'
+    } catch (e) {
+      return false
+    }
+  }
   const NIGHT_LIGHT = {
     ambColor: 0x1b2c42,
     ambIntensity: 2.4,
@@ -1379,16 +1389,28 @@
         probe.textContent = text
         probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;pointer-events:none;white-space:nowrap'
         this.views.appendChild(probe)
-        const w = Math.ceil(probe.offsetWidth)
-        const h = Math.ceil(probe.offsetHeight)
+        // 亚像素尺寸：文字宽度常带小数，向上取整会把最右/最下的 1px 描边连同斜切角一起吃掉
+        const rect = probe.getBoundingClientRect()
+        const w = rect.width
+        const h = rect.height
         this.views.removeChild(probe)
         if (!w || !h) return
 
+        // 浏览器开了 HTML-in-Canvas 就优先走"真实 DOM 当纹理"，配色与切角天然一致
+        if (htmlTextureSupported()) {
+          this.bindHtmlTexture(sprite, text)
+          return
+        }
+
         const pad = 8      // 四周留边，卡片阴影不被 foreignObject 裁掉
         const scale = 3    // 3 倍超采样：贴近门牌看也够锐（纹理仍然很小，7 张不占显存）
-        const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + (w + pad * 2) + '" height="' + (h + pad * 2) + '">'
-          + '<foreignObject x="' + pad + '" y="' + pad + '" width="' + w + '" height="' + h + '">'
-          + '<div xmlns="http://www.w3.org/1999/xhtml">'
+        // 卡片是 inline-block，宽度按内容（≈ w）；foreignObject 只取整、留不到 1px 透明边，
+        // 卡片真实右边界就是 pad + w，擦切角必须按这个坐标，否则缺角外面会剩一圈描边
+        const foW = Math.ceil(w)
+        const foH = Math.ceil(h)
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + (foW + pad * 2) + '" height="' + (foH + pad * 2) + '">'
+          + '<foreignObject x="' + pad + '" y="' + pad + '" width="' + foW + '" height="' + foH + '">'
+          + '<div xmlns="http://www.w3.org/1999/xhtml" style="font-size:0;line-height:0">'
           + '<style>' + LABEL_SVG_CSS + '</style>'
           + '<div class="acs-label' + (night ? ' night' : '') + '">' + escapeLabelText(text) + '</div>'
           + '</div></foreignObject></svg>'
@@ -1397,10 +1419,23 @@
         img.onload = () => {
           if (sprite.userData.disposed) return
           const canvas = document.createElement('canvas')
-          canvas.width = Math.round((w + pad * 2) * scale)
-          canvas.height = Math.round((h + pad * 2) * scale)
+          canvas.width = Math.round((foW + pad * 2) * scale)
+          canvas.height = Math.round((foH + pad * 2) * scale)
+          const ctx = canvas.getContext('2d')
           // SVG 位图按画布尺寸铺满，缩放系数已在 CSS 里定好，这里只管放大
-          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+          // foreignObject 里 clip-path 不生效，切角在画布上补一刀：右下角擦掉 7px 三角，
+          // 与 CSS3D 的 polygon(0 0,100% 0,100% calc(100%-7px),calc(100%-7px) 100%,0 100%) 对齐
+          const corner = 7 * scale
+          ctx.globalCompositeOperation = 'destination-out'
+          ctx.beginPath()
+          ctx.moveTo((pad + w) * scale - corner, (pad + h) * scale)
+          ctx.lineTo((pad + w) * scale, (pad + h) * scale - corner)
+          ctx.lineTo((pad + w) * scale, (pad + h) * scale)
+          ctx.closePath()
+          ctx.fill()
+          ctx.globalCompositeOperation = 'source-over'
+
           const tex = new THREE.CanvasTexture(canvas)
           // 关键：canvas 里存的是 sRGB 像素，不标 sRGB 会被当成线性数据解码，颜色会整体偏亮发灰
           tex.colorSpace = THREE.SRGBColorSpace
@@ -1411,17 +1446,43 @@
           if (sprite.material.map) sprite.material.map.dispose()
           sprite.material.map = tex
           sprite.material.needsUpdate = true
-          sprite.userData.pixelW = w + pad * 2
-          sprite.userData.pixelH = h + pad * 2
+          sprite.userData.pixelW = foW + pad * 2
+          sprite.userData.pixelH = foH + pad * 2
           sprite.updateScale(sceneView.camera)
         }
         img.onerror = () => console.warn('sprite 标签渲染失败', text)
         img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
       },
-      // 昼夜切换后重建一遍 sprite 纹理（位图没法靠 CSS 过渡）
+      // 直接把页面上的 .point-text 元素交给 three 当纹理（HTML-in-Canvas 路径）
+      bindHtmlTexture(sprite, text) {
+        const el = document.createElement('div')
+        el.className = 'point-text'      // 复用同一套 CSS：昼夜只是容器上的 .is-night，元素自己会重绘
+        el.textContent = text
+        el.style.cssText = 'position:absolute;left:0;top:0;margin:0;pointer-events:none;white-space:nowrap'
+        this.views.appendChild(el)
+        const w = el.offsetWidth
+        const h = el.offsetHeight
+        const tex = new THREE.HTMLTexture(el)
+        tex.colorSpace = THREE.SRGBColorSpace
+        if (sprite.material.map) sprite.material.map.dispose()
+        sprite.material.map = tex
+        sprite.material.needsUpdate = true
+        sprite.userData.htmlEl = el
+        sprite.userData.pixelW = w
+        sprite.userData.pixelH = h
+        sprite.updateScale(sceneView.camera)
+      },
+      // 昼夜切换后刷新一遍 sprite 纹理：位图要重建，HTMLTexture 只需让浏览器重绘一次
       refreshSpriteLabels(night) {
         this.doorDeviceGroup.children.forEach((child) => {
-          if (child.isSprite) this.renderSpriteLabel(child, night)
+          if (!child.isSprite) return
+          if (child.userData.htmlEl) {
+            if (child.material.map) child.material.map.needsUpdate = true
+            const canvas = sceneView && sceneView.renderer ? sceneView.renderer.domElement : null
+            if (canvas && canvas.requestPaint) canvas.requestPaint()
+            return
+          }
+          this.renderSpriteLabel(child, night)
         })
       },
       // 每帧业务逻辑（由 SceneView.animateCallback 驱动，渲染本身由组件完成）
