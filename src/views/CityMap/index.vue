@@ -250,6 +250,9 @@ const buildPillar = (color) => {
   })
   const mesh = new THREE.Mesh(geo, mat)
   mesh.position.y = PILLAR_H / 2
+  // 楼体材质也是 transparent，会排在透明队列里按 renderOrder 覆盖光柱；
+  // renderOrder 拉到楼体（1/2）和地铁（8/9）之上，光柱才真的画在最前面
+  mesh.renderOrder = 12
   mesh.userData.pillarMat = mat
   return mesh
 }
@@ -268,6 +271,7 @@ const buildRipple = (color) => {
   const mesh = new THREE.Mesh(geo, mat)
   mesh.rotation.x = -Math.PI / 2
   mesh.position.y = 0.012
+  mesh.renderOrder = 11
   return mesh
 }
 // 循环扩散：缩放 1→5.5，透明度 0.55→0，一轮结束重开（用 delay 错开相位）
