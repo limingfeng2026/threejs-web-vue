@@ -1212,8 +1212,20 @@ const onFrame = (delta) => {
   if (poiRippleMat) poiRippleMat.uniforms.uTime.value = elapsed
   // 描边相机跟随主相机（隔离场景只有几何、没有自己的相机）
   if (sceneView && sceneView.outlinePass) sceneView.outlinePass.renderCamera = camera
-  // 站名标签不做任何逐帧缩放：尺寸就用 createText 创建时给的 scale，
-  // 远近变化交给透视投影自己表现（拉远变小、拉近变大），符合"标签属于空间"的直觉
+  // 站名标签只做"选中线路放大"这一件事，尺寸基线仍是 createText 创建时给的 scale：
+  // 远近变化交给透视投影自己表现（拉远变小、拉近变大），不做逐帧深度补偿
+  if (metroLabels.length) {
+    const act = activeMetroLine.value
+    for (let i = 0; i < metroLabels.length; i++) {
+      const lab = metroLabels[i]
+      const target = act >= 0 && lab.lines.has(act) ? 2.2 : 1
+      lab.k += (target - lab.k) * Math.min(1, delta * 8)
+      if (lab.k !== lab.applied) {
+        lab.label.scale.setScalar(lab.base * lab.k)
+        lab.applied = lab.k
+      }
+    }
+  }
   // 加载进度：真实资源进度为主，目标没满时自己再往 99 蹭，避免长时间钉在 75%
   if (loading.value) {
     const step = Math.min(1, delta * 6)
@@ -1893,6 +1905,7 @@ onUnmounted(() => {
   line-height: 1;
   white-space: nowrap;
   color: #eaf9ff;
+  pointer-events: none;
   background: rgba(4, 18, 30, 0.9);
   border: 1px solid rgba(120, 230, 255, 0.9);
   border-radius: 3px;
