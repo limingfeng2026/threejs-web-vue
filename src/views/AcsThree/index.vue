@@ -36,14 +36,11 @@
           :class="{ 'active': viewIndex === index }"
           @click="switchToView(index)"
         >
-          <!-- 视角座：刻度环 + 核心光点 + 编号 -->
+          <!-- 视角座：刻度环 + 核心光点 + 房间名（编号去掉，名字直接进圈里） -->
           <div class="view-orb">
             <span class="view-orb-ring"></span>
             <span class="view-orb-core"></span>
-            <span class="view-orb-index">{{ String(index + 1).padStart(2, '0') }}</span>
-          </div>
-          <div class="room-name-view">
-            <span class="room-name">{{ item.name }}</span>
+            <span class="view-orb-name">{{ item.name }}</span>
           </div>
         </div>
       </div>
@@ -97,7 +94,7 @@
   const arrowTexture = textureLoader.load(BASE + 'glb/arrow.svg', (texture) => {
     texture.wrapS = THREE.RepeatWrapping;
     texture.wrapT = THREE.RepeatWrapping;
-    texture.repeat.set(1, 1);
+    texture.repeat.set(30, 1);
     texture.needsUpdate = true;
   })
   export default {
@@ -1018,9 +1015,9 @@
         }
         // 轨迹带改用公共的 ribbonGeometry（带宽度的平面线），替掉 three.path 的 PathPointList + PathGeometry：
         // 高度传 null 表示沿用每个点自己的 y；tension 0.1 让转角只留一点圆角，带宽不会在直角处被挤没
-        const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.1)
+        const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.05)
         const samples = curve.getPoints(Math.max(60, Math.round(curve.getLength() / 1.5)))
-        const geometry = sceneView.ribbonGeometry(samples, 6, false, null)
+        const geometry = sceneView.ribbonGeometry(samples, 5, false, null)
         if (!geometry) return
         const line = new THREE.Mesh(geometry, material);
       
@@ -1577,22 +1574,17 @@
           .view-orb-ring {
             border-color: rgba(124, 247, 196, 0.5);
           }
-          .view-orb-index {
+          .view-orb-name {
             color: #eafff7;
             text-shadow: 0 0 12px rgba(124, 247, 196, 0.8);
           }
-          .room-name {
-            color: #d8fff2;
-            border-color: rgba(124, 247, 196, 0.6);
-            box-shadow: 0 0 14px rgba(124, 247, 196, 0.28);
-          }
         }
       }
-      // 视角座：环形刻度 + 核心光点 + 编号
+      // 视角座：环形刻度 + 核心光点 + 房间名（去掉编号后整体收小一圈）
       .view-orb {
         position: relative;
-        width: 54px;
-        height: 54px;
+        width: 46px;
+        height: 46px;
         display: grid;
         place-items: center;
         border-radius: 50%;
@@ -1603,44 +1595,30 @@
       }
       .view-orb-ring {
         position: absolute;
-        inset: 4px;
+        inset: 3px;
         border-radius: 50%;
         border: 1px dashed rgba(79, 209, 255, 0.28);
         animation: orbSpin 14s linear infinite;
       }
       .view-orb-core {
         position: absolute;
-        inset: 14px;
+        inset: 10px;
         border-radius: 50%;
         background: radial-gradient(circle, rgba(79, 209, 255, 0.4) 0%, rgba(79, 209, 255, 0) 70%);
       }
-      .view-orb-index {
+      .view-orb-name {
         position: relative;
         z-index: 2;
-        font-family: ui-monospace, 'DIN Alternate', Menlo, Consolas, monospace;
-        font-size: 13px;
-        font-weight: 700;
-        letter-spacing: 2px;
+        max-width: calc(100% - 8px);
+        font-size: 10px;
+        line-height: 12px;
+        letter-spacing: 0;
         color: #8fd8ff;
+        text-align: center;
         text-shadow: 0 0 10px rgba(79, 209, 255, 0.6);
-      }
-      .room-name-view {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-direction: column;
-      }
-      .room-name {
-        padding: 2px 8px;
-        font-size: 11px;
-        line-height: 15px;
-        letter-spacing: 1px;
-        color: #9fe0ff;
-        background: rgba(5, 16, 26, 0.7);
-        border: 1px solid rgba(79, 209, 255, 0.24);
-        border-radius: 2px;
+        overflow: hidden;
+        text-overflow: ellipsis;
         white-space: nowrap;
-        transition: color 0.25s, border-color 0.25s, box-shadow 0.25s;
       }
     }
   }
@@ -1676,17 +1654,12 @@
           inset: 3px;
         }
         .view-orb-core {
-          inset: 9px;
+          inset: 8px;
         }
-        .view-orb-index {
-          font-size: 10px;
-          letter-spacing: 0;
-        }
-        .room-name {
-          font-size: 10px;
-          line-height: 13px;
-          padding: 1px 4px;
-          letter-spacing: 0;
+        .view-orb-name {
+          max-width: calc(100% - 6px);
+          font-size: 9px;
+          line-height: 11px;
         }
       }
     }
