@@ -702,11 +702,13 @@ class SceneView {
      * @param {object} target 被修改的对象（Vector3 / Euler 等）
      * @param {object|object[]} positions 单点或多段关键点
      * @param {number} [duration] 每段时长（毫秒），不传则按距离估算
-     * @param {(target: object) => void} [onUpdate]
+     * @param {(target: object) => void} [onUpdate] 每帧回调
+     * @param {(t: number) => number} [easing] 缓动函数，默认线性匀速；传 TWEEN.Easing.Cubic.Out 等可做出车/急停手感
      * @returns {Promise<void>}
      */
-    async thingAnimate(target, positions, duration, onUpdate) {
+    async thingAnimate(target, positions, duration, onUpdate, easing) {
         const points = Array.isArray(positions) ? positions : [positions];
+        const ease = typeof easing === 'function' ? easing : TWEEN.Easing.Linear.None;
 
         this._animateLocks += 1;
         if (this.controls) this.controls.enabled = false;
@@ -723,7 +725,7 @@ class SceneView {
                     const segmentDuration = this._resolveDuration(target, point, duration);
                     const tween = new TWEEN.Tween(target, true)
                         .to(point, segmentDuration)
-                        .easing(TWEEN.Easing.Linear.None);
+                        .easing(ease);
 
                     tween.onUpdate(() => {
                         if (typeof onUpdate === 'function') onUpdate(target);
@@ -747,9 +749,16 @@ class SceneView {
         }
     }
 
-    /** flyTo 别名 */
-    flyTo(target, positions, duration, onUpdate) {
-        return this.thingAnimate(target, positions, duration, onUpdate);
+    /**
+     * flyTo 别名（相机或物体飞行，easing 不传则线性匀速）
+     * @param {object} target 被补间对象，通常是 camera.position
+     * @param {object|object[]} positions 单点或多段关键点
+     * @param {number} [duration] 每段时长（毫秒），不传按距离估算
+     * @param {(target: object) => void} [onUpdate] 每帧回调
+     * @param {(t: number) => number} [easing] 缓动函数，如 TWEEN.Easing.Cubic.Out
+     */
+    flyTo(target, positions, duration, onUpdate, easing) {
+        return this.thingAnimate(target, positions, duration, onUpdate, easing);
     }
 
     /**

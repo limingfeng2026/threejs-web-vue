@@ -1135,10 +1135,13 @@
           // 目标点先切过去：flyTo 飞行期间每帧都会 lookAt 控制器 target，视线不会先飞后转
           controler.target.copy(viewCamera.target)
           // 组件统一飞行：内部会锁住控制器、按每段时长补间，落地后重建控制状态
+          // Cubic.Out 起步快、收尾缓，和页面原先的 thingAnimate 手感一致
           await sceneView.flyTo(
             camera.position,
             [new THREE.Vector3(viewCamera.position.x, viewCamera.position.y, viewCamera.position.z)],
-            1100
+            2500,
+            null,
+            TWEEN.Easing.Cubic.Out
           )
       },
       // 根据相机高度控制楼顶显示和隐藏
