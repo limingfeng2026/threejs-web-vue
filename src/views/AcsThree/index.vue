@@ -1117,20 +1117,29 @@
       // 视角切换
       async switchToView(index) {
           if (this.viewIndex === index) return
+          const prevIndex = this.viewIndex
           this.viewIndex = index
           const viewCamera = this.modelCameras[index]
           const homeCamera = this.modelCameras[0]
+          // 回初始（俯视）机位一律硬切，不走动画；相机不在俯视图时先闪回原位再俯冲
+          const snapToHome = () => {
+            controler.target.copy(homeCamera.target)
+            camera.position.copy({ x: homeCamera.position.x, y: homeCamera.position.y, z: homeCamera.position.z })
+            controler.update()
+          }
+          if (index === 0) {
+            snapToHome()
+            return
+          }
+          if (prevIndex !== 0) snapToHome()
           // 目标点先切过去：flyTo 飞行期间每帧都会 lookAt 控制器 target，视线不会先飞后转
           controler.target.copy(viewCamera.target)
-          // 换到具体房间时走两段：先回到俯视机位，再俯冲进房间；回俯视图本身就是一段
-          const points = index !== 0
-            ? [
-                new THREE.Vector3(homeCamera.position.x, homeCamera.position.y, homeCamera.position.z),
-                new THREE.Vector3(viewCamera.position.x, viewCamera.position.y, viewCamera.position.z)
-              ]
-            : [new THREE.Vector3(homeCamera.position.x, homeCamera.position.y, homeCamera.position.z)]
-          // 组件统一飞行：内部会锁住控制器、每段按时长补间，落地后重建控制状态
-          await sceneView.flyTo(camera.position, points, 1100)
+          // 组件统一飞行：内部会锁住控制器、按每段时长补间，落地后重建控制状态
+          await sceneView.flyTo(
+            camera.position,
+            [new THREE.Vector3(viewCamera.position.x, viewCamera.position.y, viewCamera.position.z)],
+            1100
+          )
       },
       // 根据相机高度控制楼顶显示和隐藏
       async onChangeByDistance(renderCamera) {
