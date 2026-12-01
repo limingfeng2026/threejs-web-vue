@@ -409,96 +409,111 @@ const plumeVertexShader = /* glsl */ `
   uniform float uLength;
   uniform float uRadius;
   uniform float uPower;
+  uniform float uPointScale;  // 蓝芯层用更细的粒子
+  uniform float uTurb;        // 抖动幅度系数
 
   varying float vLife;      // 0 = 刚出喷口，1 = 烧完
   varying float vSeed;
+  varying float vRad;       // 落点在半径上的位置，0 = 正中心
 
   void main() {
     // 寿命循环：每颗粒子按自己的速度从喷口跑到焰尾再重生
     float life = fract(uTime * 0.42 * aSpeed + aPhase);
 
-    // 包络：喷口收着，中段鼓开，尾部收尖
-    float env = mix(0.42, 1.0, smoothstep(0.0, 0.28, life));
-    env *= mix(1.0, 0.16, smoothstep(0.40, 1.0, life));
+    // 包络：喷口收着，中段鼓开，往下不再收成一根针，而是慢慢散成喇叭口
+    float env = mix(0.42, 1.0, smoothstep(0.0, 0.26, life));
+    env *= mix(1.0, 0.30, smoothstep(0.38, 1.0, life));
+    env *= mix(1.0, 2.15, smoothstep(0.22, 1.0, life));
 
     // 螺旋漂移，让焰流带一点卷
     float ang = aAng + life * 1.15 + sin(uTime * 1.6 + aSeed * 12.0) * 0.20;
     float r = aRad * uRadius * env;
 
     vec3 p;
-    p.x = cos(ang) * r + sin(uTime * 7.0 + aSeed * 21.0) * 0.018;
-    p.z = sin(ang) * r + cos(uTime * 6.0 + aSeed * 17.0) * 0.018;
-    p.y = -life * uLength + sin(uTime * 13.0 + aSeed * 31.0) * 0.015 * (1.0 - life);
+    p.x = cos(ang) * r + sin(uTime * 7.0 + aSeed * 21.0) * (0.020 + 0.075 * life) * uTurb;
+    p.z = sin(ang) * r + cos(uTime * 6.0 + aSeed * 17.0) * (0.020 + 0.075 * life) * uTurb;
+    p.y = -life * uLength + sin(uTime * 13.0 + aSeed * 31.0) * 0.015 * (1.0 - life) * uTurb;
 
     vLife = life;
     vSeed = aSeed;
+    vRad = aRad;
 
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     // 粒子越到尾部越蓬，喷口处密而小
-    float grow = 0.60 + 0.95 * life;
-    gl_PointSize = (0.42 * aSize * grow) * (900.0 / -mv.z) * (0.35 + 0.65 * uPower);
+    float grow = 0.62 + 1.15 * life;
+    gl_PointSize = (0.42 * aSize * grow) * uPointScale * (900.0 / -mv.z) * (0.35 + 0.65 * uPower);
     gl_Position = projectionMatrix * mv;
   }
 `
 
 const plumeFragmentShader = /* glsl */ `
   uniform float uPower;
+  uniform float uCore;      // 1 = 蓝焰芯层，0 = 主焰
   varying float vLife;
   varying float vSeed;
+  varying float vRad;
 
   void main() {
-    // 软圆：边缘透掉，粒子间才会融成一片而不是一颗颗球
+    // 高斯软圆：从中心到边缘连续衰减，不会出现硬边小圆片
     vec2 q = gl_PointCoord - 0.5;
     float d = length(q) * 2.0;
-    float soft = 1.0 - smoothstep(0.35, 1.0, d);
+    float soft = exp(-d * d * 2.4) - 0.0907;
     if (soft <= 0.001) discard;
 
-    // 色温：喷口近白，中段橙黄，尾部暗红
-    vec3 hot = vec3(1.00, 0.96, 0.87);
-    vec3 mid = vec3(1.00, 0.66, 0.26);
-    vec3 cool = vec3(0.66, 0.13, 0.02);
+    vec3 hot, mid, cool;
+    if (uCore > 0.5) {
+      // 蓝焰芯：根部白蓝 → 中段天蓝 → 尾部深蓝
+      hot = vec3(0.42, 0.78, 1.00);
+      mid = vec3(0.12, 0.44, 1.00);
+      cool = vec3(0.03, 0.10, 0.55);
+    } else {
+      // 主焰：根部暖白（压暗，不再一片死白）→ 橙 → 暗橙红
+      hot = vec3(1.00, 0.86, 0.62);
+      mid = vec3(1.00, 0.60, 0.22);
+      cool = vec3(0.62, 0.13, 0.02);
+    }
+
     float heat = 1.0 - smoothstep(0.0, 0.62, vLife);
     vec3 col = mix(cool, mid, heat);
-    col = mix(col, hot, pow(heat, 2.4));
+    col = mix(col, hot, pow(heat, 3.0));
 
     // 马赫环：几节菱形亮带，只在喷口附近
     float shock = pow(max(0.0, cos(vLife * 34.0 - 1.2)), 8.0);
     shock *= smoothstep(0.02, 0.10, vLife) * (1.0 - smoothstep(0.28, 0.60, vLife));
-    col += vec3(1.00, 0.90, 0.74) * shock * 0.9;
+    col += (uCore > 0.5 ? vec3(0.70, 0.86, 1.00) : vec3(1.00, 0.88, 0.70)) * shock * 0.7;
 
     // 首尾都淡出，避免喷口硬切和焰尾突然断
-    float fade = smoothstep(0.0, 0.06, vLife) * (1.0 - smoothstep(0.78, 1.0, vLife));
-    float a = soft * fade * (0.05 + 0.05 * vSeed) * uPower;
+    float fade = smoothstep(0.0, 0.10, vLife) * (1.0 - smoothstep(0.72, 1.0, vLife));
+    float a = soft * fade * (0.040 + 0.040 * vSeed) * uPower;
+
+    // 主焰把正中心让出来，只留一层薄边，让蓝焰芯读得出来
+    if (uCore > 0.5) {
+      a *= 1.0;
+    } else {
+      a *= 0.25 + 0.75 * smoothstep(0.12, 0.55, vRad);
+    }
 
     gl_FragColor = vec4(col, a);
   }
 `
 
 /**
- * 尾焰。scale 用来给助推器做小号版本。
+ * 单层粒子羽流。主焰和蓝焰芯各建一层，参数不同，共用同一套着色器。
  */
-export function createFlame(scale = 1) {
-  const g = new THREE.Group()
-  g.name = 'flame'
-  g.scale.setScalar(scale)
+function buildPlumeLayer({ count, length, radius, pointScale, turb, core }) {
+  const pos = new Float32Array(count * 3) // 真正位置在顶点着色器里算，这里只占位
+  const seed = new Float32Array(count)
+  const phase = new Float32Array(count)
+  const speed = new Float32Array(count)
+  const rad = new Float32Array(count)
+  const ang = new Float32Array(count)
+  const size = new Float32Array(count)
 
-  const COUNT = 1600
-  const LENGTH = 5.6
-  const RADIUS = 0.34
-
-  const pos = new Float32Array(COUNT * 3) // 真正位置在顶点着色器里算，这里只占位
-  const seed = new Float32Array(COUNT)
-  const phase = new Float32Array(COUNT)
-  const speed = new Float32Array(COUNT)
-  const rad = new Float32Array(COUNT)
-  const ang = new Float32Array(COUNT)
-  const size = new Float32Array(COUNT)
-
-  for (let i = 0; i < COUNT; i++) {
+  for (let i = 0; i < count; i++) {
     seed[i] = Math.random()
     phase[i] = Math.random()
     speed[i] = 0.7 + Math.random() * 0.6
-    rad[i] = Math.sqrt(Math.random())
+    rad[i] = Math.pow(Math.random(), 0.72)
     ang[i] = Math.random() * Math.PI * 2
     size[i] = 0.75 + Math.random() * 0.6
   }
@@ -516,8 +531,11 @@ export function createFlame(scale = 1) {
     uniforms: {
       uTime: { value: 0 },
       uPower: { value: 0 },
-      uLength: { value: LENGTH },
-      uRadius: { value: RADIUS },
+      uLength: { value: length },
+      uRadius: { value: radius },
+      uPointScale: { value: pointScale },
+      uTurb: { value: turb },
+      uCore: { value: core },
     },
     vertexShader: plumeVertexShader,
     fragmentShader: plumeFragmentShader,
@@ -528,18 +546,56 @@ export function createFlame(scale = 1) {
   })
 
   const points = new THREE.Points(geo, mat)
-  points.name = 'exhaustPlume'
+  points.name = core > 0.5 ? 'exhaustPlumeCore' : 'exhaustPlume'
   points.frustumCulled = false
-  points.renderOrder = 10
-  g.add(points)
+  points.renderOrder = core > 0.5 ? 11 : 10
 
-  g.userData.materials = [mat]
+  return { points, mat }
+}
+
+/**
+ * 尾焰。scale 用来给助推器做小号版本。
+ */
+export function createFlame(scale = 1) {
+  const g = new THREE.Group()
+  g.name = 'flame'
+  g.scale.setScalar(scale)
+
+  // 主焰：暖色羽流，出喷口后往外散，越往下越蓬
+  const warm = buildPlumeLayer({
+    count: 1600,
+    length: 5.4,
+    radius: 0.42,
+    pointScale: 1.0,
+    turb: 1.0,
+    core: 0,
+  })
+
+  // 蓝焰芯：细一圈、稍短，压在焰流正中
+  const core = buildPlumeLayer({
+    count: 1300,
+    length: 4.6,
+    radius: 0.20,
+    pointScale: 0.66,
+    turb: 0.5,
+    core: 1,
+  })
+
+  g.add(warm.points)
+  g.add(core.points)
+
+  const mats = [warm.mat, core.mat]
+  g.userData.materials = mats
   g.userData.setPower = (p) => {
-    mat.uniforms.uPower.value = p
+    mats.forEach((m) => {
+      m.uniforms.uPower.value = p
+    })
     g.visible = p > 0.01
   }
   g.userData.tick = (t) => {
-    mat.uniforms.uTime.value = t
+    mats.forEach((m) => {
+      m.uniforms.uTime.value = t
+    })
   }
   g.userData.setPower(0)
 
