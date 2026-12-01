@@ -427,7 +427,13 @@ const plumeVertexShader = /* glsl */ `
     // 包络：喷口收着，中段鼓开，往下不再收成一根针，而是慢慢散成喇叭口
     float env = mix(0.42, 1.0, smoothstep(0.0, 0.26, life));
     env *= mix(1.0, 0.30, smoothstep(0.38, 1.0, life));
-    env *= mix(1.0, 2.15, smoothstep(0.22, 1.0, life));
+    env *= mix(1.0, 1.70, smoothstep(0.22, 1.0, life));
+
+    // 激波菱形：节点处焰流鼓一圈，腰部收窄，轮廓本身就是一串菱形
+    float seg = life * 6.0;
+    float nodeK = pow(1.0 - abs(fract(seg) * 2.0 - 1.0), 3.0);
+    nodeK *= smoothstep(0.02, 0.10, life) * (1.0 - smoothstep(0.45, 0.80, life));
+    env *= 1.0 + 0.18 * nodeK;
 
     // 螺旋漂移，让焰流带一点卷
     float ang = aAng + life * 1.15 + sin(uTime * 1.6 + aSeed * 12.0) * 0.20;
@@ -464,37 +470,51 @@ const plumeFragmentShader = /* glsl */ `
     float soft = exp(-d * d * 2.4) - 0.0907;
     if (soft <= 0.001) discard;
 
-    vec3 hot, mid, cool;
+    // 冷青白科幻配色：高通透、低饱和，亮度靠加色叠，不靠堆颜色
+    vec3 whiteHot = vec3(0.66, 0.84, 0.94);   // 白炽芯，克制的冷白，不再死白
+    vec3 cyanPale = vec3(0.34, 0.74, 0.96);   // 冷青
+    vec3 steel    = vec3(0.34, 0.52, 0.74);   // 钢蓝外缘，低饱和
+    vec3 lilac    = vec3(0.58, 0.66, 0.88);   // 尾部淡紫烟
+    vec3 ember    = vec3(1.00, 0.74, 0.36);   // 尾部余烬的暖金
+
+    // 径向分层：轴心白炽，往外依次冷青、钢蓝
+    float rNorm = clamp(vRad, 0.0, 1.0);
+    float coreK = 1.0 - smoothstep(0.08, 0.42, rNorm);
+    float edgeK = smoothstep(0.52, 1.0, rNorm);
+
+    // 轴向：喷口附近最热，尾部转淡紫
+    float heat = 1.0 - smoothstep(0.0, 0.72, vLife);
+
+    vec3 col = mix(steel, cyanPale, coreK);
+    col = mix(col, whiteHot, pow(coreK, 2.4) * heat);
+    col = mix(col, lilac, smoothstep(0.50, 1.0, vLife) * 0.70 * edgeK);
+    // 焰尾转暖：越靠近尾巴越偏金，冷白只在喷口附近
+    col = mix(col, ember, smoothstep(0.72, 1.0, vLife) * 0.85);
+
     if (uCore > 0.5) {
-      // 蓝焰芯：根部白蓝 → 中段天蓝 → 尾部深蓝
-      hot = vec3(0.42, 0.78, 1.00);
-      mid = vec3(0.12, 0.44, 1.00);
-      cool = vec3(0.03, 0.10, 0.55);
-    } else {
-      // 主焰：根部暖白（压暗，不再一片死白）→ 橙 → 暗橙红
-      hot = vec3(1.00, 0.86, 0.62);
-      mid = vec3(1.00, 0.60, 0.22);
-      cool = vec3(0.62, 0.13, 0.02);
+      // 蓝芯层：整层冷青白，中心最实
+      col = mix(vec3(0.42, 0.76, 0.98), whiteHot, pow(heat, 1.5));
+      col = mix(col, ember, smoothstep(0.80, 1.0, vLife) * 0.55);
     }
 
-    float heat = 1.0 - smoothstep(0.0, 0.62, vLife);
-    vec3 col = mix(cool, mid, heat);
-    col = mix(col, hot, pow(heat, 3.0));
+    // 马赫环 / 激波菱形串：粒子层只做一点微弱呼应，真菱形由 shockCore 那层画
+    float seg = vLife * 6.0;
+    float nodeK = pow(1.0 - abs(fract(seg) * 2.0 - 1.0), 5.0);
+    float diamondR = 1.0 - smoothstep(0.08, 0.30, rNorm);
+    float shock = nodeK * diamondR * (1.0 - smoothstep(0.45, 0.78, vLife));
+    shock *= smoothstep(0.02, 0.08, vLife);
+    col += vec3(0.72, 0.96, 1.00) * shock * 0.10;
 
-    // 马赫环：几节菱形亮带，只在喷口附近
-    float shock = pow(max(0.0, cos(vLife * 34.0 - 1.2)), 8.0);
-    shock *= smoothstep(0.02, 0.10, vLife) * (1.0 - smoothstep(0.28, 0.60, vLife));
-    col += (uCore > 0.5 ? vec3(0.70, 0.86, 1.00) : vec3(1.00, 0.88, 0.70)) * shock * 0.7;
+    // 首尾淡出：喷口不硬切、焰尾不突然断
+    float fade = smoothstep(0.0, 0.10, vLife) * (1.0 - smoothstep(0.68, 1.0, vLife));
+    float a = soft * fade * (0.010 + 0.010 * vSeed) * uPower;
+    // 激波节点更实、腰更透，整体保持高通透
+    a *= 1.0 + shock * 2.0;
 
-    // 首尾都淡出，避免喷口硬切和焰尾突然断
-    float fade = smoothstep(0.0, 0.10, vLife) * (1.0 - smoothstep(0.72, 1.0, vLife));
-    float a = soft * fade * (0.040 + 0.040 * vSeed) * uPower;
-
-    // 主焰把正中心让出来，只留一层薄边，让蓝焰芯读得出来
     if (uCore > 0.5) {
-      a *= 1.0;
+      a *= 0.85;
     } else {
-      a *= 0.25 + 0.75 * smoothstep(0.12, 0.55, vRad);
+      a *= 0.30 + 0.70 * smoothstep(0.10, 0.52, vRad);
     }
 
     gl_FragColor = vec4(col, a);
@@ -556,12 +576,12 @@ const sparkFragmentShader = /* glsl */ `
     if (d > 1.0) discard;
     float soft = 1.0 - smoothstep(0.25, 1.0, d);
 
-    // 刚崩出来的渣子偏白亮，越往下越暗红
-    vec3 c = mix(vec3(1.00, 0.94, 0.78), vec3(1.00, 0.34, 0.05), smoothstep(0.0, 0.85, vLife));
+    // 渣子只在焰尾出现：前段不冒渣，落到尾部才一颗颗炸出来
+    vec3 c = mix(vec3(0.94, 0.86, 0.62), vec3(0.98, 0.66, 0.30), smoothstep(0.65, 1.0, vLife));
     // 随机闪烁，避免每颗都稳定发光像贴图
     float flick = 0.72 + 0.28 * sin(uTime * 26.0 + vSeed * 61.0);
 
-    float fade = smoothstep(0.0, 0.10, vLife) * (1.0 - smoothstep(0.68, 1.0, vLife));
+    float fade = smoothstep(0.62, 0.82, vLife) * (1.0 - smoothstep(0.94, 1.0, vLife));
     float a = soft * fade * flick * 0.55 * uPower;
 
     gl_FragColor = vec4(c, a);
@@ -624,6 +644,87 @@ const sparkFragmentShader = /* glsl */ `
 }
 
 /**
+ * 激波菱形环：两片正交的加色薄片，沿着喷口轴线画一串"激波菱形"。
+ * 粒子云做不出硬边菱形，这一层专门负责"看得见的马赫环"。
+ */
+function createShockCore(len = 3.6) {
+  // 一张竖菱形贴图：6 节菱形竖着串在轴线上，节点白、边缘青、外侧透
+  const W = 256
+  const H = 1024
+  const BANDS = 5
+  const cv = document.createElement('canvas')
+  cv.width = W
+  cv.height = H
+  const ctx = cv.getContext('2d')
+  ctx.clearRect(0, 0, W, H)
+
+  for (let i = 0; i < BANDS; i++) {
+    const cy = (i + 0.5) * (H / BANDS)
+    const hh = (H / BANDS) * 0.46
+    const hw = W * 0.15
+    // 越往下越淡，最后几节自然收掉，不要单独挂一颗在焰尾外
+    const k = 1 - 0.65 * (i / (BANDS - 1))
+
+    // 横向渐变 + 菱形裁切：竖着的菱形轮廓，竖向边缘清晰、横向柔和
+    const g = ctx.createLinearGradient(W / 2 - hw, 0, W / 2 + hw, 0)
+    g.addColorStop(0.0, 'rgba(52,128,206,0)')
+    g.addColorStop(0.22, `rgba(110,190,240,${0.42 * k})`)
+    g.addColorStop(0.5, `rgba(216,242,255,${0.90 * k})`)
+    g.addColorStop(0.78, `rgba(110,190,240,${0.42 * k})`)
+    g.addColorStop(1.0, 'rgba(52,128,206,0)')
+
+    ctx.save()
+    ctx.beginPath()
+    ctx.moveTo(W / 2, cy - hh)
+    ctx.lineTo(W / 2 + hw, cy)
+    ctx.lineTo(W / 2, cy + hh)
+    ctx.lineTo(W / 2 - hw, cy)
+    ctx.closePath()
+    ctx.clip()
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, W, H)
+    // 芯里再点一小块柔光，撑出科幻的高亮感
+    const glow = ctx.createRadialGradient(W / 2, cy, 0, W / 2, cy, hw * 1.15)
+    glow.addColorStop(0, `rgba(240,252,255,${0.35 * k})`)
+    glow.addColorStop(1, 'rgba(240,252,255,0)')
+    ctx.fillStyle = glow
+    ctx.fillRect(0, 0, W, H)
+    ctx.restore()
+  }
+
+  const tex = new THREE.CanvasTexture(cv)
+  if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+
+  const geo = new THREE.PlaneGeometry(1.05, len, 1, 1)
+  geo.translate(0, -len / 2, 0)
+
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  })
+
+  const g = new THREE.Group()
+  g.name = 'shockCore'
+
+  const p1 = new THREE.Mesh(geo, mat)
+  p1.renderOrder = 13
+  p1.frustumCulled = false
+  const p2 = p1.clone()
+  p2.rotation.y = Math.PI / 2
+  g.add(p1)
+  g.add(p2)
+
+  return { group: g, mat }
+}
+
+/**
  * 尾焰。scale 用来给助推器做小号版本。
  */
 export function createFlame(scale = 1) {
@@ -636,7 +737,7 @@ export function createFlame(scale = 1) {
     count: 1600,
     length: 4.6,
     radius: 0.42,
-    pointScale: 1.0,
+    pointScale: 1.1,
     turb: 1.0,
     core: 0,
   })
@@ -646,7 +747,7 @@ export function createFlame(scale = 1) {
     count: 1300,
     length: 3.9,
     radius: 0.20,
-    pointScale: 0.66,
+    pointScale: 0.9,
     turb: 0.5,
     core: 1,
   })
@@ -664,17 +765,21 @@ export function createFlame(scale = 1) {
   g.add(core.points)
   g.add(sparks.points)
 
-  const mats = [warm.mat, core.mat, sparks.mat]
+  const shock = createShockCore(3.2)
+  g.add(shock.group)
+
+  const mats = [warm.mat, core.mat, sparks.mat, shock.mat]
   g.userData.materials = mats
   g.userData.setPower = (p) => {
     mats.forEach((m) => {
-      m.uniforms.uPower.value = p
+      if (m.uniforms && m.uniforms.uPower) m.uniforms.uPower.value = p
+      else m.opacity = p * 0.55
     })
     g.visible = p > 0.01
   }
   g.userData.tick = (t) => {
     mats.forEach((m) => {
-      m.uniforms.uTime.value = t
+      if (m.uniforms && m.uniforms.uTime) m.uniforms.uTime.value = t
     })
   }
   g.userData.setPower(0)

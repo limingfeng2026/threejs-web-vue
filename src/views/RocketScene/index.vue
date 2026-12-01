@@ -16,7 +16,7 @@ let flame = null
 let sky = null
 let stars = null
 
-const ROCKET_Y0 = -0.95 // 火箭模型底在 y=1.0，往下压到发射台面
+const ROCKET_Y0 = -0.95
 const VIEW_TARGET = new THREE.Vector3(0, 6.3, 0)
 const CAM_START = { x: 17.5, y: 7.4, z: 23 }
 
@@ -472,7 +472,7 @@ onUnmounted(() => {
       </div>
       <ul class="info-list">
         <li>每节独立成组：助推器 / 一级 / 二级 / 整流罩 / 逃逸塔</li>
-        <li>尾焰：三层 GPU 粒子（主焰 / 蓝焰芯 / 火星），流速快、长度持续长短脉动</li>
+        <li>尾焰：GPU 粒子羽流（主焰 / 蓝焰芯）+ 冷青白激波菱形串 + 焰尾金色火星</li>
         <li>音效：Web Audio 现场合成，低频轰鸣 + 噪声咆哮 + 点火爆响，随推力变化</li>
         <li>升空阶段相机同步跟随，构图不掉</li>
       </ul>
