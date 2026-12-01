@@ -421,7 +421,7 @@ const plumeVertexShader = /* glsl */ `
     float life = fract(uTime * 0.70 * aSpeed + aPhase);
 
     // 焰流长度缓慢伸缩：两路不同周期叠加，看起来就是尾巴在长长短短地切换
-    float pulse = 1.0 + 0.20 * sin(uTime * 2.15 + 0.4) + 0.11 * sin(uTime * 4.30 + 1.7);
+    float pulse = 1.0 + 0.055 * sin(uTime * 2.15 + 0.4) + 0.035 * sin(uTime * 4.30 + 1.7);
     float len = uLength * pulse;
 
     // 包络：喷口收着，中段鼓开，往下不再收成一根针，而是慢慢散成喇叭口
@@ -473,7 +473,7 @@ const plumeFragmentShader = /* glsl */ `
     // 冷青白科幻配色：高通透、低饱和，亮度靠加色叠，不靠堆颜色
     vec3 whiteHot = vec3(0.66, 0.84, 0.94);   // 白炽芯，克制的冷白，不再死白
     vec3 cyanPale = vec3(0.34, 0.74, 0.96);   // 冷青
-    vec3 steel    = vec3(0.34, 0.52, 0.74);   // 钢蓝外缘，低饱和
+    vec3 steel    = vec3(0.26, 0.44, 0.68);   // 钢蓝外缘，压深一点，别让菱形太跳
     vec3 lilac    = vec3(0.58, 0.66, 0.88);   // 尾部淡紫烟
     vec3 ember    = vec3(1.00, 0.74, 0.36);   // 尾部余烬的暖金
 
@@ -488,13 +488,13 @@ const plumeFragmentShader = /* glsl */ `
     vec3 col = mix(steel, cyanPale, coreK);
     col = mix(col, whiteHot, pow(coreK, 2.4) * heat);
     col = mix(col, lilac, smoothstep(0.50, 1.0, vLife) * 0.70 * edgeK);
-    // 焰尾转暖：越靠近尾巴越偏金，冷白只在喷口附近
-    col = mix(col, ember, smoothstep(0.72, 1.0, vLife) * 0.85);
+    // 焰尾转暖：尾部拉更长的一段金色
+    col = mix(col, ember, smoothstep(0.55, 0.95, vLife) * 1.00);
 
     if (uCore > 0.5) {
       // 蓝芯层：整层冷青白，中心最实
       col = mix(vec3(0.42, 0.76, 0.98), whiteHot, pow(heat, 1.5));
-      col = mix(col, ember, smoothstep(0.80, 1.0, vLife) * 0.55);
+      col = mix(col, ember, smoothstep(0.62, 0.96, vLife) * 0.85);
     }
 
     // 马赫环 / 激波菱形串：粒子层只做一点微弱呼应，真菱形由 shockCore 那层画
@@ -506,7 +506,7 @@ const plumeFragmentShader = /* glsl */ `
     col += vec3(0.72, 0.96, 1.00) * shock * 0.10;
 
     // 首尾淡出：喷口不硬切、焰尾不突然断
-    float fade = smoothstep(0.0, 0.10, vLife) * (1.0 - smoothstep(0.68, 1.0, vLife));
+    float fade = smoothstep(0.0, 0.10, vLife) * (1.0 - smoothstep(0.75, 1.0, vLife));
     float a = soft * fade * (0.010 + 0.010 * vSeed) * uPower;
     // 激波节点更实、腰更透，整体保持高通透
     a *= 1.0 + shock * 2.0;
@@ -543,7 +543,7 @@ const sparkVertexShader = /* glsl */ `
     float life = fract(uTime * 1.15 * aSpeed + aPhase);
 
     // 和主焰同步的伸长脉动，尾巴长短切换时渣子也跟着甩远甩近
-    float pulse = 1.0 + 0.20 * sin(uTime * 2.15 + 0.4) + 0.11 * sin(uTime * 4.30 + 1.7);
+    float pulse = 1.0 + 0.055 * sin(uTime * 2.15 + 0.4) + 0.035 * sin(uTime * 4.30 + 1.7);
     float len = uLength * pulse;
 
     // 越往下甩得越开，像被气流吹散的碎渣
@@ -660,33 +660,34 @@ function createShockCore(len = 3.6) {
 
   for (let i = 0; i < BANDS; i++) {
     const cy = (i + 0.5) * (H / BANDS)
-    const hh = (H / BANDS) * 0.46
-    const hw = W * 0.15
+    const hh = (H / BANDS) * 0.50
+    const hw = W * 0.10   // 细长的"线菱形"，不是正菱形
     // 越往下越淡，最后几节自然收掉，不要单独挂一颗在焰尾外
     const k = 1 - 0.65 * (i / (BANDS - 1))
 
-    // 横向渐变 + 菱形裁切：竖着的菱形轮廓，竖向边缘清晰、横向柔和
+    // 横向渐变，边界带一点模糊，让菱形别太"抠"出来
     const g = ctx.createLinearGradient(W / 2 - hw, 0, W / 2 + hw, 0)
     g.addColorStop(0.0, 'rgba(52,128,206,0)')
-    g.addColorStop(0.22, `rgba(110,190,240,${0.42 * k})`)
-    g.addColorStop(0.5, `rgba(216,242,255,${0.90 * k})`)
-    g.addColorStop(0.78, `rgba(110,190,240,${0.42 * k})`)
+    g.addColorStop(0.22, `rgba(96,176,232,${0.34 * k})`)
+    g.addColorStop(0.5, `rgba(206,240,254,${0.88 * k})`)
+    g.addColorStop(0.78, `rgba(96,176,232,${0.34 * k})`)
     g.addColorStop(1.0, 'rgba(52,128,206,0)')
 
     ctx.save()
+    if (ctx.filter !== undefined) ctx.filter = 'blur(2px)'
     ctx.beginPath()
     ctx.moveTo(W / 2, cy - hh)
     ctx.lineTo(W / 2 + hw, cy)
     ctx.lineTo(W / 2, cy + hh)
     ctx.lineTo(W / 2 - hw, cy)
     ctx.closePath()
-    ctx.clip()
     ctx.fillStyle = g
-    ctx.fillRect(0, 0, W, H)
+    ctx.fill()
+    if (ctx.filter !== undefined) ctx.filter = 'none'
     // 芯里再点一小块柔光，撑出科幻的高亮感
-    const glow = ctx.createRadialGradient(W / 2, cy, 0, W / 2, cy, hw * 1.15)
-    glow.addColorStop(0, `rgba(240,252,255,${0.35 * k})`)
-    glow.addColorStop(1, 'rgba(240,252,255,0)')
+    const glow = ctx.createRadialGradient(W / 2, cy, 0, W / 2, cy, hw * 2.2)
+    glow.addColorStop(0, `rgba(236,250,255,${0.30 * k})`)
+    glow.addColorStop(1, 'rgba(236,250,255,0)')
     ctx.fillStyle = glow
     ctx.fillRect(0, 0, W, H)
     ctx.restore()
@@ -773,7 +774,7 @@ export function createFlame(scale = 1) {
   g.userData.setPower = (p) => {
     mats.forEach((m) => {
       if (m.uniforms && m.uniforms.uPower) m.uniforms.uPower.value = p
-      else m.opacity = p * 0.55
+      else m.opacity = p * 0.65
     })
     g.visible = p > 0.01
   }
