@@ -389,190 +389,162 @@ function buildPad() {
   return g
 }
 
-// ==================== 尾焰 ====================
+// ==================== 尾焰（GPU 粒子，无任何网格几何）====================
 
-const flameVert = /* glsl */ `
-  varying vec2 vUv;
-  uniform float uTime;
-  void main() {
-    vUv = uv;
-    vec3 p = position;
-    // 侧向抖动：越高频越碎，模拟湍流
-    float t = uv.y;
-    p.x += sin(uTime * 9.0 + t * 14.0) * 0.035 * (1.0 - t);
-    p.z += cos(uTime * 11.0 + t * 11.0) * 0.035 * (1.0 - t);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-  }
-`
+/**
+ * 尾焰：用一层 Points 粒子云来喷，每颗粒子自己沿轴向往下跑、寿命循环，
+ * 形状、湍流、色温、马赫环、明暗全部在着色器里算，没有任何锥体/长方体网格。
+ * uv 不参与，粒子用 gl_PointCoord 画成软圆。
+ * setPower(0~1) 控强弱，tick(t) 推时间。
+ */
+const plumeVertexShader = /* glsl */ `
+  attribute float aSeed;
+  attribute float aPhase;
+  attribute float aSpeed;
+  attribute float aRad;     // 0~1，落点在半径上的位置（已开方，面积均匀）
+  attribute float aAng;     // 起始相位角
+  attribute float aSize;
 
-const flameFrag = /* glsl */ `
-  varying vec2 vUv;
   uniform float uTime;
-  uniform vec3 uCore;
-  uniform vec3 uOuter;
+  uniform float uLength;
+  uniform float uRadius;
   uniform float uPower;
 
+  varying float vLife;      // 0 = 刚出喷口，1 = 烧完
+  varying float vSeed;
+
   void main() {
-    float t = vUv.y;                       // 0 = 喷口, 1 = 焰尖
-    float flick = 0.82 + 0.18 * sin(uTime * 26.0 + t * 18.0)
-                + 0.10 * sin(uTime * 61.0 + t * 7.0);
-    float edge = pow(1.0 - abs(vUv.x - 0.5) * 2.0, 1.5);
-    float core = pow(1.0 - t, 2.1) * edge;
-    vec3 col = mix(uOuter, uCore, pow(core, 0.55));
-    float a = core * uPower * flick;
-    gl_FragColor = vec4(col * (1.1 + flick * 0.4), a);
+    // 寿命循环：每颗粒子按自己的速度从喷口跑到焰尾再重生
+    float life = fract(uTime * 0.42 * aSpeed + aPhase);
+
+    // 包络：喷口收着，中段鼓开，尾部收尖
+    float env = mix(0.42, 1.0, smoothstep(0.0, 0.28, life));
+    env *= mix(1.0, 0.16, smoothstep(0.40, 1.0, life));
+
+    // 螺旋漂移，让焰流带一点卷
+    float ang = aAng + life * 1.15 + sin(uTime * 1.6 + aSeed * 12.0) * 0.20;
+    float r = aRad * uRadius * env;
+
+    vec3 p;
+    p.x = cos(ang) * r + sin(uTime * 7.0 + aSeed * 21.0) * 0.018;
+    p.z = sin(ang) * r + cos(uTime * 6.0 + aSeed * 17.0) * 0.018;
+    p.y = -life * uLength + sin(uTime * 13.0 + aSeed * 31.0) * 0.015 * (1.0 - life);
+
+    vLife = life;
+    vSeed = aSeed;
+
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    // 粒子越到尾部越蓬，喷口处密而小
+    float grow = 0.60 + 0.95 * life;
+    gl_PointSize = (0.42 * aSize * grow) * (900.0 / -mv.z) * (0.35 + 0.65 * uPower);
+    gl_Position = projectionMatrix * mv;
   }
 `
 
-function flameMaterial(coreColor, outerColor, power = 1.0) {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uCore: { value: new THREE.Color(coreColor) },
-      uOuter: { value: new THREE.Color(outerColor) },
-      uPower: { value: power },
-    },
-    vertexShader: flameVert,
-    fragmentShader: flameFrag,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  })
-}
+const plumeFragmentShader = /* glsl */ `
+  uniform float uPower;
+  varying float vLife;
+  varying float vSeed;
+
+  void main() {
+    // 软圆：边缘透掉，粒子间才会融成一片而不是一颗颗球
+    vec2 q = gl_PointCoord - 0.5;
+    float d = length(q) * 2.0;
+    float soft = 1.0 - smoothstep(0.35, 1.0, d);
+    if (soft <= 0.001) discard;
+
+    // 色温：喷口近白，中段橙黄，尾部暗红
+    vec3 hot = vec3(1.00, 0.96, 0.87);
+    vec3 mid = vec3(1.00, 0.66, 0.26);
+    vec3 cool = vec3(0.66, 0.13, 0.02);
+    float heat = 1.0 - smoothstep(0.0, 0.62, vLife);
+    vec3 col = mix(cool, mid, heat);
+    col = mix(col, hot, pow(heat, 2.4));
+
+    // 马赫环：几节菱形亮带，只在喷口附近
+    float shock = pow(max(0.0, cos(vLife * 34.0 - 1.2)), 8.0);
+    shock *= smoothstep(0.02, 0.10, vLife) * (1.0 - smoothstep(0.28, 0.60, vLife));
+    col += vec3(1.00, 0.90, 0.74) * shock * 0.9;
+
+    // 首尾都淡出，避免喷口硬切和焰尾突然断
+    float fade = smoothstep(0.0, 0.06, vLife) * (1.0 - smoothstep(0.78, 1.0, vLife));
+    float a = soft * fade * (0.05 + 0.05 * vSeed) * uPower;
+
+    gl_FragColor = vec4(col, a);
+  }
+`
 
 /**
- * 尾焰：三层锥体（白核 / 橙黄外焰 / 蓝根）+ 上升的烟点。
- * 返回的 group 挂在喷管下方，通过 setPower(0~1) 控制强弱。
- */
-/**
- * 尾焰：三层锥体（白核 / 橙黄外焰 / 蓝根）+ 上升的烟点。
- * scale 用来给助推器做小号版本（同一套 shader，只是整体缩放）。
+ * 尾焰。scale 用来给助推器做小号版本。
  */
 export function createFlame(scale = 1) {
   const g = new THREE.Group()
   g.name = 'flame'
   g.scale.setScalar(scale)
 
-  // 参考照片的尾焰是粉橙色羽流：白核 + 粉橙羽瓣 + 冷调根部
-  const matOuter = flameMaterial(0xffc496, 0xff6f2f, 0.6)
-  const matPetal = flameMaterial(0xffb582, 0xff4e17, 0.85)
-  const matCore = flameMaterial(0xfff6ea, 0xffcf9a, 1.0)
-  const matRoot = flameMaterial(0xcfe0ff, 0x6c9bd6, 0.45)
+  const COUNT = 1600
+  const LENGTH = 5.6
+  const RADIUS = 0.34
 
-  const outer = new THREE.Mesh(new THREE.ConeGeometry(1.0, 3.2, 28, 1, true), matOuter)
-  outer.rotation.x = Math.PI
-  outer.position.y = -1.65
-  g.add(outer)
-
-  // 12 片羽瓣：绕轴排布并外张，让焰流有“花瓣/羽流”的蓬松边缘
-  const petalGroup = new THREE.Group()
-  const petalGeo = new THREE.ConeGeometry(0.21, 2.7, 8, 1, true)
-  for (let i = 0; i < 14; i++) {
-    const a = (Math.PI * 2 * i) / 14 + 0.1
-    const petal = new THREE.Mesh(petalGeo, matPetal)
-    petal.position.set(Math.cos(a) * 0.36, -1.42, Math.sin(a) * 0.36)
-    petal.rotation.x = Math.PI + Math.sin(a) * 0.26
-    petal.rotation.z = -Math.cos(a) * 0.26
-    petalGroup.add(petal)
-  }
-  g.add(petalGroup)
-
-  const core = new THREE.Mesh(new THREE.ConeGeometry(0.3, 2.0, 24, 1, true), matCore)
-  core.rotation.x = Math.PI
-  core.position.y = -1.04
-  g.add(core)
-
-  const root = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.75, 24, 1, true), matRoot)
-  root.rotation.x = Math.PI
-  root.position.y = -0.4
-  g.add(root)
-
-  // 焰口的小火点：贴着一束焰流往上跳，增加颗粒感
-  const COUNT = 100
-  const pos = new Float32Array(COUNT * 3)
+  const pos = new Float32Array(COUNT * 3) // 真正位置在顶点着色器里算，这里只占位
+  const seed = new Float32Array(COUNT)
   const phase = new Float32Array(COUNT)
   const speed = new Float32Array(COUNT)
-  for (let i = 0; i < COUNT; i++) {
-    const t = Math.random()
-    const spread = 0.25 + t * 0.9
-    const a = Math.random() * Math.PI * 2
-    pos[i * 3] = Math.cos(a) * spread * Math.random()
-    pos[i * 3 + 1] = -t * 6.5 - Math.random() * 0.6
-    pos[i * 3 + 2] = Math.sin(a) * spread * Math.random()
-    phase[i] = Math.random() * Math.PI * 2
-    speed[i] = 0.6 + Math.random() * 0.9
-  }
-  const pg = new THREE.BufferGeometry()
-  pg.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  pg.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1))
-  pg.setAttribute('aSpeed', new THREE.BufferAttribute(speed, 1))
+  const rad = new Float32Array(COUNT)
+  const ang = new Float32Array(COUNT)
+  const size = new Float32Array(COUNT)
 
-  const puffMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uPower: { value: 1 } },
-    vertexShader: /* glsl */ `
-      attribute float aPhase;
-      attribute float aSpeed;
-      uniform float uTime;
-      varying float vAlpha;
-      void main() {
-        vec3 p = position;
-        float life = mod(uTime * aSpeed + aPhase, 1.0);
-        p.y = p.y * (0.35 + life * 1.4);
-        float sway = sin(uTime * 2.2 + aPhase) * 0.28 * life;
-        p.x += sway;
-        p.z += cos(uTime * 2.0 + aPhase * 1.7) * 0.22 * life;
-        vAlpha = (1.0 - life) * 0.34;
-        vec4 mv = modelViewMatrix * vec4(p, 1.0);
-        gl_PointSize = (10.0 + 16.0 * life) * (300.0 / -mv.z);
-        gl_Position = projectionMatrix * mv;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      varying float vAlpha;
-      uniform float uPower;
-      void main() {
-        float d = length(gl_PointCoord - 0.5);
-        float a = smoothstep(0.5, 0.16, d) * vAlpha * uPower;
-        gl_FragColor = vec4(1.0, 0.72, 0.42, a);
-      }
-    `,
+  for (let i = 0; i < COUNT; i++) {
+    seed[i] = Math.random()
+    phase[i] = Math.random()
+    speed[i] = 0.7 + Math.random() * 0.6
+    rad[i] = Math.sqrt(Math.random())
+    ang[i] = Math.random() * Math.PI * 2
+    size[i] = 0.75 + Math.random() * 0.6
+  }
+
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1))
+  geo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1))
+  geo.setAttribute('aSpeed', new THREE.BufferAttribute(speed, 1))
+  geo.setAttribute('aRad', new THREE.BufferAttribute(rad, 1))
+  geo.setAttribute('aAng', new THREE.BufferAttribute(ang, 1))
+  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uPower: { value: 0 },
+      uLength: { value: LENGTH },
+      uRadius: { value: RADIUS },
+    },
+    vertexShader: plumeVertexShader,
+    fragmentShader: plumeFragmentShader,
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    depthTest: true,
   })
-  const puffs = new THREE.Points(pg, puffMat)
-  puffs.frustumCulled = false
-  g.add(puffs)
 
-  g.userData.materials = [matOuter, matPetal, matCore, matRoot, puffMat]
-  g.userData.petalGroup = petalGroup
+  const points = new THREE.Points(geo, mat)
+  points.name = 'exhaustPlume'
+  points.frustumCulled = false
+  points.renderOrder = 10
+  g.add(points)
+
+  g.userData.materials = [mat]
   g.userData.setPower = (p) => {
-    matOuter.uniforms.uPower.value = 0.6 * p
-    matPetal.uniforms.uPower.value = 0.75 * p
-    matCore.uniforms.uPower.value = 0.8 * p
-    matRoot.uniforms.uPower.value = 0.45 * p
-    puffMat.uniforms.uPower.value = 0.6 * p
+    mat.uniforms.uPower.value = p
     g.visible = p > 0.01
   }
   g.userData.tick = (t) => {
-    matOuter.uniforms.uTime.value = t
-    matPetal.uniforms.uTime.value = t + 0.4
-    // 羽瓣组缓慢自转，焰流才会“抖”，不然像一块硬锥
-    if (petalGroup) {
-      petalGroup.rotation.y = Math.sin(t * 1.6) * 0.35
-      const breathe = 1 + Math.sin(t * 9.0) * 0.05
-      petalGroup.scale.set(breathe, 1, breathe)
-    }
-    matCore.uniforms.uTime.value = t
-    matRoot.uniforms.uTime.value = t
-    puffMat.uniforms.uTime.value = t
+    mat.uniforms.uTime.value = t
   }
   g.userData.setPower(0)
 
   return g
 }
-
 
 
 // ==================== 烟：起飞浓烟（台面积烟 + 拖尾烟柱） ====================
