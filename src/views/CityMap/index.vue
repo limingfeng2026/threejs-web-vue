@@ -1296,7 +1296,7 @@ onMounted(async () => {
     postProcessing: {
       enabled: true,
       smaa: { enabled: true },
-      gtao: { enabled: false },
+      gtao: { enabled: true },
       bloom: { enabled: true, strength: 0.4, radius: 0.35, threshold: 0.4 },
       vignette: { enabled: true, darkness: 0.75, offset: 1.6 },
       film: { enabled: false },

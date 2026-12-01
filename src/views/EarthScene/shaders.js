@@ -46,6 +46,7 @@ export const boundaryFrag = /* glsl */ `
   uniform float uCount;
   uniform float uTail;
   uniform float uOpacity;
+  uniform float uBase;
   varying vec2 vUv;
   void main() {
     float u = vUv.x;
@@ -63,7 +64,7 @@ export const boundaryFrag = /* glsl */ `
       bestTail = max(bestTail, tail);
     }
     vec3 col = mix(lineColor, hiColor, bestCore);
-    float alpha = clamp(0.10 + bestTail * 0.6 + bestCore * 1.2, 0.0, 1.0);
+    float alpha = clamp(uBase + bestTail * 0.6 + bestCore * 1.2, 0.0, 1.0);
     gl_FragColor = vec4(col, alpha * uOpacity);
   }
 `
@@ -127,16 +128,15 @@ export const flyLineSweepFrag = /* glsl */ `
     float u = vUv.x;
     if (uReverse > 0.5) u = 1.0 - u;
     float head = fract(iTime * uSpeed);
-    // ahead：头部前方距离；behind：头部身后距离（环形 0~1）
-    float ahead  = fract(u - head);
-    float behind = fract(head - u);
-    // 头部亮核：前方贴近头部处最亮
-    float core = 1.0 - smoothstep(0.0, 0.05, ahead);
-    // 身后拖尾：指数衰减，尾长限制在 uTail 弧长内
-    float tailMask = 1.0 - smoothstep(uTail * 0.66, uTail, behind);
-    float tail = exp(-behind * 6.0) * tailMask;
+    // dist = 当前片元距光核的距离（沿"已飞过"的方向，头该在后面的位置为正）
+    float dist = fract(head - u);
+    // 光核：头上一段实心亮块
+    float core = 1.0 - smoothstep(0.0, 0.035, dist);
+    // 拖尾：从光核往后连续变淡、变细（头大尾小），长度由 uTail 控制
+    float tailMask = 1.0 - smoothstep(uTail * 0.5, uTail, dist);
+    float tail = exp(-dist * 5.5) * tailMask;
     vec3 col = mix(lineColor, hiColor, core);
-    float alpha = clamp(0.10 + tail * 0.6 + core * 1.2, 0.0, 1.0);
+    float alpha = clamp(0.04 + core * 1.2 + tail * 0.72, 0.0, 1.0);
     gl_FragColor = vec4(col, alpha * uOpacity);
   }
 `
@@ -229,5 +229,99 @@ export const sweepShellFrag = /* glsl */ `
     float fade = 1.0 - smoothstep(0.85, 1.0, head);
     float alpha = (core * 0.7 + trail * 0.6) * uOpacity * fade;
     gl_FragColor = vec4(sweepColor, clamp(alpha, 0.0, 1.0));
+  }
+`
+
+// 静态轮廓线：不跑流光，只保留一条稳定的边线（用于基础版图，避免整球满屏闪烁）
+export const staticLineFrag = /* glsl */ `
+  uniform vec3 lineColor;
+  uniform vec3 hiColor;
+  uniform float uOpacity;
+  void main() {
+    gl_FragColor = vec4(lineColor, uOpacity);
+  }
+`
+
+// 陆地挤出面：顶点（透传经纬度、沿环长度/挤出高度、顶面侧壁标记、世界法线）
+export const landSolidVertexShader = /* glsl */ `
+  attribute vec2 aLonLat;
+  attribute vec2 aWall;
+  attribute float aSide;
+  varying vec2 vLonLat;
+  varying vec2 vWall;
+  varying float vSide;
+  varying vec3 vNormalW;
+  void main() {
+    vLonLat = aLonLat;
+    vWall = aWall;
+    vSide = aSide;
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`
+
+// 陆地挤出面：片元（顶面与侧壁都铺蜂窝，只是各自的参数空间不同）
+export const landSolidFrag = /* glsl */ `
+  uniform vec3 baseColor;
+  uniform vec3 hexColor;
+  uniform vec3 sideColor;
+  uniform vec2 uHexCount;
+  uniform float uHexWidth;
+  uniform float uWallScale;
+  uniform float uOpacity;
+  varying vec2 vLonLat;
+  varying vec2 vWall;
+  varying float vSide;
+  varying vec3 vNormalW;
+
+  const vec2 HR = vec2(1.0, 1.7320508);
+
+  float hexDist(vec2 p) {
+    p = abs(p);
+    return max(dot(p, HR * 0.5), p.x);
+  }
+
+  // 返回到最近格边的距离（0 = 格心，0.5 = 格边）
+  float hexCellDist(vec2 uv) {
+    vec2 h = HR * 0.5;
+    vec2 a = mod(uv, HR) - h;
+    vec2 b = mod(uv - h, HR) - h;
+    vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+    return hexDist(gv);
+  }
+
+  void main() {
+    if (vSide > 0.5) {
+      // 侧壁：坐标用"沿环的世界长度 + 挤出高度"，这样蜂窝在窄条上不会被拉成竖线
+      vec2 uv = vWall * uWallScale;
+      float d = hexCellDist(uv);
+      float aa = max(fwidth(d), 1e-5) * 1.2;
+      float line = smoothstep(0.5 - uHexWidth - aa, 0.5 - uHexWidth + aa, d);
+      float k = clamp(dot(normalize(vNormalW), normalize(vec3(0.0, 1.0, 0.6))) * 0.5 + 0.5, 0.0, 1.0);
+      vec3 c = mix(sideColor * (0.55 + k * 0.45), hexColor * 0.55, line * 0.75);
+      gl_FragColor = vec4(c, uOpacity * (0.5 + line * 0.3));
+      return;
+    }
+
+    // 顶面：把经纬度投到"局部等比例"的平面，蜂窝才是正六边形
+    // 经度用 mod 回 -180~180（顶点可能被整体平移过）；纬度用 Mercator 纵坐标，
+    // 这样 u/v 两个方向的局部弧长尺度相同，不会被压扁或拉长
+    float lngW = mod(vLonLat.x + 180.0, 360.0) - 180.0;
+    // 纬度用 Mercator 纵坐标，范围放宽到 ±87°（约 ±275），按 ±275 归一化，
+    // 这样南极整条带也有自己的 v 区间，不会被压到一条线上拉成长条
+    float latC = clamp(vLonLat.y, -87.0, 87.0);
+    float mercY = degrees(log(tan(0.7853981634 + radians(latC) * 0.5)));
+    vec2 uv = vec2((lngW + 180.0) / 360.0, (mercY + 275.0) / 550.0);
+    uv *= uHexCount;
+
+    float d = hexCellDist(uv);
+    float aa = max(fwidth(d), 1e-5) * 1.2;
+    float line = smoothstep(0.5 - uHexWidth - aa, 0.5 - uHexWidth + aa, d);
+    float glow = smoothstep(0.5 - uHexWidth * 2.4, 0.5 - uHexWidth, d) * 0.16;
+
+    // 蜂窝线再压暗一档（乘 HEX_DIM），只做结构提示，不抢地表贴图
+    vec3 col = mix(baseColor, hexColor * 0.55, line * 0.9 + glow * 0.5);
+    //gl_FragColor = vec4(col, uOpacity * (0.24 + line * 0.32));
+    gl_FragColor = vec4(col, uOpacity * clamp(line * 0.95 + glow * 0.5, 0.0, 1.0));
   }
 `

@@ -10,19 +10,11 @@ import { vertexShader, bgPlane, pointSpread, borderLineVertex, borderSweep, beam
 
 // ============ 场景资源路径 ============
 const RES = {
-  techBgTex: '/3d/source/tietu/Tech_021.png',
-  diffuseTex: '/3d/source/tietu/manshe_h.png',
-  bumpTex: '/3d/source/tietu/dem.png',
+  techBgTex: '/3d/source/tietu/Tech_021.webp',
+  diffuseTex: '/3d/source/tietu/manshe_h.webp',
+  bumpTex: '/3d/source/tietu/dem.webp',
   geoJson: '/3d/source/深圳市.json',
   cityOutline: '/3d/source/深圳市-city.json',
-}
-
-// 卫星底图覆盖的地理边界框（由旧 OBJ 模型外接框反推的初值，实拍后可在此微调）
-const TEX_BOUNDS = {
-  lngW: 113.7497,
-  lngE: 114.6303,
-  latS: 22.3982,
-  latN: 22.8618,
 }
 
 const container = ref(null)
@@ -901,6 +893,195 @@ onUnmounted(() => {
   height: 100%;
   background-color: #0a1929;
   overflow: hidden;
+}
+
+/* 底部点位分类导航：水厂 / 水质净化厂 / 泵站 */
+.footer {
+  position: absolute;
+  left: 50%;
+  bottom: 46px;
+  z-index: 20;
+  transform: translateX(-50%);
+  animation: foot-nav-in 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both;
+
+  /* 按钮组下方一条渐隐基线，把整组托住 */
+  &::after {
+    content: '';
+    position: absolute;
+    left: -24px;
+    right: -24px;
+    bottom: -16px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(79, 209, 255, 0.4), transparent);
+    pointer-events: none;
+  }
+}
+
+.foot-nav {
+  display: flex;
+  align-items: stretch;
+  gap: 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    --nav-accent: #4fd1ff;
+    position: relative;
+    width: 210px;
+    height: 74px;
+    cursor: pointer;
+    transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+
+    &:hover {
+      transform: translateY(-4px);
+    }
+
+    /* 三类点位各自的强调色，和点位色保持一致 */
+    &.active1 {
+      --nav-accent: #00fff6;
+    }
+    &.active2 {
+      --nav-accent: #feda33;
+    }
+    &.active3 {
+      --nav-accent: #2ba7ff;
+    }
+  }
+}
+
+.border-inner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0 22px;
+  border: 1px solid rgba(79, 209, 255, 0.32);
+  border-radius: 6px;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 160% at 50% 120%, rgba(79, 209, 255, 0.16), transparent 62%),
+    linear-gradient(180deg, rgba(13, 40, 60, 0.94), rgba(4, 14, 24, 0.92));
+  box-shadow:
+    inset 0 1px 0 rgba(150, 226, 255, 0.18),
+    inset 0 0 24px rgba(79, 209, 255, 0.08),
+    0 8px 22px rgba(0, 0, 0, 0.42);
+  transition: border-color 0.3s ease, box-shadow 0.3s ease, background 0.3s ease;
+
+  /* 左侧竖向信号条 */
+  &::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 14px;
+    bottom: 14px;
+    width: 2px;
+    border-radius: 2px;
+    background: linear-gradient(180deg, transparent, var(--nav-accent), transparent);
+    opacity: 0.35;
+    transition: opacity 0.3s ease, box-shadow 0.3s ease;
+  }
+
+  /* 顶部光条 */
+  &::after {
+    content: '';
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    top: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--nav-accent), transparent);
+    opacity: 0.35;
+    transition: opacity 0.3s ease;
+  }
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--nav-accent) 60%, transparent);
+    box-shadow:
+      inset 0 1px 0 rgba(150, 226, 255, 0.26),
+      inset 0 0 28px color-mix(in srgb, var(--nav-accent) 16%, transparent),
+      0 10px 26px rgba(0, 0, 0, 0.5);
+  }
+
+  /* 选中态：边框、内发光、信号条、顶部光条、文字一起点亮 */
+  &.active1,
+  &.active2,
+  &.active3 {
+    border-color: color-mix(in srgb, var(--nav-accent) 78%, transparent);
+    background:
+      radial-gradient(
+        120% 170% at 50% 125%,
+        color-mix(in srgb, var(--nav-accent) 32%, transparent),
+        transparent 64%
+      ),
+      linear-gradient(180deg, rgba(16, 48, 70, 0.96), rgba(5, 16, 26, 0.94));
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, var(--nav-accent) 55%, transparent),
+      inset 0 0 30px color-mix(in srgb, var(--nav-accent) 22%, transparent),
+      0 0 24px color-mix(in srgb, var(--nav-accent) 34%, transparent),
+      0 10px 26px rgba(0, 0, 0, 0.5);
+
+    &::before {
+      opacity: 1;
+      box-shadow: 0 0 10px var(--nav-accent);
+    }
+
+    &::after {
+      opacity: 1;
+    }
+
+    .nav-text h6 {
+      color: var(--nav-accent);
+      text-shadow: 0 0 12px color-mix(in srgb, var(--nav-accent) 55%, transparent);
+    }
+
+    .nav-text span {
+      color: color-mix(in srgb, var(--nav-accent) 62%, rgba(255, 255, 255, 0.6));
+    }
+  }
+}
+
+.nav-text {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: rgba(226, 246, 255, 0.8);
+
+  h6 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: 2px;
+    line-height: 1;
+    transition: color 0.3s ease, text-shadow 0.3s ease;
+  }
+
+  span {
+    font-size: 9px;
+    letter-spacing: 1.6px;
+    line-height: 1;
+    white-space: nowrap;
+    color: rgba(160, 214, 236, 0.5);
+    text-transform: uppercase;
+    transition: color 0.3s ease;
+  }
+}
+
+@keyframes foot-nav-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 18px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 </style>
 

@@ -84,7 +84,8 @@ export function createRenderer({ container, params }) {
 /**
  * 创建后期处理管线
  * @param {{ renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, params: object }} options
- * @returns {object} 各 pass 引用集合（未启用的为 null）
+ * @returns {object} 各 pass 引用集合：GTAO / SMAA / Bokeh 为装配开关（未开则为 null），
+ *                   Bloom / Vignette / Film / Outline 常驻装配，可用 pass.enabled 在运行期切换
  */
 export function createPostProcessing({ renderer, scene, camera, params, width, height }) {
     const pp = params.postProcessing;
@@ -117,88 +118,105 @@ export function createPostProcessing({ renderer, scene, camera, params, width, h
     result.renderPass = renderPass;
 
     // 2. GTAO 环境光遮蔽（物体接触处的柔和暗部）
-    if (pp.gtao && pp.gtao.enabled) {
+    // 【装配开关】GTAO 一个人开三张全分辨率 HalfFloat RT，是整条管线最占显存的一条，
+    // 所以只按配置装配；配 false 时 gtaoPass 就是 null，不花一分显存
+    const gtaoCfg = pp.gtao || {};
+    if (gtaoCfg.enabled) {
         const gtaoPass = new GTAOPass(scene, camera, size.x, size.y);
+        // 记住配置意图：SceneView 主循环在场景过渡期间会临时关 AO，过渡结束要按它恢复
+        gtaoPass.userData = { enabledByConfig: true };
         gtaoPass.output = GTAOPass.OUTPUT.Default;
-        gtaoPass.blendIntensity = pp.gtao.blendIntensity;
+        gtaoPass.blendIntensity = gtaoCfg.blendIntensity ?? 1;
         gtaoPass.updateGtaoMaterial({
-            radius: pp.gtao.radius,
-            distanceExponent: pp.gtao.distanceExponent,
-            thickness: pp.gtao.thickness,
-            scale: pp.gtao.scale,
-            samples: pp.gtao.samples,
-            distanceFallOff: pp.gtao.distanceFallOff,
+            radius: gtaoCfg.radius ?? 1.0,
+            distanceExponent: gtaoCfg.distanceExponent ?? 1.0,
+            thickness: gtaoCfg.thickness ?? 0.25,
+            scale: gtaoCfg.scale ?? 1.0,
+            samples: gtaoCfg.samples ?? 16,
+            distanceFallOff: gtaoCfg.distanceFallOff ?? 1.0,
         });
         gtaoPass.updatePdMaterial({
-            lumaPhi: pp.gtao.lumaPhi,
-            depthPhi: pp.gtao.depthPhi,
-            normalPhi: pp.gtao.normalPhi,
-            radius: pp.gtao.denoiseRadius,
-            rings: pp.gtao.denoiseRings,
-            samples: pp.gtao.denoiseSamples,
+            lumaPhi: gtaoCfg.lumaPhi ?? 10,
+            depthPhi: gtaoCfg.depthPhi ?? 2,
+            normalPhi: gtaoCfg.normalPhi ?? 3,
+            radius: gtaoCfg.denoiseRadius ?? 8,
+            rings: gtaoCfg.denoiseRings ?? 2,
+            samples: gtaoCfg.denoiseSamples ?? 16,
         });
         composer.addPass(gtaoPass);
         result.gtaoPass = gtaoPass;
     }
 
     // 3. 泛光
-    if (pp.bloom && pp.bloom.enabled) {
-        const bloomPass = new UnrealBloomPass(size, pp.bloom.strength, pp.bloom.radius, pp.bloom.threshold);
-        composer.addPass(bloomPass);
-        result.bloomPass = bloomPass;
-    }
+    // 【运行开关】常驻装配：夜间要动态开关它，addPass 一次性，装配完才能随时 enabled 切换
+    const bloomCfg = pp.bloom || {};
+    const bloomPass = new UnrealBloomPass(
+        size,
+        bloomCfg.strength ?? 0.18,
+        bloomCfg.radius ?? 0.3,
+        bloomCfg.threshold ?? 1.05
+    );
+    bloomPass.enabled = !!bloomCfg.enabled;
+    composer.addPass(bloomPass);
+    result.bloomPass = bloomPass;
 
     // 4. SMAA 抗锯齿（r185 构造函数无参，尺寸由 composer.setSize 统一分发）
-    if (pp.smaa && pp.smaa.enabled) {
+    // 【装配开关】两张全分辨率 RT，草图/演示场景不需要时别装
+    const smaaCfg = pp.smaa || {};
+    if (smaaCfg.enabled) {
         const smaaPass = new SMAAPass();
+        smaaPass.enabled = true;
         composer.addPass(smaaPass);
         result.smaaPass = smaaPass;
     }
 
     // 5. 暗角
-    if (pp.vignette && pp.vignette.enabled) {
-        const vignettePass = new ShaderPass(VIGNETTE_SHADER);
-        vignettePass.uniforms.offset.value = pp.vignette.offset;
-        vignettePass.uniforms.darkness.value = pp.vignette.darkness;
-        composer.addPass(vignettePass);
-        result.vignettePass = vignettePass;
-    }
+    const vignetteCfg = pp.vignette || {};
+    const vignettePass = new ShaderPass(VIGNETTE_SHADER);
+    vignettePass.enabled = !!vignetteCfg.enabled;
+    vignettePass.uniforms.offset.value = vignetteCfg.offset ?? 1.6;
+    vignettePass.uniforms.darkness.value = vignetteCfg.darkness ?? 0.75;
+    composer.addPass(vignettePass);
+    result.vignettePass = vignettePass;
 
     // 6. 胶片噪点
-    if (pp.film && pp.film.enabled) {
-        const filmPass = new FilmPass(
-            pp.film.noiseIntensity,
-            pp.film.scanlinesIntensity,
-            pp.film.scanlinesCount,
-            false
-        );
-        composer.addPass(filmPass);
-        result.filmPass = filmPass;
-    }
+    const filmCfg = pp.film || {};
+    const filmPass = new FilmPass(
+        filmCfg.noiseIntensity ?? 0.15,
+        filmCfg.scanlinesIntensity ?? 0.01,
+        filmCfg.scanlinesCount ?? 64,
+        false
+    );
+    filmPass.enabled = !!filmCfg.enabled;
+    composer.addPass(filmPass);
+    result.filmPass = filmPass;
 
     // 7. 景深
-    if (pp.bokeh && pp.bokeh.enabled) {
+    // 【装配开关】自带深度 RT + 虚化 RT，同样只按配置装配
+    const bokehCfg = pp.bokeh || {};
+    if (bokehCfg.enabled) {
         const bokehPass = new BokehPass(scene, camera, {
-            focus: pp.bokeh.focus,
-            aperture: pp.bokeh.aperture,
-            maxblur: pp.bokeh.maxblur,
+            focus: bokehCfg.focus ?? 1.0,
+            aperture: bokehCfg.aperture ?? 0.00025,
+            maxblur: bokehCfg.maxblur ?? 0.01,
         });
+        bokehPass.enabled = true;
         composer.addPass(bokehPass);
         result.bokehPass = bokehPass;
     }
 
     // 8. 描边
-    if (pp.outline && pp.outline.enabled) {
-        const outlinePass = new OutlinePass(new THREE.Vector2(size.x, size.y), scene, camera);
-        outlinePass.edgeStrength = pp.outline.edgeStrength;
-        outlinePass.edgeGlow = pp.outline.edgeGlow;
-        outlinePass.edgeThickness = pp.outline.edgeThickness;
-        outlinePass.pulsePeriod = pp.outline.pulsePeriod;
-        outlinePass.visibleEdgeColor.copy(pp.outline.visibleEdgeColor);
-        outlinePass.hiddenEdgeColor.copy(pp.outline.hiddenEdgeColor);
-        composer.addPass(outlinePass);
-        result.outlinePass = outlinePass;
-    }
+    const outlineCfg = pp.outline || {};
+    const outlinePass = new OutlinePass(new THREE.Vector2(size.x, size.y), scene, camera);
+    outlinePass.enabled = !!outlineCfg.enabled;
+    outlinePass.edgeStrength = outlineCfg.edgeStrength ?? 8.0;
+    outlinePass.edgeGlow = outlineCfg.edgeGlow ?? 0.0;
+    outlinePass.edgeThickness = outlineCfg.edgeThickness ?? 1.0;
+    outlinePass.pulsePeriod = outlineCfg.pulsePeriod ?? 0;
+    if (outlineCfg.visibleEdgeColor) outlinePass.visibleEdgeColor.copy(outlineCfg.visibleEdgeColor);
+    if (outlineCfg.hiddenEdgeColor) outlinePass.hiddenEdgeColor.copy(outlineCfg.hiddenEdgeColor);
+    composer.addPass(outlinePass);
+    result.outlinePass = outlinePass;
 
     // 9. 最终输出（色调映射 + 色彩空间）
     const outputPass = new OutputPass();

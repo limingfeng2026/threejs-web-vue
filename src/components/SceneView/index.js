@@ -14,6 +14,7 @@ import TWEEN from '@tweenjs/tween.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import Object3DEvent from './utils/object3DEvent.js';
 import { SceneTransition } from './utils/sceneTransition.js';
@@ -284,17 +285,38 @@ class SceneView {
         }
     }
 
-    /** 初始化控制器（MapControls 原生行为，不含自定义滚轮俯仰） */
+    /**
+     * 按 control.type 装配控制器，默认 map。
+     * 两者共用同一套 OrbitControls API（target / update(delta) / dispose），
+     * 差别只在默认鼠标键位：
+     *   map   —— 左键平移、右键旋转（地图视角习惯，默认）
+     *   orbit —— 左键旋转、右键平移（物件浏览习惯，如地球、产品模型）
+     * 需要别的控制器时在这里加一个 case，其余逻辑不用动。
+     * @param {THREE.Camera} [camera]
+     * @returns {MapControls|OrbitControls|null}
+     */
+    _createControls(camera) {
+        if (!this.renderer) return null;
+        const cam = camera || this.camera;
+        const type = String(this.params.control.type || 'map').toLowerCase();
+        if (type === 'orbit') {
+            return new OrbitControls(cam, this.renderer.domElement);
+        }
+        return new MapControls(cam, this.renderer.domElement);
+    }
+
+    /** 初始化控制器（按 control.type 装配，默认 MapControls） */
     initControls() {
         if (!this.params.control.enabled || !this.renderer) return;
 
-        this.controls = new MapControls(this.camera, this.renderer.domElement);
+        this.controls = this._createControls(this.camera);
+        if (!this.controls) return;
         this._applyNativeControlSettings();
         this.controls.target.set(0, 0, 0);
         this.controls.update();
     }
 
-    /** 把 params.control 映射到 MapControls 原生属性 */
+    /** 把 params.control 映射到控制器原生属性（MapControls / OrbitControls 字段一致） */
     _applyNativeControlSettings() {
         const c = this.params.control;
         const controls = this.controls;
@@ -357,7 +379,7 @@ class SceneView {
             this.controls = null;
         }
 
-        this.controls = new MapControls(newCamera || this.camera, this.renderer.domElement);
+        this.controls = this._createControls(newCamera || this.camera);
         this._applyNativeControlSettings();
 
         if (targetPoint) this.controls.target.copy(targetPoint);
@@ -559,8 +581,11 @@ class SceneView {
             this.transition.preRender();
         }
         // 过渡期间关闭 AO：TransitionPass 输出不含深度/法线，AO 会算错
+        // 过渡结束后按配置意图恢复，不能无条件打开 —— 现在所有 pass 都是常驻装配，
+        // 配了 gtao:false 的页面照样有 gtaoPass 实例
         if (this.gtaoPass) {
-            this.gtaoPass.enabled = !(this.transition && this.transition.isTransitioning);
+            const wantAO = this.gtaoPass.userData ? this.gtaoPass.userData.enabledByConfig !== false : true;
+            this.gtaoPass.enabled = wantAO && !(this.transition && this.transition.isTransitioning);
         }
 
         if (this.composer) {
@@ -959,6 +984,112 @@ class SceneView {
         }
 
         // 相邻两列拼成四边形，绕序保证法线朝 +Y
+        for (let i = 0; i < (closed ? n : n - 1); i++) {
+            const a = i * 2;
+            indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        return geo;
+    }
+
+    /**
+     * 球面扁带：沿经纬度环在球面上生成一条有宽度的三角带
+     *
+     * 球面边界、经纬网用 Line 画永远只有 1px，想要看得见就得做成面。这里对每个中心点
+     * 沿球面切向的侧向法线偏移 ±width/2，再把顶点归一化回球面，保证带宽处处一致；
+     * uv.x 取**累计弧长占比**（流光沿线匀速，不会被密集顶点挤成一坨），uv.y 是横向 0/1。
+     *
+     * @param {Array<[number, number]>} ring 经纬度点列 [lng, lat]
+     * @param {number} radius 球半径
+     * @param {number} width 带宽，世界单位
+     * @param {boolean} [closed=true] 是否闭合环（首尾自动相接）
+     * @returns {THREE.BufferGeometry|null} 点数不足或带宽非法时返回 null
+     */
+    sphereRibbonGeometry(ring, radius, width, closed = true, maxSeg = 0.35) {
+        const list = Array.isArray(ring) ? ring : [];
+        if (list.length < 2 || !(width > 0)) return null;
+
+        const toVec = ([lng, lat]) => {
+            const phi = ((90 - lat) * Math.PI) / 180;
+            const theta = ((90 + lng) * Math.PI) / 180;
+            return new THREE.Vector3().setFromSpherical(new THREE.Spherical(radius, phi, theta));
+        };
+
+        // 闭合环的首尾一般是同一个点，先去重，最后由收口行补回
+        const base = list.slice();
+        if (closed && base.length > 2 && toVec(base[0]).distanceTo(toVec(base[base.length - 1])) < 1e-6) base.pop();
+        if (base.length < 2) return null;
+
+        // 重采样：球面两点之间是弦，段太长时带子会一段段切进球体、看着像断裂
+        const dense = [];
+        const segCount = closed ? base.length : base.length - 1;
+        for (let i = 0; i < segCount; i++) {
+            const a = base[i];
+            const b = base[(i + 1) % base.length];
+            let dlng = b[0] - a[0];
+            if (dlng > 180) dlng -= 360;
+            if (dlng < -180) dlng += 360;
+            const steps = Math.max(1, Math.ceil(toVec(a).distanceTo(toVec(b)) / Math.max(maxSeg, 1e-3)));
+            for (let k = 0; k < steps; k++) {
+                const t = k / steps;
+                dense.push([a[0] + dlng * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+        if (!closed) dense.push(base[base.length - 1]);
+
+        const n = dense.length;
+        if (n < 2) return null;
+        const pts = [];
+        for (let i = 0; i < n; i++) pts.push(toVec(dense[i]));
+
+        const segLength = [];
+        let total = 0;
+        for (let i = 0; i < (closed ? n : n - 1); i++) {
+            const d = pts[i].distanceTo(pts[(i + 1) % n]);
+            segLength.push(d);
+            total += d;
+        }
+        if (total <= 0) return null;
+
+        const half = width * 0.5;
+        const rows = closed ? n + 1 : n;
+        const positions = new Float32Array(rows * 6);
+        const uvs = new Float32Array(rows * 4);
+        const indices = [];
+
+        let acc = 0;
+        for (let i = 0; i < n; i++) {
+            const p = pts[i];
+            const prev = pts[closed ? (i - 1 + n) % n : Math.max(0, i - 1)];
+            const next = pts[closed ? (i + 1) % n : Math.min(n - 1, i + 1)];
+            const normal = p.clone().normalize();
+            // 切线：前后点差向量投到切平面
+            const tangent = next.clone().sub(prev);
+            tangent.sub(normal.clone().multiplyScalar(tangent.dot(normal)));
+            if (tangent.lengthSq() < 1e-12) tangent.set(0, 1, 0).cross(normal);
+            tangent.normalize();
+            // 侧向：切平面内垂直于切线，两端各自回到球面上
+            const side = new THREE.Vector3().crossVectors(normal, tangent).normalize().multiplyScalar(half);
+            const pa = p.clone().add(side).normalize().multiplyScalar(radius);
+            const pb = p.clone().sub(side).normalize().multiplyScalar(radius);
+            positions.set([pa.x, pa.y, pa.z], i * 6);
+            positions.set([pb.x, pb.y, pb.z], i * 6 + 3);
+            const u = acc / total;
+            uvs.set([u, 0, u, 1], i * 4);
+            acc += segLength[i] || 0;
+        }
+
+        if (closed) {
+            // 收口行照抄第 0 行，只把 u 拉到 1，避免流光在接缝处断一截
+            for (let c = 0; c < 6; c++) positions[n * 6 + c] = positions[c];
+            uvs.set([1, 0, 1, 1], n * 4);
+        }
+
         for (let i = 0; i < (closed ? n : n - 1); i++) {
             const a = i * 2;
             indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);

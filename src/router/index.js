@@ -23,7 +23,7 @@ const routes = [
     path: '/map-three',
     name: 'MapThree',
     component: () => import('@/views/MapThree/index.vue'),
-    meta: { title: '深圳水务 3D 地图', scene: true },
+    meta: { title: '水务 3D 地图', scene: true },
   },
   {
     path: '/earth-scene',
@@ -36,6 +36,30 @@ const routes = [
     name: 'CityMap',
     component: () => import('@/views/CityMap/index.vue'),
     meta: { title: '长沙城市点位', scene: true },
+  },
+  {
+    path: '/cottage-scene',
+    name: 'CottageScene',
+    component: () => import('@/views/CottageScene/index.vue'),
+    meta: { title: '老家小楼 · 实景还原', scene: true },
+  },
+  {
+    path: '/rocket-scene',
+    name: 'RocketScene',
+    component: () => import('@/views/RocketScene/index.vue'),
+    meta: { title: '神舟飞船 · 运载火箭发射', scene: true },
+  },
+  {
+    path: '/house-scene',
+    name: 'HouseScene',
+    component: () => import('@/views/HouseScene/index.vue'),
+    meta: { title: '广仁王庙大殿 · 图片重建', scene: true },
+  },
+  {
+    path: '/character-scene',
+    name: 'CharacterScene',
+    component: () => import('@/views/CharacterScene/index.vue'),
+    meta: { title: '侦探男孩 · 图片重建 3D', scene: true },
   },
   {
     path: '/acs-three',

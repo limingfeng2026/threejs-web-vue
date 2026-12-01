@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import TWEEN from '@tweenjs/tween.js'
 import SceneView from '@/components/SceneView/index.js'
 import chinaGeo from './china.json'
+import worldGeo from './world.json'
 import {
   baseVertexShader,
   effect35Frag,
@@ -17,6 +18,9 @@ import {
   rimFrag,
   sweepShellVertexShader,
   sweepShellFrag,
+  staticLineFrag,
+  landSolidVertexShader,
+  landSolidFrag,
 } from './shaders.js'
 
 const container = ref(null)
@@ -41,6 +45,7 @@ const themeIndex = ref(0)
 
 // 待换色的材质引用集合
 let boundaryMats = []
+let landMats = []
 let inboundMats = []
 let outboundMats = []
 let beamMats = []
@@ -50,6 +55,8 @@ let moonMat = null
 let rimMat = null
 let glowMat = null
 let sweepMat = null
+// 主题切换补间状态：{ from, to, t }，t 从 0 走到 1
+let themeTween = null
 
 // 按主题批量刷新场景配色
 const applyTheme = (theme) => {
@@ -66,6 +73,11 @@ const applyTheme = (theme) => {
     m.uniforms.lineColor.value = toColor(theme.outLine)
     m.uniforms.hiColor.value = toColor(0xffffff)
   })
+  // 陆地板块跟着主题走：蜂窝线用主色，侧壁用主题辉光色
+  landMats.forEach((m) => {
+    m.uniforms.hexColor.value = toColor(theme.primary)
+    m.uniforms.sideColor.value = toColor(theme.glow)
+  })
   beamMats.forEach((m) => m.color.set(theme.primary))
   spreadMats.forEach((m) => m.uniforms.color.value = toColor(theme.primary))
   if (moonMat) {
@@ -78,8 +90,23 @@ const applyTheme = (theme) => {
 }
 
 const switchTheme = (index) => {
+  if (index === themeIndex.value) return
+  const from = THEMES[themeIndex.value]
   themeIndex.value = index
-  applyTheme(THEMES[index])
+  // 不直接刷色，交给帧循环补间，避免整屏瞬间跳色
+  themeTween = { from, to: THEMES[index], t: 0 }
+}
+
+// 主题色补间：按 smoothstep 在两套配色之间插值，输出仍是 { primary, hi, ... } 这套字段
+const THEME_COLOR_KEYS = ['primary', 'secondary', 'hi', 'glow', 'line', 'inLine', 'outLine']
+const mixTheme = (from, to, t) => {
+  const e = t * t * (3 - 2 * t)
+  const out = { key: to.key, name: to.name }
+  THEME_COLOR_KEYS.forEach((k) => {
+    const c = new THREE.Color(from[k])
+    out[k] = c.lerp(new THREE.Color(to[k]), e)
+  })
+  return out
 }
 
 // ==================== 城市点位数据 ====================
@@ -140,52 +167,236 @@ const extractBoundaryRings = (features) => {
   return rings
 }
 
-const buildBoundary = () => {
-  const rings = extractBoundaryRings(chinaGeo.features)
+const buildBoundary = (features, options = {}) => {
+  const {
+    radius = 30.8,
+    width = 0.12,
+    phaseOffset = 0,
+    opacity = 1,
+    lineColor = 0x00ffc8,
+    hiColor = 0xaaffee,
+    speed = 0.18,
+    count = 2,
+    tail = 0.52,
+    baseAlpha = 0.1,
+    staticOnly = false,
+  } = options
+  const rings = extractBoundaryRings(features)
   rings.forEach((ring, index) => {
-    const position = []
-    ring.forEach((location) => {
-      const p = lgltToxyz(location[0], location[1], 30.5)
-      position.push(new THREE.Vector3(p.x, p.y, p.z))
-    })
-    if (position.length < 3) return
-    // 用 ShapePath 描述轨迹（与 MapThree 边框、城市扫光同一套写法），取点传 1 表示直线段不细分
-    const sp = new THREE.ShapePath()
-    sp.moveTo(position[0].x, position[0].y)
-    for (let i = 1; i < position.length; i++) sp.lineTo(position[i].x, position[i].y)
-    const sampled = []
-    sp.subPaths.forEach((sub) => sampled.push(...sub.getPoints(1)))
-    // ShapePath 只保留 x/y，z 按索引从原始球面采样点补回，保持 3D 轨迹
-    const points = sampled.map((p, i) => {
-      const src = position[Math.min(i, position.length - 1)]
-      return new THREE.Vector3(p.x, p.y, src.z)
-    })
-    const geometry = new THREE.BufferGeometry().setFromPoints(points)
-    // 路径进度 UV（0~1），供流光片元取巡游进度
-    const uv = new Float32Array(points.length)
-    for (let j = 0; j < points.length; j++) uv[j] = j / (points.length - 1)
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 1))
+    if (!sceneView || ring.length < 3) return
+    // 边界走 SceneView 的球面扁带：有真实宽度，不再是 1px 的 Line
+    const geometry = sceneView.sphereRibbonGeometry(ring, radius, width, true)
+    if (!geometry) return
     const material = new THREE.ShaderMaterial({
       uniforms: {
-        lineColor: { value: new THREE.Color(0x00ffc8) },
-        hiColor: { value: new THREE.Color(0xaaffee) },
+        lineColor: { value: new THREE.Color(lineColor) },
+        hiColor: { value: new THREE.Color(hiColor) },
         iTime: { value: 0 },
-        uSpeed: { value: 0.18 },
-        uPhase: { value: index / Math.max(1, rings.length) },
-        uCount: { value: 2 },
-        uTail: { value: 0.52 },
-        uOpacity: { value: 1.0 },
+        uSpeed: { value: speed },
+        // phaseOffset 让不同图层（全球国界 / 中国省界）的流光错开节奏，不整块同步闪
+        uPhase: { value: phaseOffset + index / Math.max(1, rings.length) },
+        uCount: { value: count },
+        uTail: { value: tail },
+        uBase: { value: baseAlpha },
+        uOpacity: { value: opacity },
       },
       transparent: true,
       depthWrite: false,
       depthTest: true,
-      blending: THREE.AdditiveBlending,
+      // 扁带是双向面片，绕序跟球面法线未必一致，必须双面渲染才不会被剔除掉
+      side: THREE.DoubleSide,
+      // 基础版图走静态线：不跑流光，避免整球密密麻麻地闪
+      blending: staticOnly ? THREE.NormalBlending : THREE.AdditiveBlending,
       vertexShader: baseVertexShader,
-      fragmentShader: boundaryFrag,
+      fragmentShader: staticOnly ? staticLineFrag : boundaryFrag,
     })
     boundaryMats.push(material)
-    map.add(new THREE.Line(geometry, material))
+    map.add(new THREE.Mesh(geometry, material))
   })
+  return rings.length
+}
+
+// ==================== 陆地挤出块：真实厚度 + 蜂窝顶面 ====================
+// 把陆地轮廓沿球面法线挤出成板块：顶面在外球面、侧壁连接内外两层。
+// 顶面三角化在经纬度平面做（数据本身按 ±180 切开，可以安全平面化）；
+// 三角形边长超过阈值时递归切分，否则跨几十度的大三角会以弦直接穿进球心，陆地整体"塌陷"
+const buildLandSolid = (features, options = {}) => {
+  const {
+    outer = 30.2,
+    baseColor = 0x04201d,
+    hexColor = 0x00ffc8,
+    sideColor = 0x0a4a44,
+    // 经度方向 360°、Mercator 纵轴 550°，所以 y 方向格数取 x 的 550/360 = 1.53 倍，
+    // 两个方向的格子边长才一样，六边形不会被压扁
+    hexCount = [140, 214],
+    hexWidth = 0.022,
+    wallScale = 0.9,
+    opacity = 0.72,
+    maxEdge = 1.3,
+    maxDepth = 5,
+  } = options
+
+  const positions = []
+  const lonlats = []
+  const sides = []
+  const walls = []
+  const indices = []
+
+  const pushVertex = (lng, lat, radius, side, wallX = 0, wallY = 0) => {
+    const p = lgltToxyz(lng, lat, radius)
+    positions.push(p.x, p.y, p.z)
+    lonlats.push(lng, lat)
+    sides.push(side)
+    walls.push(wallX, wallY)
+    return positions.length / 3 - 1
+  }
+
+  const vecAt = (i) => new THREE.Vector3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2])
+
+  // 两顶点之间的经纬度中点（跨 ±180 时按最短路径插值），再投到外球面
+  const pushMid = (ia, ib) => {
+    const lng1 = lonlats[ia * 2]
+    const lat1 = lonlats[ia * 2 + 1]
+    const lng2 = lonlats[ib * 2]
+    const lat2 = lonlats[ib * 2 + 1]
+    let dlng = lng2 - lng1
+    if (dlng > 180) dlng -= 360
+    if (dlng < -180) dlng += 360
+    // 中点不做 ±180 回绕：顶点可能已经落在 0~360 的连续坐标空间里，
+    // 一回绕就会和邻接顶点分居两侧，三角形直接横穿地球
+    const lng = lng1 + dlng / 2
+    return pushVertex(lng, (lat1 + lat2) / 2, outer, 0)
+  }
+
+  const emitTriangle = (ia, ib, ic, depth) => {
+    const a = vecAt(ia)
+    const b = vecAt(ib)
+    const c = vecAt(ic)
+    const longest = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a))
+    if (depth >= maxDepth || longest <= maxEdge) {
+      indices.push(ia, ib, ic)
+      return
+    }
+    const ab = pushMid(ia, ib)
+    const bc = pushMid(ib, ic)
+    const ca = pushMid(ic, ia)
+    emitTriangle(ia, ab, ca, depth + 1)
+    emitTriangle(ab, ib, bc, depth + 1)
+    emitTriangle(ca, bc, ic, depth + 1)
+    emitTriangle(ab, bc, ca, depth + 1)
+  }
+
+  // GeoJSON 环首尾同点，earcut 会当退化边处理，先去掉闭合点
+  const openRing = (ring) => {
+    if (!ring || ring.length < 4) return null
+    const r = ring.slice()
+    const first = r[0]
+    const last = r[r.length - 1]
+    if (first[0] === last[0] && first[1] === last[1]) r.pop()
+    return r.length >= 3 ? r : null
+  }
+
+  // 逐点连续化：把环的经度展开成不回绕的数列。
+  // 跨 ±180 的环只有在连续坐标里拓扑才是对的，earcut 才可能填对
+  const unwrapChain = (ring) => {
+    const out = []
+    let prev = ring[0][0]
+    ring.forEach(([lng, lat]) => {
+      let d = lng - prev
+      while (d > 180) d -= 360
+      while (d < -180) d += 360
+      prev += d
+      out.push([prev, lat])
+    })
+    return out
+  }
+
+  features.forEach((f) => {
+    const g = f && f.geometry
+    if (!g) return
+    const polys = g.type === 'MultiPolygon' ? g.coordinates : g.type === 'Polygon' ? [g.coordinates] : []
+    polys.forEach((poly) => {
+      const rawRing = openRing(poly[0])
+      if (!rawRing) return
+      const ring = unwrapChain(rawRing)
+
+      let mn = Infinity
+      let mx = -Infinity
+      let latMn = Infinity
+      let latMx = -Infinity
+      ring.forEach(([lng, lat]) => {
+        if (lng < mn) mn = lng
+        if (lng > mx) mx = lng
+        if (lat < latMn) latMn = lat
+        if (lat > latMx) latMx = lat
+      })
+
+      // 环绕极点的环（南极整条陆地这种）：earcut 在平面上会填出一条横跨 360° 的长带，
+      // 贴回球面就在极点附近折叠成一团。改成以极点为顶点的三角扇，逐段往极点扇
+      // 绕极整带（南极）：数据本身就是"海岸线 + 贴着 -90 的底边"这种双线结构，
+      // 平面三角化会折成横跨 360° 的假面，极点扇形又会因为底边和极点重合而空心。
+      // 这里不给它生成面，南极只保留轮廓线（boundary 层单独画），不会出现错面
+      if (mx - mn > 180 && (latMn < -80 || latMx > 80)) return
+
+      // 其余多边形：孔洞整体平移，保证落在外环的经度范围内（否则 earcut 会拉穿海洋）
+      const holes = poly
+        .slice(1)
+        .map((h) => {
+          const hr = openRing(h)
+          if (!hr) return null
+          const hw = unwrapChain(hr)
+          let hc = 0
+          hw.forEach((p) => { hc += p[0] })
+          hc /= hw.length
+          let shift = 0
+          if (hc < mn) shift = Math.ceil((mn - hc) / 360) * 360
+          else if (hc > mx) shift = -Math.ceil((hc - mx) / 360) * 360
+          return hw.map(([lng, lat]) => [lng + shift, lat])
+        })
+        .filter(Boolean)
+
+      const contour = ring.map(([lng, lat]) => new THREE.Vector2(lng, lat))
+      const holeContours = holes.map((h) => h.map(([lng, lat]) => new THREE.Vector2(lng, lat)))
+      const faces = THREE.ShapeUtils.triangulateShape(contour, holeContours)
+      if (!faces.length) return
+
+      const topIdx = []
+      ring.forEach(([lng, lat]) => topIdx.push(pushVertex(lng, lat, outer, 0)))
+      holes.forEach((h) => h.forEach(([lng, lat]) => topIdx.push(pushVertex(lng, lat, outer, 0))))
+
+      faces.forEach(([a, b, c]) => emitTriangle(topIdx[a], topIdx[b], topIdx[c], 0))
+    })
+  })
+
+  if (!indices.length) return
+
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('aLonLat', new THREE.Float32BufferAttribute(lonlats, 2))
+  geometry.setAttribute('aWall', new THREE.Float32BufferAttribute(walls, 2))
+  geometry.setAttribute('aSide', new THREE.Float32BufferAttribute(sides, 1))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      baseColor: { value: new THREE.Color(baseColor) },
+      hexColor: { value: new THREE.Color(hexColor) },
+      sideColor: { value: new THREE.Color(sideColor) },
+      uHexCount: { value: new THREE.Vector2(hexCount[0], hexCount[1]) },
+      uHexWidth: { value: hexWidth },
+      // 侧壁每世界长度铺多少格，0.9 ≈ 和顶面一格的尺寸相当（顶面格约 1.1 个世界单位宽）
+      uWallScale: { value: wallScale },
+      uOpacity: { value: opacity },
+    },
+    transparent: true,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+    vertexShader: landSolidVertexShader,
+    fragmentShader: landSolidFrag,
+  })
+  landMats.push(material)
+  map.add(new THREE.Mesh(geometry, material))
 }
 
 // ==================== 地球双球 + 大气辉光 ====================
@@ -274,6 +485,80 @@ const buildEarth = () => {
   earthGlow.position.set(map.position.x, map.position.y, map.position.z)
   earthGlow.scale.multiplyScalar(1.48)
   scene.add(earthGlow)
+}
+
+// ==================== 星空粒子 ====================
+// 一圈球壳上的静态星点：半径 380~660（相机距球心 ~75，不会穿到球里，也不至于被远裁剪切掉）。
+// 点用 gl_PointSize 定像素大小，不做距离衰减，远处也不会糊成一片；每颗星带自己的相位，慢慢呼吸
+const createStars = () => {
+  const COUNT = 2600
+  const INNER = 240
+  const OUTER = 460
+  const positions = new Float32Array(COUNT * 3)
+  const colors = new Float32Array(COUNT * 3)
+  const sizes = new Float32Array(COUNT)
+  const phases = new Float32Array(COUNT)
+  const c = new THREE.Color()
+  for (let i = 0; i < COUNT; i++) {
+    // 球壳内均匀取点：先随机半径，再在球面上等面积取方向
+    const r = INNER + Math.random() * (OUTER - INNER)
+    const y = Math.random() * 2 - 1
+    const theta = Math.random() * Math.PI * 2
+    const s = Math.sqrt(1 - y * y)
+    positions[i * 3] = r * s * Math.cos(theta)
+    positions[i * 3 + 1] = r * y
+    positions[i * 3 + 2] = r * s * Math.sin(theta)
+    // 大部分是冷白，少数偏青/偏暖，避免一片死白
+    const roll = Math.random()
+    if (roll < 0.72) c.setRGB(0.86, 0.95, 1.0)
+    else if (roll < 0.9) c.setRGB(0.62, 1.0, 0.92)
+    else c.setRGB(1.0, 0.9, 0.7)
+    c.multiplyScalar(0.7 + Math.random() * 0.3)
+    colors[i * 3] = c.r
+    colors[i * 3 + 1] = c.g
+    colors[i * 3 + 2] = c.b
+    sizes[i] = 1.6 + Math.random() * 2.4
+    phases[i] = Math.random() * Math.PI * 2
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('aColor', new THREE.Float32BufferAttribute(colors, 3))
+  geometry.setAttribute('aSize', new THREE.Float32BufferAttribute(sizes, 1))
+  geometry.setAttribute('aPhase', new THREE.Float32BufferAttribute(phases, 1))
+  const material = new THREE.ShaderMaterial({
+    uniforms: { iTime: { value: 0 } },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `
+      attribute vec3 aColor;
+      attribute float aSize;
+      attribute float aPhase;
+      uniform float iTime;
+      varying vec3 vColor;
+      varying float vTwinkle;
+      void main() {
+        vColor = aColor;
+        // 每颗星按自己的相位呼吸，幅度不大，避免整片一起闪
+        vTwinkle = 0.72 + 0.28 * sin(iTime * 1.6 + aPhase);
+        gl_PointSize = aSize * vTwinkle;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vColor;
+      varying float vTwinkle;
+      void main() {
+        // 点精灵画成圆形，边缘软化，别出现方块
+        float d = length(gl_PointCoord - vec2(0.5));
+        float a = smoothstep(0.5, 0.12, d);
+        gl_FragColor = vec4(vColor, a * 0.85 * vTwinkle);
+      }
+    `,
+  })
+  const stars = new THREE.Points(geometry, material)
+  stars.frustumCulled = false
+  scene.add(stars)
 }
 
 // ==================== 卫星轨迹流光环 ====================
@@ -392,7 +677,10 @@ const buildCities = () => {
 
     // 光柱分组
     const group = new THREE.Group()
-    const beamGeo = new THREE.PlaneGeometry(1, 6, 32, 32)
+    // 光柱：高度 9（原来 6）。把几何整体下移半个高度，使底边正好落在球面点上，
+    // 这样加高之后是往上长，不会有一半扎进球体里
+    const beamGeo = new THREE.PlaneGeometry(1, 9, 32, 32)
+    beamGeo.translate(0, -4.5, 0)
     const beamMat = new THREE.MeshBasicMaterial({
       color: 0x00ffc8,
       side: THREE.DoubleSide,
@@ -410,6 +698,9 @@ const buildCities = () => {
     mesh1.visible = false
     mesh1.scale.set(1, 0, 1)
     const mesh2 = createPlane(item.size, item.color)
+    // createPlane 默认把盘往下压 2.8（group 的 +Y 朝球心），那是按锚点半径 33 摆的；
+    // 锚点改到 30.05 之后这块会直接沉到球体里，得抬回到球面外侧
+    mesh2.position.y = -0.15
     mesh2.visible = false
     if (!item.color) spreadMats.push(mesh2.material)
     group.add(mesh, mesh1, mesh2)
@@ -421,7 +712,9 @@ const buildCities = () => {
     )
     group.add(hitProxy)
 
-    const pos = lgltToxyz(item.lon, item.lat, 33)
+    // 柱体已经整体下移到"底边在原点"，所以锚点直接落在球面上（半径 30.05），不能再放 33，
+    // 否则整根柱子会悬在半空中
+    const pos = lgltToxyz(item.lon, item.lat, 30.05)
     group.position.set(pos.x, pos.y, pos.z)
     const normal = new THREE.Vector3(pos.x, pos.y, pos.z).normalize()
     group.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), normal)
@@ -504,7 +797,7 @@ const revealCities = () => {
 // 贝塞尔曲线
 const addLines = (v0, v3) => {
   const angle = (v0.angleTo(v3) * 1.8) / Math.PI / 0.1
-  const aLen = angle * 2.0
+  const aLen = angle * 3.0
   const hLen = angle * angle * 100
   const p0 = new THREE.Vector3(0, 0, 0)
   const rayLine = new THREE.Ray(p0, getVCenter(v0.clone(), v3.clone()))
@@ -532,11 +825,15 @@ const flyLine = (curve, type = 'out') => {
   sp.subPaths.forEach((sub) => sampled.push(...sub.getPoints(1)))
   // ShapePath 只保留 x/y，z 按序从原曲线采样点补回，保持球面 3D 轨迹
   const points = sampled.map((p, i) => new THREE.Vector3(p.x, p.y, bezierPoints[Math.min(i, bezierPoints.length - 1)].z))
-  const geometry = new THREE.BufferGeometry().setFromPoints(points)
-  // 路径进度 UV（0~1），供流光片元取巡游进度
-  const uv = new Float32Array(points.length)
-  for (let j = 0; j < points.length; j++) uv[j] = j / (points.length - 1)
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 1))
+  // Line 在 WebGL 里宽度锁死 1px，想要明显的粗光带就得生成带半径的管
+  // TubeGeometry 自带的 uv.x 就是沿路径进度，流光片元不用改
+  const geometry = new THREE.TubeGeometry(
+    new THREE.CatmullRomCurve3(points),
+    Math.max(16, points.length),
+    0.08, // 飞线粗细（世界单位）
+    6,
+    false,
+  )
   const material = new THREE.ShaderMaterial({
     uniforms: {
       iTime: { value: 0 },
@@ -545,7 +842,9 @@ const flyLine = (curve, type = 'out') => {
       uSpeed: { value: 0.25 },
       uOpacity: { value: 0 },
       uTail: { value: 0.55 },
-      uReverse: { value: -1.0 },
+      // 0 = 不翻转：光核沿曲线 uv 正向飞（起点→终点），拖尾自然甩在身后。
+      // 之前给 1 会把整条光带反向跑，拖尾就跑到核的前面去了
+      uReverse: { value: 0.0 },
     },
     transparent: true,
     depthTest: true,
@@ -555,14 +854,31 @@ const flyLine = (curve, type = 'out') => {
   })
   if (type === 'in') inboundMats.push(material)
   else outboundMats.push(material)
-  map.add(new THREE.Line(geometry, material))
+  map.add(new THREE.Mesh(geometry, material))
 }
 
 // ==================== 帧循环 ====================
 let elapsed = 0
+// 地球自转：目标角速度 0.012 rad/s ≈ 一圈 9 分钟，够慢才有"行星"的体量感
+const SPIN_SPEED = 0.012
+let spinCur = SPIN_SPEED
+let spinHeld = false
 const onFrame = (delta) => {
   if (!sceneView) return
-  elapsed += delta || 0.016
+  const dt = delta || 0.016
+  elapsed += dt
+  // 自转带惯性：手按住时地球"太沉"，转速慢慢刹停；松手后再慢慢回到巡航速度。
+  // 时间常数 8（刹停）/ 2.2（回升）—— 刹得比起得慢，才像推一坨几万吨的石头
+  const spinTarget = spinHeld ? 0 : SPIN_SPEED
+  const k = 1 - Math.exp(-dt * (spinHeld ? 8 : 2.2))
+  spinCur += (spinTarget - spinCur) * k
+  if (map) map.rotation.y += spinCur * dt
+  // 主题切换：0.7s 内把整套配色平滑插值过去
+  if (themeTween) {
+    themeTween.t = Math.min(1, themeTween.t + dt / 0.7)
+    applyTheme(mixTheme(themeTween.from, themeTween.to, themeTween.t))
+    if (themeTween.t >= 1) themeTween = null
+  }
   scene.traverse((child) => {
     if (child.material && child.material.uniforms) {
       try { child.material.uniforms.iTime.value = elapsed } catch (e) { /* 忽略无 iTime 材质 */ }
@@ -584,17 +900,27 @@ onMounted(async () => {
     dirLight: { enabled: true, color: 0xffffff, intensity: 0.5, position: { x: 0, y: 60, z: 100 }, castShadow: false },
     control: {
       enabled: true,
+      // 地球是"物件浏览"，用 OrbitControls（左键旋转、右键平移）；
+      // 其它页面不传则仍是 MapControls
+      type: 'orbit',
       enableDamping: true,
       dampingFactor: 0.3,
       enableRotate: true,
       enableZoom: true,
-      enablePan: false,
+      enablePan: true,
       autoRotate: false,
       autoRotateSpeed: -0.2,
       minPolarAngle: 0,
       minDistance: 32,
       maxDistance: 180,
       maxPolarAngle: Math.PI,
+      // 右键平移限制在球心周围的 ±8 立方体内：
+      // 地球半径 30、相机在 75，允许小幅偏摆取景，但不会把球推出画面
+      panLimit: {
+        enabled: true,
+        min: { x: -12, y: -12, z: -12 },
+        max: { x: 12, y: 12, z: 12 },
+      },
     },
     postProcessing: {
       enabled: true,
@@ -607,20 +933,43 @@ onMounted(async () => {
   scene = sceneView.scene
   camera = sceneView.camera
 
-  // MapControls 默认左键平移、右键旋转；这里改为左键旋转（中键缩放、右键平移）
+  // OrbitControls 默认就是左键旋转、右键平移；这里显式写一遍免得后续换控制器类型时键位错乱
   if (sceneView.controls) {
     sceneView.controls.mouseButtons = {
       LEFT: THREE.MOUSE.ROTATE,
       MIDDLE: THREE.MOUSE.DOLLY,
       RIGHT: THREE.MOUSE.PAN,
     }
+    // 笨重感三件套：
+    // rotateSpeed 压到 0.32 —— 鼠标划过同样距离，地球只挪一点点，像推带阻尼的重物
+    // dampingFactor 0.07 —— 松手后还会顺着惯性磨几秒才停，不会"啪"一下钉住
+    // zoomSpeed 0.5 —— 拉近拉远也慢半拍
+    sceneView.controls.rotateSpeed = 0.32
+    sceneView.controls.dampingFactor = 0.07
+    sceneView.controls.zoomSpeed = 0.5
+    // 按住时自转刹停，松手后缓慢回升（惯性交给 onFrame 里的指数插值）
+    sceneView.controls.addEventListener('start', () => { spinHeld = true })
+    sceneView.controls.addEventListener('end', () => { spinHeld = false })
   }
 
   map = new THREE.Group()
   scene.add(map)
 
   buildEarth()
-  buildBoundary()
+  // 全球陆地：挤出成有厚度的板块，顶面铺蜂窝网格
+  buildLandSolid(worldGeo.features)
+  // 全球陆地轮廓：静态扁带，同蜂窝高度；颜色跟蜂窝线取同一个压暗色值 0x008c6e
+  buildBoundary(worldGeo.features, {
+    radius: 30.5,
+    width: 0.05,
+    opacity: 0.45,
+    lineColor: 0x008c6e,
+    hiColor: 0x008c6e,
+    staticOnly: true,
+  })
+  // 省级 / 国内边界：粗一档、抬高，压在蜂窝和海岸线上面
+  buildBoundary(chinaGeo.features, { radius: 30.5, width: 0.1, baseAlpha: 0.25 })
+  createStars()
   createMoon()
   buildCities()
   applyTheme(THEMES[themeIndex.value])
@@ -652,6 +1001,7 @@ onUnmounted(() => {
   earthGlow = null
   clouds = null
   boundaryMats = []
+  landMats = []
   inboundMats = []
   outboundMats = []
   beamMats = []

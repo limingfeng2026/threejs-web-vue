@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# 本地素材与临时脚本，不入库
+.img2threejs/
+src/views/CottageScene/reference.png
+src/views/CottageScene/preview.png

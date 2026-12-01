@@ -75,6 +75,38 @@ const projects = [
     tags: ['门禁孪生', '轨迹演示', '多视角切换'],
     icon: 'Lock',
   },
+  {
+    path: '/character-scene',
+    title: '侦探男孩 · 图片重建',
+    description:
+      '按单张参考图（正/侧/背三视图）用代码重建的 chibi 人物：毡帽、双排扣风衣、蓝帆布鞋，六组宏观体块 + 程序化材质，接入 SceneView 的转台与视角切换。',
+    tags: ['图片重建', '程序化建模', '转台展示'],
+    icon: 'Avatar',
+  },
+  {
+    path: '/rocket-scene',
+    title: '神舟飞船 · 运载火箭',
+    description:
+      '长征二号 F 风格运载火箭：芯级两级 + 四台助推器 + 整流罩 + 逃逸塔分段建模，可逐节点火升空，尾焰由三层辉光锥与上升烟点组成，分级可依次分离。',
+    tags: ['分级拆解', '点火升空', '尾焰特效'],
+    icon: 'Promotion',
+  },
+  {
+    path: '/cottage-scene',
+    title: '老家小楼 · 实景还原',
+    description:
+      '按实拍照片用代码重建的乡村两层小楼：灰砖白框立面、四坡深瓦顶、白色罗马柱门廊与宝瓶栏杆、黑色铁艺阳台栏杆、石基铁艺围墙与方门柱，配蓝天白云天穹与远山树林，云层随时间自动漂移。',
+    tags: ['实景还原', '程序化建筑', '漂移云层'],
+    icon: 'HomeFilled',
+  },
+  {
+    path: '/house-scene',
+    title: '广仁王庙大殿',
+    description:
+      '按建筑三视图重建的唐代单檐木构：须弥座台基与五级台阶、板门门簪、直棂窗、铺作层椽头、飞檐起翘的双坡屋面与鸱吻，全部由代码几何生成。',
+    tags: ['古建复原', '飞檐屋面', '程序化几何'],
+    icon: 'OfficeBuilding',
+  },
 ]
 
 const openProject = (item) => {

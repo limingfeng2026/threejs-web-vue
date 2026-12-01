@@ -60,6 +60,8 @@
 <script>
   import { markRaw } from 'vue'
   import * as THREE from 'three'
+  import { createHoloPersonMaterial } from './shaders/holoPerson'
+  import { createGroundHexMaterial } from './shaders/groundHexGrid'
   import SceneView from '@/components/SceneView/index.js'   // 场景统一由组件库装配
   import SceneLoading from '@/components/SceneLoading/index.vue'   // 全局公共加载遮罩
   import TWEEN from '@tweenjs/tween.js'
@@ -106,21 +108,21 @@
     hemiGround: 0x2c4353,    // 半球光地面反光：暗青
     hemiIntensity: 2.0,
   }
-  // 背景色：直接给 scene.background（不透明），昼夜切换同步 lerp；容器 CSS 底色只在加载期可见
-  const DAY_BG_COLOR = 0xc7ffff
+  // 背景色：取消实体底板后，背景色就是"地面以外的一切"，所以白天也压成深青
+  // —— 浅底上加法混合的青色线会被吃干净，蜂窝等于隐形
+  const DAY_BG_COLOR = 0x0e2632
   const NIGHT_BG_COLOR = 0x071018
-  // 外扩底板：比模型大一圈的地面，楼体不再像浮在背景里；颜色同属冷青系，昼夜跟着 lerp
-  const DAY_GROUND_COLOR = 0x14343f
-  const NIGHT_GROUND_COLOR = 0x17333f   // 比夜色背景亮一档，夜里蜂巢的孔不会黑成一个洞
-  // 底板蜂窝网格：青色线格 + 向外扩散的扫描波纹，昼夜只改亮度和透明度
+  // 蜂窝地板：取消了实体底板，网格层自己当地面用；昼夜只改线色和透明度
   const GROUND_GRID_COLOR_DAY = 0x6ce8ff
-  const GROUND_GRID_COLOR_NIGHT = 0x9efeff
+  const GROUND_GRID_COLOR_NIGHT = 0x4a8fa4   // 夜里只留一层暗青线，亮的是扫光，不是网格本身
   const GROUND_GRID_OPACITY_DAY = 0.28
   const GROUND_GRID_OPACITY_NIGHT = 0.6
-  const GROUND_GRID_SCALE = 16          // 单个六边形的半径（世界单位），越小越密
-  const GROUND_GRID_LINE_WIDTH = 0.95   // 格线宽度（世界单位），太细会因抗锯齿显出暗缝
-  const GROUND_SCALE = 3        // 底板长宽 = 模型包围盒的 3 倍
-  const GROUND_Y_OFFSET = 0.6   // 沉到模型最低点下方一点，避开模型自带地砖的 z-fighting
+  const GROUND_GRID_SCALE = 32          // 单个六边形的半径（世界单位），越小越密
+  const GROUND_GRID_LINE_WIDTH = 0.5   // 格线宽度（世界单位），细线靠 fwidth 抗锯齿兜住
+  // 蜂窝地板的扫光：结构照搬 CityMap 那套 —— 一个半径不断向外推的光带，扫完歇一会儿再来
+  const GROUND_SWEEP_COLOR = 0x7dffd8   // 冷青绿
+  const GROUND_SWEEP_WIDTH = 32         // 光带宽度（世界单位），太窄会一闪而过像闪烁
+  const GROUND_SCALE = 4        // 底板长宽 = 模型包围盒的 3 倍
   const SPRITE_LABEL_SCALE = 0.055   // 世界尺寸系数：13px 卡片 × 0.055 ≈ 原来的 30px × 0.03
   // HTML-in-Canvas 探测：只有 WebGL 上下文带 texElementImage2D 时，three 才能把真实 DOM 传成纹理
   // （Chrome 需在 chrome://flags/#canvas-draw-element 打开；没开就老老实实走 foreignObject 位图）
@@ -133,10 +135,10 @@
     }
   }
   const NIGHT_LIGHT = {
-    ambColor: 0x1b2c42,
+    ambColor: 0x404040,
     ambIntensity: 2.4,
     dirColor: 0x6f9cff,      // 月光：偏冷
-    dirIntensity: 0.28,
+    dirIntensity: 0.3,
     fillColor: 0x1b2c42,
     fillIntensity: 0.18,
     hemiSky: 0x12293d,       // 夜里的天光只剩一层深蓝
@@ -146,7 +148,7 @@
   const arrowTexture = textureLoader.load(BASE + 'glb/arrow.svg', (texture) => {
     texture.wrapS = THREE.RepeatWrapping;
     texture.wrapT = THREE.RepeatWrapping;
-    texture.repeat.set(30, 1);
+    texture.repeat.set(18, 1);
     texture.needsUpdate = true;
   })
   export default {
@@ -268,8 +270,9 @@
         closeDelay: 3000, // 门关闭延迟时间，单位为毫秒
         personMan: null,
         personWoman: null,
-        groundMesh: null, // 比模型大一圈的底板，昼夜切换时跟着变色
-        groundGrid: null, // 底板上的蜂窝网格层，逐帧推进 uTime 做流动
+        groundGrid: null, // 蜂窝网格层（现在它就是地板本身）
+        daySky: null, // 白天用的天空盒贴图（CubeTexture，加载完成后才赋值）
+        dayFogColor: null, // 从天空盒地平线采样出来的白天雾色，保证雾=背景
         cameraOffset: { x: 0, y: 18, z: -16 }, // 相机偏移量
         cameraTargetOffset: { x: 0, y: 10, z: 30 }, // 相机目标点
         // 新增漫游相机相关属性
@@ -356,14 +359,14 @@
         this.views = this.$refs.views
         sceneView = new SceneView(this.views, {
           mode: '',
-          bgColor: 0xc7ffff,              // 与原页面同色
+          bgColor: 0xffffff,              // 与原页面同色
           environment: false,
           shadowMapEnabled: true,         // 原页面虽开 shadowMap，但材质未开 receiveShadow，无可见阴影，这里保持一致
           fontUrl: '',                    // 本项目不内置 typeface，避免无谓 404
           dracoPath: BASE + '3d/draco/',
           floor: { enabled: false },
           floorReflection: { enabled: false },
-          fog: { enabled: false },
+          fog: { enabled: true, near: 160, far: 1200, color: 0x2f7f8f },
           // 半球光负责“墙面反光”：天光冷青、地面反光暗青，白墙被压成青灰，背光面也不会死黑
           hemiLight: { enabled: true, skyColor: DAY_LIGHT.hemiSky, groundColor: DAY_LIGHT.hemiGround, intensity: DAY_LIGHT.hemiIntensity },
           // 环境光压到冷蓝灰、强度收得很低，阴影区域才不会被人造环境光填平
@@ -398,11 +401,13 @@
             maxDistance: 1000,
           },
           postProcessing: {
-            // 只为了让 output 走 NoToneMapping：原页面 r140 就是不做色调映射，组件默认 ACES 会把灰阶压暗
-            // 夜景不使用泛光：这栋楼是大面积灰白面，阈值再高也会整屏泛白，改为压暗画布 + 标签自发光
+            // 这个开关必须为 true：RendererFactory 只在创建时 pp.bloom.enabled 为 true 才把
+            // UnrealBloomPass 装配进 composer（addPass 是一次性的）。传 false 的话
+            // sceneView.bloomPass 直接是 null，运行期再怎么赋值都开不出来
             enabled: true,
-            output: { toneMapping: THREE.NoToneMapping, toneMappingExposure: 1 },
-            bloom: { enabled: false, strength: 0.55, radius: 0.35, threshold: 0.78 },
+            output: { toneMapping: THREE.NoToneMapping, toneMappingExposure: 1 }, // 原页面 r140 不做色调映射，组件默认 ACES 会把灰阶压暗
+            // 装配进来但先不参与渲染：初始 strength 0 + 创建后 enabled=false，白天整条 pass 跳过
+            bloom: { enabled: true, strength: 0, radius: 0.35, threshold: 0.78 },
             smaa: { enabled: true },
             // 暗角：背景现在不透明（scene.background 有底色），vignette 能实打实压暗四角
             vignette: { enabled: true, darkness: 0.75, offset: 1.6 },
@@ -436,9 +441,41 @@
         // 白天不需要泛光（管线里本来就关了），留着这句兜底
         if (sceneView.bloomPass) sceneView.bloomPass.enabled = false
 
-        // 背景改用场景自身的不透明底色：这样后处理的 vignette 才压得到四角
-        // （以前清空 scene.background 靠 CSS 透色，画布 alpha=0 的像素暗角压不暗）
+        // 白天背景用天空盒：项目自带的 BlueSky 六面图（public/3d/BlueSky）
+        // 贴图是异步加载的，没到之前先用底色兜着，加载完再替换（切到夜间则不动）
         scene.background = new THREE.Color(DAY_BG_COLOR)
+        const skyBase = BASE + '3d/BlueSky/'
+        const skyNames = ['posx', 'negx', 'posy', 'negy', 'posz', 'negz']
+        new THREE.CubeTextureLoader().load(skyNames.map((n) => skyBase + n + '.jpg'), (tex) => {
+          tex.colorSpace = THREE.SRGBColorSpace
+          this.daySky = markRaw(tex)
+          if (!this.isNight) scene.background = tex
+          // 白天的雾要和背景一个色：从侧面图的地平线区域采一个平均色当雾色，
+          // 这样远处楼体是“融进天空”而不是蒙一层别的颜色（采样失败就沿用 0x2f7f8f 兜底）
+          const img = tex.images && tex.images[4]
+          if (img) {
+            try {
+              const cv = document.createElement('canvas')
+              cv.width = img.width
+              cv.height = img.height
+              const ctx = cv.getContext('2d')
+              ctx.drawImage(img, 0, 0)
+              const y0 = Math.floor(img.height * 0.68)
+              const px = ctx.getImageData(0, y0, img.width, img.height - y0).data
+              let r = 0, g = 0, b = 0, n = 0
+              for (let i = 0; i < px.length; i += 4 * 13) {
+                r += px[i]; g += px[i + 1]; b += px[i + 2]; n++
+              }
+              if (n) {
+                const fogC = new THREE.Color().setRGB(r / n / 255, g / n / 255, b / n / 255, THREE.SRGBColorSpace)
+                this.dayFogColor = markRaw(fogC)
+                if (!this.isNight && scene.fog) scene.fog.color.copy(fogC)
+              }
+            } catch (e) {
+              // 取不到就算了，config 里 0x2f7f8f 继续兜底
+            }
+          }
+        })
 
         // 漫游相机
         this.roamingCamera = markRaw(new THREE.PerspectiveCamera(45, this.views.clientWidth / this.views.clientHeight, 1, 5000))
@@ -455,6 +492,16 @@
       applyDayNight(night, animate = true) {
         this.isNight = night
         if (!sceneView || !sceneView.ambLight) return
+        // 夜里人物换成全息网格，白天还原实体材质
+        this.applyPersonHolo(night)
+        // 背景：白天走天空盒、夜间走纯色。贴图没法做颜色插值，这里直接切，灯光照旧平滑过渡
+        scene.background = night ? new THREE.Color(NIGHT_BG_COLOR) : this.daySky || new THREE.Color(DAY_BG_COLOR)
+        // 雾色：白天跟背景（天空盒地平线）同一个色，夜里压到近黑青
+        if (scene.fog) {
+          if (night) scene.fog.color.set(0x0b1e26)
+          else if (this.dayFogColor) scene.fog.color.copy(this.dayFogColor)
+          else scene.fog.color.set(0x2f7f8f)
+        }
         const amb = sceneView.ambLight
         const dir = sceneView.dirLight
         const fill = this.fillLight
@@ -471,9 +518,6 @@
           hemiSkyC: hemi ? hemi.color.clone() : new THREE.Color(DAY_LIGHT.hemiSky),
           hemiGroundC: hemi ? hemi.groundColor.clone() : new THREE.Color(DAY_LIGHT.hemiGround),
           hemiI: hemi ? hemi.intensity : 0,
-          bgC: scene.background && scene.background.isColor ? scene.background.clone() : new THREE.Color(DAY_BG_COLOR),
-          groundC: this.groundMesh ? this.groundMesh.material.color.clone() : new THREE.Color(DAY_GROUND_COLOR),
-          groundEI: this.groundMesh ? this.groundMesh.material.emissiveIntensity : 0.15,
           gridC: this.groundGrid ? this.groundGrid.material.uniforms.uColor.value.clone() : new THREE.Color(GROUND_GRID_COLOR_DAY),
           gridO: this.groundGrid ? this.groundGrid.material.uniforms.uOpacity.value : GROUND_GRID_OPACITY_DAY,
           bloomI: bloom ? bloom.strength : 0,
@@ -490,9 +534,6 @@
               hemiSkyC: new THREE.Color(NIGHT_LIGHT.hemiSky),
               hemiGroundC: new THREE.Color(NIGHT_LIGHT.hemiGround),
               hemiI: NIGHT_LIGHT.hemiIntensity,
-              bgC: new THREE.Color(NIGHT_BG_COLOR),
-              groundC: new THREE.Color(NIGHT_GROUND_COLOR),
-              groundEI: 0.7,
               gridC: new THREE.Color(GROUND_GRID_COLOR_NIGHT),
               gridO: GROUND_GRID_OPACITY_NIGHT,
               bloomI: 0.55,                          // 只让真正的亮面（标签、屏幕、窗外）晕光
@@ -507,9 +548,6 @@
               hemiSkyC: new THREE.Color(DAY_LIGHT.hemiSky),
               hemiGroundC: new THREE.Color(DAY_LIGHT.hemiGround),
               hemiI: DAY_LIGHT.hemiIntensity,
-              bgC: new THREE.Color(DAY_BG_COLOR),
-              groundC: new THREE.Color(DAY_GROUND_COLOR),
-              groundEI: 0.15,
               gridC: new THREE.Color(GROUND_GRID_COLOR_DAY),
               gridO: GROUND_GRID_OPACITY_DAY,
               bloomI: 0,
@@ -551,15 +589,6 @@
               hemi.color.copy(from.hemiSkyC).lerp(to.hemiSkyC, t)
               hemi.groundColor.copy(from.hemiGroundC).lerp(to.hemiGroundC, t)
               hemi.intensity = from.hemiI + (to.hemiI - from.hemiI) * t
-            }
-            // 背景色跟着一起过渡，和灯光同一时刻到位
-            if (scene.background && scene.background.isColor) {
-              scene.background.copy(from.bgC).lerp(to.bgC, t)
-            }
-            // 外扩底板同步过渡，不然夜里灯都暗了底板还亮着一块
-            if (this.groundMesh) {
-              this.groundMesh.material.color.copy(from.groundC).lerp(to.groundC, t)
-              this.groundMesh.material.emissiveIntensity = from.groundEI + (to.groundEI - from.groundEI) * t
             }
             // 蜂窝网格跟着昼夜换亮度和透明度
             if (this.groundGrid) {
@@ -627,134 +656,40 @@
         // 拖到模型外面就会被边界推回，避免把整栋楼拖出屏幕只剩一片背景
         model.updateMatrixWorld(true)
         const modelBox = new THREE.Box3().setFromObject(model)
-        const panPadding = 60        // 留一点余量，目标点能稍微探出楼体边缘，手感不硬
+        const panPadding = 100        // 留一点余量，目标点能稍微探出楼体边缘，手感不硬
         sceneView.params.control.panLimit = {
           enabled: true,
           min: { x: modelBox.min.x - panPadding, z: modelBox.min.z - panPadding },
           max: { x: modelBox.max.x + panPadding, z: modelBox.max.z + panPadding },
         }
 
-        // 外扩底板：以模型包围盒中心为中心，铺一张比楼体大 3 倍的平面
-        // 俯视/漫游拉远时不会再看到楼体悬在纯背景上，边缘也不会有"地基被切掉"的缺口
+        // 蜂窝地板：不再铺实体底板，只保留这一张带 shader 的透明平面当"地板"
+        // 平面尺寸仍按模型包围盒放大 3 倍，漫游拉远时网格能一直铺到视野边缘
         {
           const sizeX = (modelBox.max.x - modelBox.min.x) * GROUND_SCALE
           const sizeZ = (modelBox.max.z - modelBox.min.z) * GROUND_SCALE
-          const groundGeo = new THREE.PlaneGeometry(sizeX, sizeZ)
-          const groundMat = new THREE.MeshStandardMaterial({
-            color: DAY_GROUND_COLOR,
-            roughness: 0.92,
-            metalness: 0.06,
-            emissive: new THREE.Color(0x08222b),   // 自发光打底：夜里没灯照也留一层青底，蜂巢的孔不会黑成洞
-            emissiveIntensity: 0.15,
-          })
-          const ground = new THREE.Mesh(groundGeo, groundMat)
-          ground.rotation.x = -Math.PI / 2
-          ground.position.set(
-            (modelBox.min.x + modelBox.max.x) / 2,
-            modelBox.min.y - GROUND_Y_OFFSET,
-            (modelBox.min.z + modelBox.max.z) / 2,
-          )
-          ground.receiveShadow = true   // 白天楼体的投影落在底板上
-          ground.name = 'acs_ground'
-          scene.add(ground)
-          this.groundMesh = markRaw(ground)
-
-          // 蜂窝网格层：单独一张透明平面叠在底板上方，用 shader 画六边形线格
-          // 拆成独立一层是为了不动底板的 MeshStandardMaterial —— 那个还得老老实实收阴影
-          // 网格层不用铺满整块底板：2.1 倍足够盖住可视范围，又少一半的像素量，
-          // 软件渲染（swiftshader）时全屏透明大平面很容易把 WebGL 上下文撑丢
-          const gridGeo = new THREE.PlaneGeometry(sizeX * 0.7, sizeZ * 0.7)
+          const gridGeo = new THREE.PlaneGeometry(sizeX, sizeZ)
           const cx = (modelBox.min.x + modelBox.max.x) / 2
           const cz = (modelBox.min.z + modelBox.max.z) / 2
           // 网格从楼体附近开始淡出、越往外越实：不然楼内缝隙里也会透出蜂窝，看着像地上贴了墙纸
           const radius = Math.max(modelBox.max.x - modelBox.min.x, modelBox.max.z - modelBox.min.z) / 2
-          const gridMat = new THREE.ShaderMaterial({
-            transparent: true,
-            depthWrite: false,
-            // 加法混合：线是往底板上"叠光"，不是盖一层半透明色。
-            // 之前用默认 alpha 混合，扫光再怎么调也只能逼近底板亮度，永远亮不起来
-            blending: THREE.AdditiveBlending,
-            uniforms: {
-              uColor: { value: new THREE.Color(GROUND_GRID_COLOR_DAY) },
-              uScale: { value: GROUND_GRID_SCALE },
-              uTime: { value: 0 },
-              uOpacity: { value: GROUND_GRID_OPACITY_DAY },
-              uCenter: { value: new THREE.Vector2(cx, cz) },
-              uInner: { value: radius * 0.95 },
-              uOuter: { value: radius * 1.75 },
-              uLineWidth: { value: GROUND_GRID_LINE_WIDTH },
-            },
-            vertexShader: `
-              varying vec2 vXZ;
-              void main() {
-                vec4 wp = modelMatrix * vec4(position, 1.0);
-                vXZ = wp.xz;
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-              }
-            `,
-            fragmentShader: `
-              precision highp float;
-              varying vec2 vXZ;
-              uniform vec3 uColor;
-              uniform float uScale;
-              uniform float uTime;
-              uniform float uOpacity;
-              uniform vec2 uCenter;
-              uniform float uInner;
-              uniform float uOuter;
-              uniform float uLineWidth;
-
-              const vec2 R = vec2(1.0, 1.7320508);
-
-              float hexDist(vec2 p) {
-                p = abs(p);
-                return max(dot(p, R * 0.5), p.x);
-              }
-
-              void main() {
-                vec2 uv = vXZ / uScale;
-                vec2 h = R * 0.5;
-                vec2 a = mod(uv, R) - h;
-                vec2 b = mod(uv - h, R) - h;
-                vec2 gv = dot(a, a) < dot(b, b) ? a : b;   // 离得最近的那个格心
-                vec2 id = uv - gv;
-
-                float d = hexDist(gv);                      // 0 = 格心，0.5 = 格边
-                float aa = max(fwidth(d), 1e-4) * 1.2;
-                float w = uLineWidth / uScale;              // 世界单位线宽换算进格子坐标
-
-                // 线贴着 d→0.5 的格边画：相邻两个格各自算出同一位置的线，天然重合，不留暗缝
-                float line = smoothstep(0.5 - w - aa, 0.5 - w + aa, d);
-                // 线内侧一圈柔光：把线和格内之间的硬过渡糊开，否则看着像给格子描了道黑边
-                float halo = smoothstep(0.5 - w * 3.2, 0.5 - w, d) * 0.22;
-
-                // 由楼体中心向外扩散的扫光：只在蜂窝线上亮，格内留空不亮
-                float phase = length(vXZ - uCenter) * 0.03 - uTime * 1.4;
-                float band = smoothstep(0.5, 1.0, sin(phase));
-                band = band * band * band;        // 收窄成一条锐利的波带，不再糊成一整片
-
-                // 波峰附近线本身再加宽一点点，视觉上更"厚"、更抢眼
-                float wBoost = w * (1.0 + band * 0.8);
-                float lineHot = smoothstep(0.5 - wBoost - aa, 0.5 - wBoost + aa, d);
-
-                // 颜色往纯白推并超亮（HDR），加法混合下波峰会真的烧起来，夜间 bloom 才抓得住
-                vec3 col = mix(uColor, vec3(1.6, 1.7, 1.8), band);
-                col = mix(col, vec3(2.6, 2.7, 2.8), band * band);
-                col *= 1.0 + band * 1.6;
-
-                // alpha 只由"线"决定：格内（1-line）不参与，扫光扫过空白处不留光斑
-                float alpha = (line * (1.0 - band) + lineHot * band + halo * 0.5) * uOpacity;
-
-                // 距离掩码：楼体附近淡出，向外逐步变实
-                float fade = smoothstep(uInner, uOuter, length(vXZ - uCenter));
-                gl_FragColor = vec4(col, min(alpha * fade, 1.0));
-              }
-            `,
+          const gridMat = createGroundHexMaterial({
+            color: GROUND_GRID_COLOR_DAY,
+            scale: GROUND_GRID_SCALE,
+            opacity: GROUND_GRID_OPACITY_DAY,
+            lineWidth: GROUND_GRID_LINE_WIDTH,
+            center: { x: cx, y: cz },
+            inner: radius * 0.95,
+            outer: radius * 1.75,
+            sweepMaxR: Math.hypot(sizeX, sizeZ) / 2,
+            sweepWidth: GROUND_SWEEP_WIDTH,
+            sweepColor: GROUND_SWEEP_COLOR,
+            sweepOn: 1,
           })
           const grid = new THREE.Mesh(gridGeo, gridMat)
           grid.rotation.x = -Math.PI / 2
-          grid.position.copy(ground.position)
-          grid.position.y += 0.03          // 抬一点点，别和底板抢深度
+          // 没有底板了，网格自己就是地面：落在模型最低点下方一点，避免和模型自带地砖打架
+          grid.position.set(cx, -0.1, cz)
           grid.renderOrder = 1
           grid.name = 'acs_ground_grid'
           scene.add(grid)
@@ -887,6 +822,12 @@
         model.position.set(0, 7, 0);
         model.scale.set(6.6, 6.6, 6.6);
         model.rotation.set(0, -Math.PI / 2, 0);
+        // 人物只投影不受影：白天脚下才有影子立得住，自身不接收可避免身体上的脏阴影
+        model.traverse((obj) => {
+          if (!obj.isMesh) return
+          obj.castShadow = true
+          obj.receiveShadow = false
+        })
         let group = new THREE.Group();
         group.add(model);
          // 过滤掉位置轨道，使人物原地动画
@@ -906,10 +847,60 @@
         let model = gltf.scene
         model.position.set(0, 1.2, 0);
         model.scale.set(7, 7, 7);
+        // 同男性：白天投影，自身不接收
+        model.traverse((obj) => {
+          if (!obj.isMesh) return
+          obj.castShadow = true
+          obj.receiveShadow = false
+        })
         let group = new THREE.Group();
         group.animations = gltf.animations;
         group.add(model);
         this.personWoman = markRaw(group)
+      },
+      // 夜间把人物换成全息网格材质，白天还原成模型自带材质
+      // 开的时候先把原来的材质记进 userData.solidMaterial，切回来才有东西可还原
+      applyPersonHolo(on) {
+        const roots = [this.personMan, this.personWoman, ...this.scenePersons]
+        roots.forEach((root) => {
+          if (!root) return
+          // 扫光起止高度取“模型空间”的包围盒（各 mesh 绑定姿势 bbox 的并集）：
+          // 这套坐标和 shader 里的 vModelY 完全同一空间，缩放、位置、mesh 拆分都不影响
+          if (on && !root.userData.holoMat) {
+            const box = new THREE.Box3()
+            root.traverse((obj) => {
+              if (!obj.isMesh || !obj.geometry) return
+              if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox()
+              box.union(obj.geometry.boundingBox)
+            })
+            const mat = createHoloPersonMaterial()
+            if (box.max.y > box.min.y) {
+              mat.uniforms.uYMin.value = box.min.y
+              mat.uniforms.uYMax.value = box.max.y
+            }
+            root.userData.holoMat = markRaw(mat)
+          }
+          root.traverse((obj) => {
+            if (!obj.isMesh) return
+            if (on) {
+              if (!obj.userData.solidMaterial) obj.userData.solidMaterial = obj.material
+              // 人物的 mesh 可能是多材质（glb 按几何分组切了多个 material group），
+              // 直接赋单个材质会让 groups 的材质索引越界，渲染出来就是人物整个不见
+              obj.material = Array.isArray(obj.userData.solidMaterial)
+                ? obj.userData.solidMaterial.map(() => root.userData.holoMat)
+                : root.userData.holoMat
+              // depthTest 已在材质里关掉，这里再抬渲染顺序 + 关视锥剔除：
+              // 顺序 10 保证全息层压在场景最上面；关剔除避免人物走到画面边缘时整块被剔掉
+              obj.renderOrder = 10
+              obj.frustumCulled = false
+            } else if (obj.userData.solidMaterial) {
+              obj.material = obj.userData.solidMaterial
+              delete obj.userData.solidMaterial
+              obj.renderOrder = 0
+              obj.frustumCulled = true
+            }
+          })
+        })
       },
       // 场景自适应（画布 / 文本层尺寸都由组件统一处理）
       resizeView() {
@@ -927,7 +918,6 @@
         window.removeEventListener('resize', this.resizeView)
         this.personMan = null
         this.personWoman = null
-        this.groundMesh = null
         this.groundGrid = null
         this.activeDoorIndex = []
         this.actions = {}
@@ -1061,6 +1051,9 @@
         this.resetTrajectory()
         let sex = this.userInfo.sex === 'man' ? 'man' : 'woman'   // 归一化：'1' 等旧字段值按女模（与原 person 选择逻辑一致）
         let person = sex == 'man' ? this.personMan : this.personWoman
+        // 夜间演示时材质已经是全息 shader，直接 clone 会把 shader 存成“原材质”，
+        // 切回白天就还原不回模型贴图了——所以先还原成实体材质再克隆
+        if (this.isNight) this.applyPersonHolo(false)
         // 克隆材质并设置可透明
         person.traverse((child) => {
           if (child.isMesh) {
@@ -1093,6 +1086,8 @@
         this.createText(person, `asc-${sex}-name`, this.userInfo.visitorName, {x: 0, y: 52, z: 0});
         person.name = this.userInfo.visitorName
         scene.add(person);
+        // 克隆完再套回全息材质（夜间演示时人物一进场就是网格状态）
+        if (this.isNight) this.applyPersonHolo(true)
         person.mixer = personMixer;
         person.personWalkAction = personWalkAction
         if(personWalkAction) {
@@ -1264,20 +1259,22 @@
           this.createRoomPaths(startKey, endKey);
         }
       },
-      // 轨迹线变灰色
+      // 轨迹线变灰（历史路径退成暗青灰，别用纯灰，纯灰在冷色场景里发脏）
       greyLastPath() {
         let index = this.trajectoryLine.children.length - 1;
         let line = this.trajectoryLine.children[index]
-        this.thingAnimate(line.material.color, new THREE.Color(0x808080), 500)
+        this.thingAnimate(line.material.color, new THREE.Color(0x3f6b73), 500)
       },
       // 创建房间路径线
       createRoomPaths(startKey, endKey) {
         let len = this.trajectoryLine.children.length;
+        // 轨迹色走场景主色系的冷青（贴图 arrow.svg 本身是白色，颜色全由这里染）
+        // 原来的 0x00ee00 纯绿在灰白楼体上又抢眼又割裂，和界面那套冷青对不上
         const material = new THREE.MeshBasicMaterial({
-          color: 0x00ee00 || new THREE.Color('#45e6e2'),
+          color: new THREE.Color('#45e6e2'),
           map: arrowTexture,
           transparent: true,
-          opacity: 1,
+          opacity: 0.9,
           depthWrite: false
         });
         const points = [];
@@ -1576,10 +1573,16 @@
         if (arrowTexture) {
           arrowTexture.offset.x -= 0.03
         }
-        // 底板蜂窝网格的时间轴：扫描波纹靠它往前走
+        // 蜂窝地板的时间轴：扫光的半径推进全靠它，传不进去就整片静止
         if (this.groundGrid) {
           this.groundGrid.material.uniforms.uTime.value += delta
         }
+        // 夜间人物的全息网格也在动：烧光的时间轴靠这个 uTime 往下滚
+        // 每个 root 一份材质，所以得逐个推进，不能只推一个
+        ;[this.personMan, this.personWoman, ...this.scenePersons].forEach((root) => {
+          const mat = root && root.userData.holoMat
+          if (mat) mat.uniforms.uTime.value += delta
+        })
         // 实现闪烁效果
         this.onFlashLight(1)
         // 检查相机高度并控制楼顶显示和隐藏
@@ -1968,17 +1971,73 @@
 }
 </style>
 <style lang="scss">
- .asc-man-name {
-    background: #409EFF;
+  /* 人物铭牌：只改“造型语言”，底色仍是原来的男蓝女红，色调一个没动 */
+  .asc-man-name,
+  .asc-woman-name {
+    --tag-glow: rgba(64, 158, 255, 0.6);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    padding: 3px 12px 5px 16px;
+    color: #f4fcff;
+    font-family: 'Consolas', 'Microsoft YaHei', monospace;
+    font-size: 12px;
+    line-height: 1.2;
+    letter-spacing: 1.4px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    border-left: 2px solid #ffffff;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 2px;
+    /* 右下切角：仪表铭牌的斜切收边 */
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
+    box-shadow:
+      0 0 10px var(--tag-glow),
+      0 2px 10px rgba(0, 0, 0, 0.55),
+      inset 0 0 10px rgba(255, 255, 255, 0.16);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75), 0 0 6px rgba(255, 255, 255, 0.4);
+    /* 左侧信号条：一截发光竖条，做呼吸灯 */
+    &::before {
+      content: "";
+      position: absolute;
+      left: 5px;
+      top: 50%;
+      width: 3px;
+      height: 6px;
+      margin-top: -3px;
+      background: #ffffff;
+      animation: tag-signal 1.6s ease-in-out infinite;
+    }
+    /* 扫描光带：一条 40% 宽的柔光从左扫到右，循环 */
+    &::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 42%;
+      left: -45%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+      animation: tag-scan 2.4s linear infinite;
+      pointer-events: none;
+    }
+  }
+  .asc-man-name {
+    background: linear-gradient(100deg, rgba(26, 88, 164, 0.98) 0%, #409eff 50%, rgba(102, 194, 255, 0.94) 100%);
   }
   .asc-woman-name {
-    background: #F56C6C;
+    --tag-glow: rgba(245, 108, 108, 0.6);
+    background: linear-gradient(100deg, rgba(168, 54, 54, 0.98) 0%, #f56c6c 50%, rgba(255, 150, 150, 0.94) 100%);
   }
-  .asc-man-name, .asc-woman-name{
-    padding: 2px 4px 4px 4px;
-    color: white;
-    border-radius: 2px;
-    font-family: 'kaiti';
+  /* 第二行身份角标：小号字 + 慢呼吸，和上面名字拉开层级 */
+  @keyframes tag-signal {
+    0%, 100% { opacity: 0.5; box-shadow: 0 0 4px #ffffff; }
+    50% { opacity: 1; box-shadow: 0 0 10px #ffffff, 0 0 16px var(--tag-glow); }
+  }
+  @keyframes tag-scan {
+    0% { left: -45%; }
+    100% { left: 105%; }
   }
   /* point-text 样式统一放在下方非 scoped 块：标签是 SceneView 动态建的 DOM，不带 scoped 标记 */
 </style>

@@ -150,6 +150,12 @@ export function createDefaultParams() {
 
         control: {
             enabled: true,
+            /**
+             * 控制器类型：
+             *   'map'   —— MapControls，左键平移 / 右键旋转（地图类场景，默认）
+             *   'orbit' —— OrbitControls，左键旋转 / 右键平移（地球、产品模型等物件浏览）
+             */
+            type: 'map',
             autoRotate: false,
             enableDamping: true,
             dampingFactor: 0.45,

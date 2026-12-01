@@ -300,6 +300,7 @@ onMounted(() => {
     fog: { enabled: true, near: 1, far: 30, color: 0x0a1420, density: 0.1 },
     control: {
       enabled: true,
+      type: 'orbit',
       enableDamping: true,
       dampingFactor: 0.3,
       zoomSpeed: 2,
