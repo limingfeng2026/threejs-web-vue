@@ -417,8 +417,12 @@ const plumeVertexShader = /* glsl */ `
   varying float vRad;       // 落点在半径上的位置，0 = 正中心
 
   void main() {
-    // 寿命循环：每颗粒子按自己的速度从喷口跑到焰尾再重生
-    float life = fract(uTime * 0.42 * aSpeed + aPhase);
+    // 寿命循环：每颗粒子按自己的速度从喷口跑到焰尾再重生（流速比之前快一档）
+    float life = fract(uTime * 0.70 * aSpeed + aPhase);
+
+    // 焰流长度缓慢伸缩：两路不同周期叠加，看起来就是尾巴在长长短短地切换
+    float pulse = 1.0 + 0.20 * sin(uTime * 2.15 + 0.4) + 0.11 * sin(uTime * 4.30 + 1.7);
+    float len = uLength * pulse;
 
     // 包络：喷口收着，中段鼓开，往下不再收成一根针，而是慢慢散成喇叭口
     float env = mix(0.42, 1.0, smoothstep(0.0, 0.26, life));
@@ -432,7 +436,7 @@ const plumeVertexShader = /* glsl */ `
     vec3 p;
     p.x = cos(ang) * r + sin(uTime * 7.0 + aSeed * 21.0) * (0.020 + 0.075 * life) * uTurb;
     p.z = sin(ang) * r + cos(uTime * 6.0 + aSeed * 17.0) * (0.020 + 0.075 * life) * uTurb;
-    p.y = -life * uLength + sin(uTime * 13.0 + aSeed * 31.0) * 0.015 * (1.0 - life) * uTurb;
+    p.y = -life * len + sin(uTime * 13.0 + aSeed * 31.0) * 0.015 * (1.0 - life) * uTurb;
 
     vLife = life;
     vSeed = aSeed;
@@ -497,10 +501,76 @@ const plumeFragmentShader = /* glsl */ `
   }
 `
 
+// 火星/渣子：比焰流跑得快、甩得开，一颗颗往下掉，用来做"亮亮的渣子"感
+const sparkVertexShader = /* glsl */ `
+  attribute float aSeed;
+  attribute float aPhase;
+  attribute float aSpeed;
+  attribute float aRad;
+  attribute float aAng;
+  attribute float aSize;
+
+  uniform float uTime;
+  uniform float uLength;
+  uniform float uRadius;
+  uniform float uPower;
+
+  varying float vLife;
+  varying float vSeed;
+
+  void main() {
+    // 渣子掉得比焰流快得多，冲到尾部就烧没了
+    float life = fract(uTime * 1.15 * aSpeed + aPhase);
+
+    // 和主焰同步的伸长脉动，尾巴长短切换时渣子也跟着甩远甩近
+    float pulse = 1.0 + 0.20 * sin(uTime * 2.15 + 0.4) + 0.11 * sin(uTime * 4.30 + 1.7);
+    float len = uLength * pulse;
+
+    // 越往下甩得越开，像被气流吹散的碎渣
+    float ang = aAng + life * 2.2;
+    float r = aRad * uRadius * (0.5 + 1.9 * life);
+    vec3 p;
+    p.x = cos(ang) * r + sin(uTime * 9.0 + aSeed * 33.0) * 0.09 * life;
+    p.z = sin(ang) * r + cos(uTime * 8.0 + aSeed * 27.0) * 0.09 * life;
+    p.y = -life * len * 1.15 + sin(uTime * 11.0 + aSeed * 19.0) * 0.05 * life;
+
+    vLife = life;
+    vSeed = aSeed;
+
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    float grow = 1.0 - 0.55 * life;
+    gl_PointSize = (0.11 * aSize * grow) * (900.0 / -mv.z) * (0.35 + 0.65 * uPower);
+    gl_Position = projectionMatrix * mv;
+  }
+`
+
+const sparkFragmentShader = /* glsl */ `
+  uniform float uTime;
+  uniform float uPower;
+  varying float vLife;
+  varying float vSeed;
+
+  void main() {
+    vec2 q = gl_PointCoord - 0.5;
+    float d = length(q) * 2.0;
+    if (d > 1.0) discard;
+    float soft = 1.0 - smoothstep(0.25, 1.0, d);
+
+    // 刚崩出来的渣子偏白亮，越往下越暗红
+    vec3 c = mix(vec3(1.00, 0.94, 0.78), vec3(1.00, 0.34, 0.05), smoothstep(0.0, 0.85, vLife));
+    // 随机闪烁，避免每颗都稳定发光像贴图
+    float flick = 0.72 + 0.28 * sin(uTime * 26.0 + vSeed * 61.0);
+
+    float fade = smoothstep(0.0, 0.10, vLife) * (1.0 - smoothstep(0.68, 1.0, vLife));
+    float a = soft * fade * flick * 0.55 * uPower;
+
+    gl_FragColor = vec4(c, a);
+  }
+`
+
 /**
  * 单层粒子羽流。主焰和蓝焰芯各建一层，参数不同，共用同一套着色器。
- */
-function buildPlumeLayer({ count, length, radius, pointScale, turb, core }) {
+ */function buildPlumeLayer({ count, length, radius, pointScale = 1, turb = 1, core = 0, spark = false }) {
   const pos = new Float32Array(count * 3) // 真正位置在顶点着色器里算，这里只占位
   const seed = new Float32Array(count)
   const phase = new Float32Array(count)
@@ -537,8 +607,8 @@ function buildPlumeLayer({ count, length, radius, pointScale, turb, core }) {
       uTurb: { value: turb },
       uCore: { value: core },
     },
-    vertexShader: plumeVertexShader,
-    fragmentShader: plumeFragmentShader,
+    vertexShader: spark ? sparkVertexShader : plumeVertexShader,
+    fragmentShader: spark ? sparkFragmentShader : plumeFragmentShader,
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
@@ -546,9 +616,9 @@ function buildPlumeLayer({ count, length, radius, pointScale, turb, core }) {
   })
 
   const points = new THREE.Points(geo, mat)
-  points.name = core > 0.5 ? 'exhaustPlumeCore' : 'exhaustPlume'
+  points.name = spark ? 'exhaustSparks' : core > 0.5 ? 'exhaustPlumeCore' : 'exhaustPlume'
   points.frustumCulled = false
-  points.renderOrder = core > 0.5 ? 11 : 10
+  points.renderOrder = spark ? 12 : core > 0.5 ? 11 : 10
 
   return { points, mat }
 }
@@ -564,7 +634,7 @@ export function createFlame(scale = 1) {
   // 主焰：暖色羽流，出喷口后往外散，越往下越蓬
   const warm = buildPlumeLayer({
     count: 1600,
-    length: 5.4,
+    length: 4.6,
     radius: 0.42,
     pointScale: 1.0,
     turb: 1.0,
@@ -574,17 +644,27 @@ export function createFlame(scale = 1) {
   // 蓝焰芯：细一圈、稍短，压在焰流正中
   const core = buildPlumeLayer({
     count: 1300,
-    length: 4.6,
+    length: 3.9,
     radius: 0.20,
     pointScale: 0.66,
     turb: 0.5,
     core: 1,
   })
 
+  // 火星渣子：跑得快、甩得开、颗颗往下掉
+  const sparks = buildPlumeLayer({
+    count: 440,
+    length: 5.2,
+    radius: 0.30,
+    turb: 1.0,
+    spark: true,
+  })
+
   g.add(warm.points)
   g.add(core.points)
+  g.add(sparks.points)
 
-  const mats = [warm.mat, core.mat]
+  const mats = [warm.mat, core.mat, sparks.mat]
   g.userData.materials = mats
   g.userData.setPower = (p) => {
     mats.forEach((m) => {
