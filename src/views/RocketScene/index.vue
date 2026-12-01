@@ -3,6 +3,7 @@ import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import * as THREE from 'three'
 import SceneView from '@/components/SceneView/index.js'
 import { createRocketModel, buildPad } from './model.js'
+import { createEarth, createLocalGround } from './earth.js'
 import { createRocketAudio } from './audio.js'
 
 const container = ref(null)
@@ -19,6 +20,15 @@ let stars = null
 const ROCKET_Y0 = -0.95
 const VIEW_TARGET = new THREE.Vector3(0, 6.3, 0)
 const CAM_START = { x: 17.5, y: 7.4, z: 23 }
+
+// ==================== 尺度 / 物理口径 ====================
+// 1 场景单位 ≈ 1 km：地球半径 420 单位、卡门线 100 单位，
+// 火箭本体仍是放大后的视觉尺寸（真实比例下会小到看不见），
+// 高度与时间用真实量纲，箭体只做视觉夸张。
+const EARTH_R = 420
+const EARTH_CENTER = new THREE.Vector3(0, -EARTH_R, 0)
+const LIFT_ACC = 0.02 // 单位/s²：约 100 s 爬到 100 km 卡门线
+const GRAVITY = 0.06 // 分离件朝地心的重力加速度（略夸张，让掉落后段看得见）
 
 const errText = ref('')
 const phase = ref('ready') // ready | ignition | flight
@@ -40,10 +50,13 @@ let elapsed = 0
 let ignStart = -1
 let liftStart = -1
 let resetting = false
+let ascentVel = 0 // 当前上升速度（单位/s），分离件继承它才有"一起往上飞再掉下来"的惯性
 
 const boosterGroups = []
 const originals = new Map() // obj -> { pos, rot }
 let boosterFlames = []
+const prevCamTarget = new THREE.Vector3(0, 6.3, 0)
+let camPitch = 0.038 // 初始视角几乎平视，随高度变陡
 
 // 所有自带补间都用时间函数自己算，不引外部 tween 库：
 // 之前挂在 SceneView 的 TWEEN 调度上和页面里的 TWEEN 实例不是同一条更新链，
@@ -55,10 +68,11 @@ const easeInQuad = (k) => k * k
 // ==================== 环境：渐变天穹 + 星空 ====================
 
 function buildSky() {
-  const geo = new THREE.SphereGeometry(420, 32, 24)
+  const geo = new THREE.SphereGeometry(2000, 32, 24)
   const mtl = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
+    uniforms: { uSpace: { value: 0 } },
     vertexShader: /* glsl */ `
       varying float vY;
       void main() {
@@ -68,6 +82,7 @@ function buildSky() {
     `,
     fragmentShader: /* glsl */ `
       varying float vY;
+      uniform float uSpace;
       void main() {
         float up = max(vY, 0.0);
         vec3 horizon = vec3(0.99, 0.60, 0.34);
@@ -76,6 +91,9 @@ function buildSky() {
         vec3 col = mix(horizon, mid, smoothstep(0.0, 0.26, up));
         col = mix(col, top, smoothstep(0.20, 0.92, up));
         col = mix(vec3(0.015, 0.025, 0.045), col, smoothstep(-0.04, 0.03, vY));
+        // 爬升越高，大气越薄：先褪掉地平线暖色，再整片压向深空
+        col = mix(col, vec3(0.030, 0.048, 0.090), uSpace * 0.55);
+        col = mix(col, vec3(0.006, 0.008, 0.018), uSpace);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -92,7 +110,7 @@ function buildStars() {
   for (let i = 0; i < COUNT; i++) {
     const theta = Math.random() * Math.PI * 2
     const phi = Math.acos(Math.random() * 0.9)
-    const r = 400
+    const r = 1600
     pos[i * 3] = r * Math.sin(phi) * Math.cos(theta)
     pos[i * 3 + 1] = r * Math.cos(phi)
     pos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta)
@@ -129,26 +147,17 @@ function buildStars() {
   return new THREE.Points(g, m)
 }
 
-function buildGround() {
+function buildApron() {
   const g = new THREE.Group()
-  const disc = new THREE.Mesh(
-    new THREE.CircleGeometry(200, 64),
-    new THREE.MeshStandardMaterial({ color: 0x24262c, roughness: 0.95 }),
-  )
-  disc.rotation.x = -Math.PI / 2
-  disc.position.y = -0.02
-  disc.receiveShadow = true
-  g.add(disc)
-
+  // 发射场周围的一圈水泥地面（地表本身由地球球冠承担）
   const apron = new THREE.Mesh(
-    new THREE.RingGeometry(6.5, 26, 64),
+    new THREE.RingGeometry(6.5, 19, 64),
     new THREE.MeshStandardMaterial({ color: 0x3a3d45, roughness: 0.9 }),
   )
   apron.rotation.x = -Math.PI / 2
-  apron.position.y = 0.01
+  apron.position.y = 0.03
   apron.receiveShadow = true
   g.add(apron)
-
   return g
 }
 
@@ -175,12 +184,18 @@ const ignite = () => {
   audio.start() // 必须在点击里创建 AudioContext，否则浏览器不给放
 }
 
-/** 点燃分离件：给它一个速度和自旋，之后每帧自己积分 */
+/** 点燃分离件：脱离箭体、转成世界坐标，继承当下的上升速度，之后每帧自己积重力 */
 function launchPart(obj, vel, rot) {
-  if (!obj) return
+  if (!obj || !scene) return
+  // 换父节点但保留世界变换：分离件之后不受火箭上升牵连，才能真的掉下去
+  scene.attach(obj)
+  const p = obj.position.clone()
+  const v = new THREE.Vector3(0, ascentVel, 0).add(new THREE.Vector3(vel[0], vel[1], vel[2]))
   obj.userData.fly = {
-    vel: new THREE.Vector3(vel[0], vel[1], vel[2]),
+    p,
+    v,
     rot: new THREE.Vector3(rot[0], rot[1], rot[2]),
+    born: elapsed,
   }
 }
 
@@ -230,6 +245,9 @@ function resetAll() {
   shakeAmp = 0
   ignStart = -1
   liftStart = -1
+  ascentVel = 0
+  camPitch = 0.038
+  if (sky) sky.material.uniforms.uSpace.value = 0
   resetting = true
 
   // 尾焰回到一级底部
@@ -297,7 +315,9 @@ onMounted(() => {
   sky = buildSky()
   stars = buildStars()
   scene.add(sky, stars)
-  scene.add(buildGround())
+  scene.add(createEarth(EARTH_R))
+  scene.add(createLocalGround(EARTH_R))
+  scene.add(buildApron())
 
   const pad = buildPad()
   pad.position.y = 0
@@ -320,11 +340,11 @@ onMounted(() => {
   const parts = rocket.userData.parts
   ;['stage1', 'stage2', 'fairing', 'escapeTower'].forEach((k) => {
     const o = parts[k]
-    originals.set(o, { pos: o.position.clone(), rot: o.rotation.clone() })
+    originals.set(o, { pos: o.position.clone(), rot: o.rotation.clone(), parent: o.parent })
   })
   parts.boosters.children.forEach((b) => {
     boosterGroups.push(b)
-    originals.set(b, { pos: b.position.clone(), rot: b.rotation.clone() })
+    originals.set(b, { pos: b.position.clone(), rot: b.rotation.clone(), parent: b.parent })
   })
 
   camera.fov = 34
@@ -357,18 +377,36 @@ onMounted(() => {
         }
       }
 
-      // 升空：30s 内加速到 210 高度
+      // 升空：按真实量纲积分，匀加速一直往上爬，不设上限（1 单位 ≈ 1 km）
       if (phase.value === 'flight' && liftStart >= 0) {
-        const k = clamp01((elapsed - liftStart) / 30)
-        rocket.position.y = ROCKET_Y0 + 210 * easeInQuad(k)
-        shakeAmp = 0.6 - 0.35 * k
-        const span = Math.min(1, (rocket.position.y - ROCKET_Y0) / 40)
-        if (flame) flame.scale.set(1 + span * 0.35, 1 + span * 0.55, 1 + span * 0.35)
+        const t = elapsed - liftStart
+        ascentVel = LIFT_ACC * t
+        const alt = 0.5 * LIFT_ACC * t * t
+        rocket.position.y = ROCKET_Y0 + alt
+        shakeAmp = Math.max(0.05, 0.6 * Math.exp(-t * 0.35))
+
+        // 真空段尾焰膨胀：越高越发散，但不改焰尾颜色
+        const span = Math.min(1, alt / 40)
+        const vac = Math.min(1, alt / 160)
+        if (flame) {
+          const k = 1 + span * 0.35 + vac * 0.55
+          flame.scale.set(k, 1 + span * 0.55 + vac * 0.4, k)
+        }
         // 起飞后助推器尾焰并进主焰，避免五束叠加糊成一片白
         const bp = 0.95 - span * 0.6
         boosterFlames.forEach((f) => {
           if (!(f.parent && f.parent.userData.fly)) f.userData.setPower(bp)
         })
+
+        // 真实时序的自动分级：到高度就分离，手动按钮仍可提早触发
+        const parts = rocket.userData.parts
+        if (alt >= 6 && !separated.escapeTower) sepTower(parts)
+        if (alt >= 32 && !separated.boosters) sepBoosters()
+        if (alt >= 60 && !separated.stage1) sepStage1(parts)
+        if (alt >= 88 && !separated.fairing) sepFairing(parts)
+
+        // 天空随高度褪向深空（100 km 附近基本全黑）
+        if (sky) sky.material.uniforms.uSpace.value = clamp01((alt - 8) / 120)
       }
 
       // 抖动：高频小幅，不能像乱飘
@@ -381,19 +419,29 @@ onMounted(() => {
         rocket.rotation.x *= 0.9
       }
 
-      // 分离件自由飞行 + 阻尼
+      // 分离件：世界坐标里自己积分，朝地心受重力，掉到地面就停
       originals.forEach((d, o) => {
         const f = o.userData.fly
         if (!f) return
-        const damp = Math.exp(-step * 0.6)
-        o.position.x += f.vel.x * step
-        o.position.y += f.vel.y * step
-        o.position.z += f.vel.z * step
+
+        const toCenter = EARTH_CENTER.clone().sub(f.p)
+        const dist = toCenter.length()
+        // 越靠近地面重力越像真实值，远处略放软，避免抛物线太陡
+        const g = GRAVITY * Math.min(1.6, EARTH_R / Math.max(dist, EARTH_R * 0.9))
+        f.v.addScaledVector(toCenter.normalize(), g * step)
+
+        f.p.addScaledVector(f.v, step)
+        o.position.copy(f.p)
         o.rotation.x += f.rot.x * step
         o.rotation.y += f.rot.y * step
         o.rotation.z += f.rot.z * step
-        f.vel.multiplyScalar(damp)
-        f.rot.multiplyScalar(damp * 0.98)
+        f.rot.multiplyScalar(Math.exp(-step * 0.9))
+
+        // 触地：贴住地面停住（不再往下穿模）
+        if (dist <= EARTH_R + 1.2) {
+          o.visible = false
+          o.userData.fly = null
+        }
       })
 
       // 复位：把箭体、分离件、相机同时插值归位
@@ -406,6 +454,15 @@ onMounted(() => {
         if (Math.abs(rocket.position.y - ROCKET_Y0) > 0.02) done = false
 
         originals.forEach((d, o) => {
+          // 分离件已换成世界坐标，直接挂回原父节点再写回本地位姿
+          if (o.parent !== d.parent) {
+            d.parent.attach(o)
+            o.position.copy(d.pos)
+            o.rotation.copy(d.rot)
+            o.visible = true
+            o.userData.fly = null
+            return
+          }
           o.position.x += (d.pos.x - o.position.x) * lerpK
           o.position.y += (d.pos.y - o.position.y) * lerpK
           o.position.z += (d.pos.z - o.position.z) * lerpK
@@ -422,19 +479,32 @@ onMounted(() => {
         controls.target.y += (VIEW_TARGET.y - controls.target.y) * lerpK
         controls.target.z += (VIEW_TARGET.z - controls.target.z) * lerpK
         controls.update()
+        prevCamTarget.copy(controls.target)
         prevRocketY = rocket.position.y
         if (done) resetting = false
         return
       }
 
-      // 相机跟随：升降量与火箭同步，保持构图不变
-      const dy = rocket.position.y - prevRocketY
-      if (Math.abs(dy) > 1e-4 && controls) {
-        camera.position.y += dy
-        controls.target.y += dy
+      // 相机跟随：火箭永远框在中间，随高度逐步低头，让地球一直留在画面下方
+      if (!resetting && controls) {
+        const alt = Math.max(0, rocket.position.y - ROCKET_Y0)
+        const pitchWant = 0.92 * clamp01((alt - 8) / 185) // 0 → 53°
+        camPitch += (pitchWant - camPitch) * Math.min(1, step * 3)
+
+        // 用上一帧的构图（含用户自己转的方位/缩放）量出半径和方位，再按新目标重摆相机
+        const off = camera.position.clone().sub(prevCamTarget)
+        const R = Math.max(6, off.length())
+        const yaw = new THREE.Vector3(off.x, 0, off.z)
+        if (yaw.lengthSq() < 1e-6) yaw.set(0.605, 0, 0.796)
+        yaw.normalize()
+
+        controls.target.set(0, rocket.position.y + 7.25, 0)
+        camera.position.copy(controls.target)
+          .addScaledVector(yaw, Math.cos(camPitch) * R)
+          .add(new THREE.Vector3(0, Math.sin(camPitch) * R, 0))
+        prevCamTarget.copy(controls.target)
         controls.update()
       }
-      prevRocketY = rocket.position.y
 
       if (sky) sky.position.copy(camera.position)
       if (stars) stars.position.copy(camera.position)
@@ -473,8 +543,10 @@ onUnmounted(() => {
       <ul class="info-list">
         <li>每节独立成组：助推器 / 一级 / 二级 / 整流罩 / 逃逸塔</li>
         <li>尾焰：GPU 粒子羽流（冷青白主焰 / 蓝焰芯）+ 竖向线菱形激波串 + 焰尾偏金火星</li>
+        <li>升空：按真实量纲积分（约 100s 爬过 100km 卡门线），高度无上限，一直推进到深空</li>
+        <li>分离件：脱离箭体后继承上升速度，再受地心重力逐渐掉回地面</li>
+        <li>地球：真球体（程序化海陆 / 极冠 / 云层 + 大气光晕），发射场只是球面上一小块地表</li>
         <li>音效：Web Audio 现场合成，低频轰鸣 + 噪声咆哮 + 点火爆响，随推力变化</li>
-        <li>升空阶段相机同步跟随，构图不掉</li>
       </ul>
     </aside>
 

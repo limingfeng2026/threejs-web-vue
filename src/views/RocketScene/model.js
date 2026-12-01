@@ -507,12 +507,12 @@ const plumeFragmentShader = /* glsl */ `
 
     // 首尾淡出：喷口不硬切、焰尾不突然断
     float fade = smoothstep(0.0, 0.10, vLife) * (1.0 - smoothstep(0.75, 1.0, vLife));
-    float a = soft * fade * (0.010 + 0.010 * vSeed) * uPower;
+    float a = soft * fade * (0.0152 + 0.0132 * vSeed) * uPower;
     // 激波节点更实、腰更透，整体保持高通透
     a *= 1.0 + shock * 2.0;
 
     if (uCore > 0.5) {
-      a *= 0.85;
+      a *= 0.98;
     } else {
       a *= 0.30 + 0.70 * smoothstep(0.10, 0.52, vRad);
     }
@@ -581,8 +581,8 @@ const sparkFragmentShader = /* glsl */ `
     // 随机闪烁，避免每颗都稳定发光像贴图
     float flick = 0.72 + 0.28 * sin(uTime * 26.0 + vSeed * 61.0);
 
-    float fade = smoothstep(0.62, 0.82, vLife) * (1.0 - smoothstep(0.94, 1.0, vLife));
-    float a = soft * fade * flick * 0.55 * uPower;
+    float fade = smoothstep(0.52, 0.72, vLife) * (1.0 - smoothstep(0.90, 0.98, vLife));
+    float a = soft * fade * flick * 0.50 * uPower;
 
     gl_FragColor = vec4(c, a);
   }
@@ -755,8 +755,8 @@ export function createFlame(scale = 1) {
 
   // 火星渣子：跑得快、甩得开、颗颗往下掉
   const sparks = buildPlumeLayer({
-    count: 440,
-    length: 5.2,
+    count: 290,
+    length: 4.3,
     radius: 0.30,
     turb: 1.0,
     spark: true,
