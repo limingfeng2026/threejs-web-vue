@@ -3,6 +3,7 @@ import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import * as THREE from 'three'
 import SceneView from '@/components/SceneView/index.js'
 import { createRocketModel, buildPad } from './model.js'
+import { createRocketAudio } from './audio.js'
 
 const container = ref(null)
 
@@ -22,6 +23,16 @@ const CAM_START = { x: 17.5, y: 7.4, z: 23 }
 const errText = ref('')
 const phase = ref('ready') // ready | ignition | flight
 const separated = reactive({ boosters: false, stage1: false, fairing: false, escapeTower: false })
+const audioMuted = ref(false)
+
+const audio = createRocketAudio()
+let thrustLevel = 0
+let lastThrustSent = -1
+
+const toggleAudio = () => {
+  audioMuted.value = !audioMuted.value
+  audio.setMuted(audioMuted.value)
+}
 
 let prevRocketY = ROCKET_Y0
 let shakeAmp = 0
@@ -147,12 +158,21 @@ const setFlamePower = (p) => {
   // 芯级主焰 + 四台助推器尾焰同时受控
   if (flame) flame.userData.setPower(p)
   boosterFlames.forEach((f) => f.userData.setPower(p * 0.95))
+
+  // 音效跟着推力走，差值太小就不重复下发，免得每帧写一堆调度
+  thrustLevel = p
+  if (Math.abs(p - lastThrustSent) > 0.06) {
+    lastThrustSent = p
+    audio.setThrust(p)
+  }
 }
 
 const ignite = () => {
   if (phase.value !== 'ready') return
   phase.value = 'ignition'
   ignStart = elapsed
+  lastThrustSent = -1
+  audio.start() // 必须在点击里创建 AudioContext，否则浏览器不给放
 }
 
 /** 点燃分离件：给它一个速度和自旋，之后每帧自己积分 */
@@ -205,6 +225,8 @@ function resetAll() {
   phase.value = 'ready'
   Object.keys(separated).forEach((k) => (separated[k] = false))
   setFlamePower(0)
+  audio.stop()
+  lastThrustSent = -1
   shakeAmp = 0
   ignStart = -1
   liftStart = -1
@@ -430,6 +452,7 @@ onUnmounted(() => {
     sceneView.clear()
     sceneView = null
   }
+  audio.dispose()
   scene = camera = controls = rocket = flame = sky = stars = null
 })
 </script>
@@ -450,6 +473,7 @@ onUnmounted(() => {
       <ul class="info-list">
         <li>每节独立成组：助推器 / 一级 / 二级 / 整流罩 / 逃逸塔</li>
         <li>尾焰：GPU 粒子云，顶点着色器算寿命与包络，片元着色器配马赫环与色温</li>
+        <li>音效：Web Audio 现场合成，低频轰鸣 + 噪声咆哮 + 点火爆响，随推力变化</li>
         <li>升空阶段相机同步跟随，构图不掉</li>
       </ul>
     </aside>
@@ -471,6 +495,7 @@ onUnmounted(() => {
         逃逸塔分离
       </button>
       <button class="ctrl-btn ghost" @click="resetAll">复位</button>
+      <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? '🔇 已静音' : '🔊 音效开' }}</button>
     </div>
 
     <div class="hint">左键旋转 · 右键平移 · 滚轮缩放</div>
