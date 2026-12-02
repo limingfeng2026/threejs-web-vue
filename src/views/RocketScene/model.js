@@ -1403,7 +1403,7 @@ export function createSatellite() {
   const addPanel = (s, y, r, len) => {
     const hinge = new THREE.Group()
     hinge.position.set(s * r, y, 0)
-    const p = new THREE.Mesh(new THREE.BoxGeometry(len, 0.02, 0.19), solarMat)
+    const p = new THREE.Mesh(new THREE.BoxGeometry(len, 0.02, 0.26), solarMat)
     p.position.x = s * (len / 2 + 0.015)
     hinge.add(p)
     hinge.rotation.z = s * Math.PI / 2 // 贴着舱体竖立收起
