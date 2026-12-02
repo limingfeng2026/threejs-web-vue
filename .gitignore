@@ -27,3 +27,5 @@ dist-ssr
 .img2threejs/
 src/views/CottageScene/reference.png
 src/views/CottageScene/preview.png
+
+.runtime/
