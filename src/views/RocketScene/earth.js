@@ -79,6 +79,38 @@ const atmoFrag = /* glsl */ `
   }
 `
 
+/** 大气辉光壳的着色器：跟 EarthScene 的 earthGlow 同一套算法
+ *  —— BackSide 球壳，只看"远侧那半边"，用视线夹角做 Fresnel，
+ *  pow(clamp(c - N·V), p) 决定"从球缘往外淡出"的宽度，再乘以系数当颜色和透明度。
+ */
+const glowVert = /* glsl */ `
+  varying vec3 vNormal;
+  varying vec3 vWorldPos;
+  void main() {
+    vNormal = normalize(mat3(modelMatrix) * normal);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`
+
+const glowFrag = /* glsl */ `
+  precision highp float;
+  uniform vec3 glowColor;
+  uniform float c;
+  uniform float p;
+  uniform float uIntensity;
+  uniform float uOpacity;
+  varying vec3 vNormal;
+  varying vec3 vWorldPos;
+
+  void main() {
+    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+    float intensity = pow(clamp(c - dot(normalize(vNormal), viewDir), 0.0, 1.0), p) * uIntensity;
+    gl_FragColor = vec4(glowColor * intensity, clamp(intensity, 0.0, 1.0) * uOpacity);
+  }
+`
+
 /** 地球本体（含大气晕），返回的 group 已经把球心放到 y = -radius。
  * 1:1 尺度：radius 用真实千米（6371），大气壳按真实厚度（约 100 km）叠在外面。
  */
@@ -147,19 +179,21 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   atmo.name = 'earthAtmosphere'
   // g.add(atmo)
 
-  // 外层大气辉光：参考 EarthScene 的做法 —— 壳用 BackSide，只渲染"远侧那半边"，
-  // 被地球本体挡住，于是只在球轮廓外侧露出一圈从球缘往外淡出的冷蓝光，不会糊在球面上
+  // 外层大气辉光：直接照 EarthScene 的 earthGlow —— BackSide 球壳 + Fresnel 幂函数，
+  // 壳只包到球半径的 1.12 倍（约 760 km），所以露出来的是"从球缘往外柔柔淡出"的一圈冷蓝，
+  // 不会像 FrontSide 那样把蓝雾糊满整个球面
   const halo = new THREE.Mesh(
-    new THREE.SphereGeometry(radius + atmoAlt * 2, 96, 72),
+    new THREE.SphereGeometry(radius * 1.18, 128, 96),
     new THREE.ShaderMaterial({
       uniforms: {
-        uSun: { value: SUN_DIR.clone() },
-        uPow: { value: 1.7 },
-        uStrength: { value: 0.55 },
-        uTint: { value: new THREE.Color(0.28, 0.66, 1.0) },
+        glowColor: { value: new THREE.Color(0.30, 0.64, 1.0) },
+        c: { value: 0.18 },
+        p: { value: 2.5 },
+        uIntensity: { value: 1.05 },
+        uOpacity: { value: 0.58 },
       },
-      vertexShader: atmoVert,
-      fragmentShader: atmoFrag,
+      vertexShader: glowVert,
+      fragmentShader: glowFrag,
       side: THREE.BackSide,
       transparent: true,
       depthWrite: false,

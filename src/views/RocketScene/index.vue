@@ -559,7 +559,27 @@ const OV_MIN_DIST = 12000 // 再近地球就切边了
 const OV_MAX_DIST = 36000
 const OV_PHI_MIN = 0.36 // 极角下限：不许翻到北极正上方
 const OV_PHI_MAX = THREE.MathUtils.degToRad(124) // 极角上限：能往下压着看南半球，但永远到不了南极
-const ovView = { az: 0, phi: 0, dist: OVERVIEW_DIST, dragging: false, x: 0, y: 0 }
+// 全景镜头带"笨重手感"：拖的是目标角，镜头用阻尼去追目标（追不上才有重量感），
+// 松手后按拖拽末速度继续滑一段，再指数衰减停下 —— 像手推一颗很重的球，推得动、停得慢
+const ovView = {
+  az: 0, // 实际方位角
+  phi: 0, // 实际极角
+  dist: OVERVIEW_DIST,
+  targetAz: 0, // 手指指向的目标方位角
+  targetPhi: 0,
+  velAz: 0, // 松手瞬间的角速度（rad/s）
+  velPhi: 0,
+  dragging: false,
+  x: 0,
+  y: 0,
+  lastT: 0,
+}
+
+const OV_DRAG_GAIN_AZ = 0.0042 // 每像素改多少弧度
+const OV_DRAG_GAIN_PHI = 0.0035
+const OV_FOLLOW_K = 4.6 // 镜头追目标的速度：越小越"沉"
+const OV_INERTIA_DAMP = 3.2 // 惯性衰减速度：越小滑得越久
+const OV_VEL_MAX = 3.4 // 甩太快就限一下，别让镜头原地转晕
 
 /** 极角 phi = 视线方向与北极轴的夹角；0 在北极头顶、π 在南极头顶 */
 function ovDirection() {
@@ -588,6 +608,29 @@ function ovApply() {
 /** 全景机位的世界坐标（给飞行动画算终点用） */
 function ovWorldPos() {
   return EARTH_CENTER.clone().addScaledVector(ovDirection(), ovView.dist)
+}
+
+/** 每帧推进全景镜头：先跑惯性，再让实际角度阻尼追目标 */
+function ovTick(step) {
+  const now = performance.now()
+  // 松手后 160ms 内的速度算"甩出去"的余力；更久的停顿就是停稳了
+  if (!ovView.dragging && now - ovView.lastT < 160) {
+    ovView.targetAz += ovView.velAz * step
+    const rawPhi = ovView.targetPhi + ovView.velPhi * step
+    const phi = Math.min(OV_PHI_MAX, Math.max(OV_PHI_MIN, rawPhi))
+    if (phi !== rawPhi) ovView.velPhi = 0 // 撞到上下限就别硬顶了
+    ovView.targetPhi = phi
+  }
+  const decay = Math.exp(-step * OV_INERTIA_DAMP)
+  ovView.velAz *= decay
+  ovView.velPhi *= decay
+  if (Math.abs(ovView.velAz) < 1e-4) ovView.velAz = 0
+  if (Math.abs(ovView.velPhi) < 1e-4) ovView.velPhi = 0
+
+  // 阻尼追随：手指已经走远了，镜头还在后面慢慢跟上，这就是"沉"
+  const ease = 1 - Math.exp(-step * OV_FOLLOW_K)
+  ovView.az += (ovView.targetAz - ovView.az) * ease
+  ovView.phi += (ovView.targetPhi - ovView.phi) * ease
 }
 
 // ---------- 相机飞行：绕地心的弧线插值，不会从球里穿过去 ----------
@@ -653,9 +696,15 @@ function stepCameraTween(step) {
 /** 进全景：从当前机位飞过去，落到中国正上方，露出经纬网 */
 function enterOverview(instant = false) {
   overviewMode.value = true
-  ovView.az = 0
   // 极角取中国中心自身的角度：这样落点正对中国，不偏南北
-  ovView.phi = overviewDir.angleTo(earthAxisVec)
+  const homePhi = overviewDir.angleTo(earthAxisVec)
+  ovView.az = 0
+  ovView.phi = homePhi
+  ovView.targetAz = 0
+  ovView.targetPhi = homePhi
+  ovView.velAz = 0
+  ovView.velPhi = 0
+  ovView.dragging = false
   ovView.dist = OVERVIEW_DIST
   if (chinaOutline) chinaOutline.visible = true
   if (gridGroup) gridGroup.visible = true
@@ -696,6 +745,9 @@ const ovDown = (e) => {
   ovView.dragging = true
   ovView.x = e.clientX
   ovView.y = e.clientY
+  ovView.velAz = 0
+  ovView.velPhi = 0
+  ovView.lastT = performance.now()
 }
 const ovMove = (e) => {
   if (!overviewMode.value || !ovView.dragging || camTween) return
@@ -703,14 +755,31 @@ const ovMove = (e) => {
   const dy = e.clientY - ovView.y
   ovView.x = e.clientX
   ovView.y = e.clientY
-  // 横向拖动 → 绕南北极轴转圈；纵向拖动 → 往下压着看，但夹在南极之前
-  ovView.az -= dx * 0.0042
-  const phiNow = ovView.phi || overviewDir.angleTo(earthAxisVec)
-  ovView.phi = Math.min(OV_PHI_MAX, Math.max(OV_PHI_MIN, phiNow + dy * 0.0035))
-  ovApply()
+  // 横向拖动 → 绕南北极轴转圈（手往右拖，地球就往右转，跟捏着地球仪一致）；
+  // 纵向拖动 → 手往下拖视线上抬看北半球，往上拖则压下来看南半球，但夹在南极之前
+  const dAz = -dx * OV_DRAG_GAIN_AZ
+  const dPhi = -dy * OV_DRAG_GAIN_PHI
+  const now = performance.now()
+  const dt = Math.max(0.008, (now - ovView.lastT) / 1000)
+  ovView.lastT = now
+  ovView.targetAz += dAz
+  const rawPhi = ovView.targetPhi + dPhi
+  const clampedPhi = Math.min(OV_PHI_MAX, Math.max(OV_PHI_MIN, rawPhi))
+  if (clampedPhi === rawPhi) {
+    // 只有还能动的时候才记速度，撞到上下限就归零
+    const vAz = dAz / dt
+    const vPhi = dPhi / dt
+    ovView.velAz = Math.max(-OV_VEL_MAX, Math.min(OV_VEL_MAX, ovView.velAz * 0.55 + vAz * 0.45))
+    ovView.velPhi = Math.max(-OV_VEL_MAX, Math.min(OV_VEL_MAX, ovView.velPhi * 0.55 + vPhi * 0.45))
+  } else {
+    ovView.velAz = ovView.velAz * 0.55
+    ovView.velPhi = 0
+  }
+  ovView.targetPhi = clampedPhi
 }
 const ovUp = () => {
   ovView.dragging = false
+  ovView.lastT = performance.now()
 }
 const ovWheel = (e) => {
   if (!overviewMode.value || camTween) return
@@ -1330,8 +1399,8 @@ onMounted(() => {
           // 视角切换一律走飞行插值，不生硬跳
           stepCameraTween(step)
         } else if (overviewMode.value) {
-          // 全景：机位由自己接管（见 ovApply），这里每帧刷一次，
-          // 保证拖动/缩放之后相机依然严格贴在"地心 + 当前视线方向"上
+          // 全景：先跑惯性 + 阻尼追随，再机位落到"地心 + 当前视线方向"上
+          ovTick(step)
           ovApply()
         } else {
           // 发射中心档：准星钉住发射台，但相机一步都不许挪。
