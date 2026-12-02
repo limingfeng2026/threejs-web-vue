@@ -974,6 +974,62 @@ export function createGroundSmoke() {
 
 // ==================== 出口 ====================
 
+/**
+ * 入轨后展开的卫星/飞船组合体：一个小舱体 + 两片太阳翼 + 天线。
+ * 返回 group，userData.deploy(k) 用 0~1 驱动太阳翼从收拢到展开。
+ */
+export function createSatellite() {
+  const g = new THREE.Group()
+  g.name = 'satellite'
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xd8dde6, roughness: 0.55, metalness: 0.35 })
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xc9a45c, roughness: 0.35, metalness: 0.85 })
+  const panelMat = new THREE.MeshStandardMaterial({ color: 0x1b2f5e, roughness: 0.28, metalness: 0.75 })
+
+  // 主舱：方盒 + 金色隔热层
+  const bus = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.35, 1.0), bodyMat)
+  g.add(bus)
+  const foil = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.5, 1.04), goldMat)
+  foil.position.y = -0.42
+  g.add(foil)
+
+  // 对接/推进段
+  const nose = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.5, 0.5, 16), bodyMat)
+  nose.position.y = 0.9
+  g.add(nose)
+
+  // 两片太阳翼：铰链在舱体两侧，deploy 时从贴着舱体转到水平展开
+  const panels = []
+  ;[-1, 1].forEach((s) => {
+    const hinge = new THREE.Group()
+    hinge.position.set(s * 0.52, 0, 0)
+    const p = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.06, 0.92), panelMat)
+    p.position.x = s * 1.32
+    hinge.add(p)
+    // 铰链初始：贴着舱体竖着收拢
+    hinge.rotation.z = s * Math.PI / 2
+    hinge.rotation.y = 0
+    g.add(hinge)
+    panels.push({ hinge, s })
+  })
+
+  // 天线
+  const dish = new THREE.Mesh(new THREE.SphereGeometry(0.34, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2.4), bodyMat)
+  dish.position.y = -0.95
+  dish.rotation.x = Math.PI
+  g.add(dish)
+
+  g.userData.deploy = (k) => {
+    const e = 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3)
+    panels.forEach(({ hinge, s }) => {
+      hinge.rotation.z = s * (Math.PI / 2) * (1 - e)
+    })
+  }
+  g.userData.deploy(0)
+
+  return g
+}
+
 export function createRocketModel() {
   const root = new THREE.Group()
   root.name = 'ShenzhouRocket'

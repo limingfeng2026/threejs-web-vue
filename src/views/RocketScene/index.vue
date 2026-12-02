@@ -2,7 +2,7 @@
 import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import * as THREE from 'three'
 import SceneView from '@/components/SceneView/index.js'
-import { createRocketModel, buildPad } from './model.js'
+import { createRocketModel, buildPad, createSatellite } from './model.js'
 import { createEarth, createLocalGround } from './earth.js'
 import { createRocketAudio } from './audio.js'
 
@@ -16,6 +16,7 @@ let rocket = null
 let flame = null
 let sky = null
 let stars = null
+let earthBody = null
 
 const ROCKET_Y0 = -0.95
 const VIEW_TARGET = new THREE.Vector3(0, 6.3, 0)
@@ -27,8 +28,53 @@ const CAM_START = { x: 17.5, y: 7.4, z: 23 }
 const EARTH_R = 6371
 const EARTH_CENTER = new THREE.Vector3(0, -EARTH_R, 0)
 const LOCAL_CAP = 0.0039 // 发射场局部地表 ≈ 半径 25 km 的一小块球冠
-const LIFT_ACC = 0.02 // 单位/s² = 20 m/s² 量级：约 100 s 爬到 100 km 卡门线
+const LIFT_ACC = 0.02 // 兼容旧口径，实际高度走真实时序表
 const GRAVITY = 0.06 // 分离件朝地心的重力加速度（略夸张，让掉落后段看得见）
+
+// ==================== 真实时序（长征二号F / 神舟，公开资料近似值） ====================
+const T_TOWER = 128 // 逃逸塔分离
+const T_BOOSTER = 130 // 助推器分离
+const T_STAGE1 = 160 // 一级分离（二级点火）
+const T_FAIRING = 196 // 整流罩分离
+const T_SECO = 580 // 二级发动机关机
+const T_SEP = 583 // 船箭分离，入轨
+const ORBIT_ALT = 202 // 入轨高度 200 km 量级
+const ORBIT_W = 0.0011 // 真实近地轨道角速度：90 分钟一圈
+const ORBIT_SPEEDUP = 20 // 轨道演示倍速
+const EARTH_SPIN = 0.0044 // 地球自转（比真实 15°/h 快约 60 倍，否则肉眼看不出来）
+
+// 竖直方向的高度-时间曲线：刚起飞猛抬、越过卡门线后逐渐转平（真实弹道近似）
+const ALT_PROFILE = [
+  [0, 0],
+  [20, 0.6],
+  [40, 3.0],
+  [60, 8.5],
+  [80, 17],
+  [100, 30],
+  [120, 45],
+  [140, 62],
+  [160, 82],
+  [180, 100],
+  [200, 122],
+  [240, 150],
+  [300, 170],
+  [400, 188],
+  [500, 197],
+  [580, ORBIT_ALT],
+]
+
+function altAt(t) {
+  if (t <= 0) return 0
+  const P = ALT_PROFILE
+  for (let i = 1; i < P.length; i++) {
+    if (t <= P[i][0]) {
+      const [t0, a0] = P[i - 1]
+      const [t1, a1] = P[i]
+      return a0 + (a1 - a0) * ((t - t0) / (t1 - t0))
+    }
+  }
+  return P[P.length - 1][1]
+}
 
 const errText = ref('')
 const phase = ref('ready') // ready | ignition | flight
@@ -38,7 +84,12 @@ const audioMuted = ref(false)
 // 起飞计时（T+）与真实高度读数
 const clockText = ref('T+ 00:00.0')
 const altText = ref('0.0')
+const stageText = ref('待发射')
 let lastHudAt = -1
+let payload = null // 入轨后的卫星组合体
+let orbitPhi = 0
+let sepAt = -1
+const UP = new THREE.Vector3(0, 1, 0)
 
 const fmtClock = (t) => {
   const m = Math.floor(t / 60)
@@ -181,7 +232,11 @@ function buildApron() {
 const setFlamePower = (p) => {
   // 芯级主焰 + 四台助推器尾焰同时受控
   if (flame) flame.userData.setPower(p)
-  boosterFlames.forEach((f) => f.userData.setPower(p * 0.95))
+  // 已经抛掉的助推器不再跟着芯级重新点火
+  boosterFlames.forEach((f) => {
+    if (f.parent && f.parent.userData.fly) return
+    f.userData.setPower(p * 0.95)
+  })
 
   // 音效跟着推力走，差值太小就不重复下发，免得每帧写一堆调度
   thrustLevel = p
@@ -251,6 +306,23 @@ function sepTower(parts) {
   launchPart(parts.escapeTower, [-1.4, 4.2, 0], [0, 0, -0.5])
 }
 
+/** 船箭分离：二级关机后放出卫星，转入近地圆轨道 */
+function startOrbit(alt) {
+  if (payload || !scene) return
+  payload = createSatellite()
+  payload.position.set(0, ORBIT_ALT, 0)
+  payload.scale.setScalar(0.55)
+  payload.userData.deploy(0)
+  scene.add(payload)
+  orbitPhi = 0
+  sepAt = elapsed
+  // 箭体已到终点，收掉；后续镜头跟着卫星走
+  if (rocket) rocket.visible = false
+  setFlamePower(0)
+  audio.stop()
+  stageText.value = `船箭分离 · 入轨 ${ORBIT_ALT} km`
+}
+
 function resetAll() {
   phase.value = 'ready'
   Object.keys(separated).forEach((k) => (separated[k] = false))
@@ -266,7 +338,16 @@ function resetAll() {
   userHoldUntil = 0
   clockText.value = 'T+ 00:00.0'
   altText.value = '0.0'
+  stageText.value = '待发射'
   lastHudAt = -1
+  // 卫星复位
+  if (payload) {
+    scene.remove(payload)
+    payload = null
+  }
+  orbitPhi = 0
+  sepAt = -1
+  if (rocket) rocket.visible = true
   if (sky) sky.material.uniforms.uSpace.value = 0
   resetting = true
 
@@ -338,7 +419,9 @@ onMounted(() => {
   sky = buildSky()
   stars = buildStars()
   scene.add(sky, stars)
-  scene.add(createEarth(EARTH_R))
+  const earth = createEarth(EARTH_R)
+  earthBody = earth.getObjectByName('earthBody')
+  scene.add(earth)
   scene.add(createLocalGround(EARTH_R, LOCAL_CAP))
   scene.add(buildApron())
 
@@ -419,11 +502,12 @@ onMounted(() => {
         }
       }
 
-      // 升空：按真实量纲积分，匀加速一直往上爬，不设上限（1 单位 ≈ 1 km）
+      // 升空：按真实时序的高度-时间曲线走，不再用匀加速硬推
       if (phase.value === 'flight' && liftStart >= 0) {
         const t = elapsed - liftStart
-        ascentVel = LIFT_ACC * t
-        const alt = 0.5 * LIFT_ACC * t * t
+        const alt = altAt(t)
+        // 竖直速度用差分取，分离件继承它才有真实惯性
+        ascentVel = (altAt(t + 0.4) - alt) / 0.4
         rocket.position.y = ROCKET_Y0 + alt
         shakeAmp = Math.max(0.05, 0.6 * Math.exp(-t * 0.35))
 
@@ -440,23 +524,63 @@ onMounted(() => {
           if (!(f.parent && f.parent.userData.fly)) f.userData.setPower(bp)
         })
 
-        // 真实时序的自动分级：到高度就分离，手动按钮仍可提早触发
+        // 真实时序分级：T+128 逃逸塔、130 助推、160 一级、196 整流罩
         const parts = rocket.userData.parts
-        if (alt >= 6 && !separated.escapeTower) sepTower(parts)
-        if (alt >= 32 && !separated.boosters) sepBoosters()
-        if (alt >= 60 && !separated.stage1) sepStage1(parts)
-        if (alt >= 88 && !separated.fairing) sepFairing(parts)
+        if (t >= T_TOWER && !separated.escapeTower) {
+          sepTower(parts)
+          stageText.value = `逃逸塔分离 · ${alt.toFixed(0)} km`
+        }
+        if (t >= T_BOOSTER && !separated.boosters) {
+          sepBoosters()
+          stageText.value = `助推器分离 · ${alt.toFixed(0)} km`
+        }
+        if (t >= T_STAGE1 && !separated.stage1) {
+          sepStage1(parts)
+          stageText.value = `一级分离 · 二级点火 · ${alt.toFixed(0)} km`
+        }
+        if (t >= T_FAIRING && !separated.fairing) {
+          sepFairing(parts)
+          stageText.value = `整流罩分离 · ${alt.toFixed(0)} km`
+        }
+
+        // 二级关机：真空里没有明显火焰，尾焰直接收掉
+        if (t >= T_SECO) {
+          setFlamePower(0)
+          if (!payload) {
+            stageText.value = '二级关机'
+            startOrbit(alt)
+          }
+        } else if (t < T_SECO) {
+          setFlamePower(0.95)
+        }
 
         // 天空随高度褪向深空（100 km 附近基本全黑）
         if (sky) sky.material.uniforms.uSpace.value = clamp01((alt - 8) / 120)
       }
+
+      // 入轨后：卫星沿近地圆轨道飞，太阳翼展开
+      if (payload) {
+        orbitPhi += step * ORBIT_W * ORBIT_SPEEDUP
+        const r = EARTH_R + ORBIT_ALT
+        const px = Math.sin(orbitPhi) * r
+        const py = -EARTH_R + Math.cos(orbitPhi) * r
+        payload.position.set(px, py, 0)
+        const radial = new THREE.Vector3(px, py + EARTH_R, 0).normalize()
+        payload.quaternion.setFromUnitVectors(UP, radial)
+        const k = sepAt >= 0 ? (elapsed - sepAt) / 8 : 0
+        payload.userData.deploy(k)
+        if (sepAt >= 0 && elapsed - sepAt > 8.2) stageText.value = '在轨飞行 · 太阳翼展开'
+      }
+
+      // 地球自转（加速演示，否则真实 15°/h 肉眼看不出来）
+      if (earthBody) earthBody.rotation.y += step * EARTH_SPIN
 
       // 起飞计时 + 真实高度读数：约 12Hz 刷新，不动 60fps 的渲染节奏
       if (elapsed - lastHudAt > 0.08) {
         lastHudAt = elapsed
         const tFly = liftStart >= 0 ? Math.max(0, elapsed - liftStart) : 0
         clockText.value = fmtClock(tFly)
-        altText.value = Math.max(0, rocket.position.y - ROCKET_Y0).toFixed(1)
+        altText.value = payload ? ORBIT_ALT.toFixed(1) : Math.max(0, rocket.position.y - ROCKET_Y0).toFixed(1)
       }
 
       // 抖动：高频小幅，不能像乱飘
@@ -535,24 +659,23 @@ onMounted(() => {
         return
       }
 
-      // 相机跟随：火箭永远框在中间，随高度逐步低头，让地球一直留在画面下方
-      // 用户拖动/滚轮期间不介入，保证鼠标操作不被限制、不被抢镜头
+      // 相机跟随：不往远处推，半径锁在贴近火箭的区间，火箭始终清楚
       if (!resetting && controls && !userDragging && elapsed >= userHoldUntil) {
-        const alt = Math.max(0, rocket.position.y - ROCKET_Y0)
-        const pitchWant = 0.92 * clamp01((alt - 8) / 185) // 0 → 53°
-        camPitch += (pitchWant - camPitch) * Math.min(1, step * 3)
-
-        // 用当前构图（含用户自己转的方位/缩放）量出半径和方位，再按新目标重摆相机
+        // 用当前构图量出方位角，缩放距离夹在 12–34 之间（用户手滚也推不远）
         const off = camera.position.clone().sub(controls.target)
-        const R = Math.max(6, off.length())
+        const R = Math.min(34, Math.max(12, off.length()))
         const yaw = new THREE.Vector3(off.x, 0, off.z)
         if (yaw.lengthSq() < 1e-6) yaw.set(0.605, 0, 0.796)
         yaw.normalize()
 
-        controls.target.set(0, rocket.position.y + 7.25, 0)
+        // 轻微俯角：起飞时几乎平视，入轨后略低头看地球
+        const pitch = payload ? 0.18 : 0.06
+        if (payload) controls.target.copy(payload.position)
+        else controls.target.set(0, rocket.position.y + 7.25, 0)
+
         camera.position.copy(controls.target)
-          .addScaledVector(yaw, Math.cos(camPitch) * R)
-          .add(new THREE.Vector3(0, Math.sin(camPitch) * R, 0))
+          .addScaledVector(yaw, Math.cos(pitch) * R)
+          .add(new THREE.Vector3(0, Math.sin(pitch) * R, 0))
         prevCamTarget.copy(controls.target)
         controls.update()
       }
@@ -593,10 +716,13 @@ onUnmounted(() => {
       </div>
       <ul class="info-list">
         <li>每节独立成组：助推器 / 一级 / 二级 / 整流罩 / 逃逸塔</li>
-        <li>尾焰：GPU 粒子羽流（冷青白主焰 / 蓝焰芯）+ 竖向线菱形激波串 + 焰尾偏金火星</li>
+        <li>尾焰：GPU 粒子羽流（冷青白主焰 / 蓝焰芯）+ 竖向菱形激波串 + 焰尾偏金火星</li>
+        <li>真实时序：T+128 逃逸塔 / 130 助推 / 160 一级 / 196 整流罩 / 580 二级关机 / 583 船箭分离</li>
+        <li>高度：按公开弹道的近似曲线爬升，低空猛抬、过卡门线后转平，HUD 实时读 T+ 与高度</li>
+        <li>入轨：船箭分离后太阳翼展开，沿 202 km 近地圆轨道飞行；地球按 60 倍速自转演示</li>
         <li>地球：1:1 真实尺度（半径 6371 km）、大气层真实厚度 100 km，球缘带散射辉光</li>
-        <li>升空：按真实量纲积分（1 单位 = 1 km），面板实时显示 T+ 计时与真实高度</li>
         <li>分离件：脱离箭体后继承上升速度，再受地心重力逐渐掉回地面</li>
+        <li>相机：固定贴近火箭的机位，不随高度往后退</li>
         <li>音效：Web Audio 现场合成，低频轰鸣 + 噪声咆哮 + 点火爆响，随推力变化</li>
       </ul>
     </aside>
@@ -605,6 +731,8 @@ onUnmounted(() => {
       <span class="hud-clock">{{ clockText }}</span>
       <span class="hud-divider"></span>
       <span class="hud-alt">高度 <b>{{ altText }}</b> km</span>
+      <span class="hud-divider"></span>
+      <span class="hud-stage">{{ stageText }}</span>
     </div>
 
     <div class="ctrl-bar">
@@ -742,6 +870,12 @@ onUnmounted(() => {
         color: #d7e6ff;
         font-weight: 600;
       }
+    }
+
+    .hud-stage {
+      font-size: 11.5px;
+      color: #7fb6ff;
+      letter-spacing: 0.5px;
     }
   }
 
