@@ -681,15 +681,19 @@ function stepCameraTween(step) {
   if (camera.up.lengthSq() < 1e-6) camera.up.copy(camTween.u1)
   camera.up.normalize()
   if (overviewMode.value) camera.lookAt(EARTH_CENTER)
-  else camera.lookAt(controls ? controls.target : padCenter)
+  else {
+    // 飞行途中准星一路收到最终注视点：没点火收发射台，点了火就收火箭
+    if (controls) controls.target.lerp(aimPoint(), k)
+    camera.lookAt(controls ? controls.target : padCenter)
+  }
   if (k >= 1) {
     camTween = null
     if (overviewMode.value) {
       ovApply()
     } else if (controls) {
       controls.enabled = true
-      controls.target.copy(padCenter)
-      camera.lookAt(padCenter)
+      controls.target.copy(aimPoint())
+      camera.lookAt(controls.target)
     }
   }
 }
@@ -740,18 +744,19 @@ function enterCenter(instant = false) {
   // 回近景：near 恢复贴地精度，星空壳也恢复原尺寸
   setCameraClip(0.05, 40000)
   if (stars) stars.scale.setScalar(1)
-  const to = new THREE.Vector3(CAM_START.x, CAM_START.y, CAM_START.z)
+  const focus = aimPoint()
+  const to = camPosFor(focus)
   if (instant || !camera) {
     camera.position.copy(to)
     camera.up.set(0, 1, 0)
     if (controls) {
       controls.enabled = true
-      controls.target.copy(padCenter)
+      controls.target.copy(focus)
     }
-    camera.lookAt(padCenter)
+    camera.lookAt(focus)
     return
   }
-  controls.target.copy(padCenter)
+  controls.target.copy(focus)
   flyToCamera(to, new THREE.Vector3(0, 1, 0), 1.15)
 }
 
@@ -921,12 +926,26 @@ function aimAtRocket() {
   controls.update()
 }
 
-/** 火箭发射中心档的准星：钉在发射台身上，不管火箭飞多高都不挪（要看箭就拉远/自己拖） */
-function aimAtPad() {
+/** 发射中心档的准星：没点火时钉在发射台；一点火就改咬火箭，入轨后再咬卫星。
+ *  这就是"跟着火箭走"的那根视线，和下面的跟拍机位是一对 */
+function aimPoint() {
+  return phase.value === 'ready' || !rocket ? padCenter.clone() : followFocus()
+}
+
+/** 立刻把准星挪到当前该看的东西上（初始化/复位用，不做插值） */
+function aimAtCenter() {
   if (!controls || !camera) return
-  controls.target.copy(padCenter)
+  controls.target.copy(aimPoint())
   camera.lookAt(controls.target)
   controls.update()
+}
+
+/** 跟拍机位：相对注视点的固定偏移，点火后整台相机就跟着这个偏移平移 */
+const CAM_START_V = new THREE.Vector3(CAM_START.x, CAM_START.y, CAM_START.z)
+
+/** 相机摆到"注视点 + 固定偏移"的位置（点火后用来跟拍火箭） */
+function camPosFor(target) {
+  return target.clone().add(CAM_START_V.clone().sub(padCenter))
 }
 
 const stageNameAt = (t) =>
@@ -1186,7 +1205,7 @@ onMounted(() => {
   // 准星一直在火箭身上，距离按"离火箭"算：最近贴到箭体表面，最远拉到 2000 看整条轨迹
   controls.minDistance = 0.6
   controls.maxDistance = 34000 // 准星在发射中心，最远得能退到看整颗地球
-  aimAtPad()
+  aimAtCenter()
 
   // ==================== 每帧推进 ====================
   sceneView.animateCallback = (dt) => {
@@ -1425,15 +1444,22 @@ onMounted(() => {
           ovTick(step)
           ovApply()
         } else {
-          // 发射中心档：准星钉住发射台，但相机一步都不许挪。
-          // OrbitControls 是按 "position - target" 算球坐标的，target 一变相机就会被拖着平移，
-          // 所以这里先记下 target 的位移量，update 完再把这段位移从相机位置上扣掉 ——
-          // 结果就是"准星锁发射中心、机位原地不动，用户拖动/缩放依旧正常"
+          // 发射中心档：准星钉住该看的点 —— 没点火是发射台，点火后是火箭本身。
+          // OrbitControls 是按 "position - target" 算球坐标的，target 一动相机就被拖着平移：
+          //   · 未点火：把这段位移从相机位置上扣掉 → 机位原地不动，纯目送
+          //   · 点火后：位移不扣 → 相机整台跟着平移，等于一台跟拍摄像机，火箭始终钉在画面中心
+          const lifted = phase.value !== 'ready'
           const prevTarget = controls.target.clone()
-          controls.target.copy(padCenter)
+          if (lifted) {
+            // 指数阻尼追：准星不会跟着弹道一跳一跳，而是稳稳咬住箭体
+            const kFollow = 1 - Math.exp(-step * 6.5)
+            controls.target.lerp(aimPoint(), kFollow)
+          } else {
+            controls.target.copy(padCenter)
+          }
           const tDelta = controls.target.clone().sub(prevTarget)
           controls.update()
-          camera.position.sub(tDelta)
+          if (!lifted) camera.position.sub(tDelta)
           camera.lookAt(controls.target)
         }
 

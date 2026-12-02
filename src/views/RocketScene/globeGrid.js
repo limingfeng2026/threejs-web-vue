@@ -31,11 +31,12 @@ function toVec(lng, lat, r) {
 }
 
 /** 文字贴图：canvas 画一行发光字，做成始终面向相机的 Sprite */
-function makeTextSprite(text, color, worldH) {
+function makeTextSprite(text, color, worldH, opts = {}) {
   const fs = 96
   const padX = 52
   const padY = 40
-  const font = `700 ${fs}px "Microsoft YaHei", "PingFang SC", "Helvetica Neue", sans-serif`
+  const weight = opts.weight || 700
+  const font = `${weight} ${fs}px "Microsoft YaHei", "PingFang SC", "Helvetica Neue", sans-serif`
   const canvas = document.createElement('canvas')
   let ctx = canvas.getContext('2d')
   ctx.font = font
@@ -63,6 +64,7 @@ function makeTextSprite(text, color, worldH) {
     map: tex,
     transparent: true,
     depthWrite: false,
+    opacity: opts.opacity == null ? 1 : opts.opacity,
     // 默认保留深度测试：转到地球背面的标签会被球体挡住，不会糊在前面
     depthTest: true,
   })
@@ -92,8 +94,26 @@ export function createGlobeGrid(radius = 6371) {
   g.name = 'globeGrid'
   // 网格整体抬到球外 190 km：离地表太近会跟贴图抢深度，全景下拉近时整片抖（叠面闪烁）
   const rInk = radius * 1.012
+  // 细分层再抬一丁点：和主线几乎同高，但不同面，避免两组线交叠处互相啃像素
+  const rFine = radius * 1.0132
   // 标签再外一层，避免 Sprite 这个"面向相机的大平面"四角插进球体
   const rLabel = radius * 1.062
+
+  // ---------- 细分经线：每 15° 一条，跳过已经画好的 30° 主线 ----------
+  for (let lng = -180; lng < 180; lng += 15) {
+    if (lng % 30 === 0) continue // 30° 主网格已经画过，0°/180° 还有加亮版
+    const pts = []
+    for (let lat = -87; lat <= 87; lat += 3) pts.push(toVec(lng, lat, rFine))
+    g.add(makeRing(pts, C_LNG, 0.1))
+  }
+
+  // ---------- 细分纬线：每 15° 一条，跳过赤道 / 30° 主线 / 极圈 ----------
+  for (let lat = -75; lat <= 75; lat += 15) {
+    if (lat % 30 === 0) continue
+    const pts = []
+    for (let lng = -180; lng <= 180; lng += 3) pts.push(toVec(lng, lat, rFine))
+    g.add(makeRing(pts, C_LAT, 0.12))
+  }
 
   // ---------- 经线：每 30° 一条 ----------
   for (let lng = -180; lng < 180; lng += 30) {
@@ -197,6 +217,25 @@ export function createGlobeGrid(radius = 6371) {
     g.add(sp)
   })
 
-  g.userData = { labels: LABELS.length }
+  // ---------- 细分层的数字：按标准地球仪的习惯，只标细线上的刻度，字号压到主标签的 0.6 ----------
+  const labelHFine = labelH * 0.6
+  const atFine = (lng, lat) => toVec(lng, lat, rLabel)
+  const FINE = []
+  // 纬线刻度标在 0° 经线旁边（跟地球仪一致：数字压在本初子午线一侧）
+  ;[-75, -45, -15, 15, 45, 75].forEach((lat) => {
+    FINE.push({ text: `${Math.abs(lat)}°`, color: COLORS.lat, pos: atFine(6, lat) })
+  })
+  // 经线刻度标在赤道北侧一点点，和 30° 主线错开
+  ;[-165, -135, -105, -75, -45, -15, 15, 45, 75, 105, 135, 165].forEach((lng) => {
+    const txt = lng === 180 || lng === -180 ? '180°' : `${Math.abs(lng)}°${lng > 0 ? 'E' : 'W'}`
+    FINE.push({ text: txt, color: COLORS.lng, pos: atFine(lng, 4) })
+  })
+  FINE.forEach(({ text, color, pos }) => {
+    const sp = makeTextSprite(text, color, labelHFine, { weight: 400, opacity: 0.78 })
+    sp.position.copy(pos)
+    g.add(sp)
+  })
+
+  g.userData = { labels: LABELS.length + FINE.length }
   return g
 }
