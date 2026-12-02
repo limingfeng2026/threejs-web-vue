@@ -140,10 +140,6 @@ let ascentVel = 0 // 当前上升速度（单位/s），分离件继承它才有
 const boosterGroups = []
 const originals = new Map() // obj -> { pos, rot }
 let boosterFlames = []
-const prevCamTarget = new THREE.Vector3(0, 6.3, 0)
-let camPitch = 0.038 // 初始视角几乎平视，随高度变陡
-let userHoldUntil = 0 // 用户正在拖动/滚轮时暂停自动跟随，别抢鼠标
-let userDragging = false
 
 // 所有自带补间都用时间函数自己算，不引外部 tween 库：
 // 之前挂在 SceneView 的 TWEEN 调度上和页面里的 TWEEN 实例不是同一条更新链，
@@ -386,8 +382,8 @@ function seekTo(t) {
   ascentVel = (altAt(t + 0.4) - altAt(t)) / 0.4
 
   const alt = altAt(t)
-  rocket.position.y = ROCKET_Y0 + alt
-  rocket.rotation.set(0, 0, 0)
+  rocket.position.set(driftX(t), ROCKET_Y0 + alt, 0)
+  rocket.rotation.set(0, 0, -pathTilt(alt))
   rocket.visible = true
   if (sky) sky.material.uniforms.uSpace.value = clamp01((alt - 8) / 120)
 
@@ -430,6 +426,8 @@ function seekTo(t) {
   clockText.value = fmtClock(t)
   altText.value = alt.toFixed(1)
   progress.value = progressAtTime(t)
+  rebuildTrail(t)
+  if (payload) pushTrail(payload.position.x, payload.position.y, payload.position.z)
 }
 
 // —— 指针拖动（window 级监听，指针拖出进度条也不会断）——
@@ -443,6 +441,105 @@ const posToProgress = (clientX) => {
   const r = el.getBoundingClientRect()
   if (!r.width) return 0
   return clamp01((clientX - r.left) / r.width)
+}
+
+// ==================== 飞行轨迹 + 跟随相机 ====================
+const followMode = ref(false)
+const TRAIL_MAX = 4000
+let trailLine = null
+let trailDots = null
+let trailGeo = null
+let trailPos = null
+let trailCount = 0
+const lastTrailPt = new THREE.Vector3()
+
+/** 轨迹点用的软圆点贴图，避免默认方块点 */
+function makeTrailDot() {
+  const c = document.createElement('canvas')
+  c.width = c.height = 64
+  const ctx = c.getContext('2d')
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32)
+  g.addColorStop(0, 'rgba(255,255,255,1)')
+  g.addColorStop(0.3, 'rgba(214,236,255,0.9)')
+  g.addColorStop(0.65, 'rgba(140,190,255,0.35)')
+  g.addColorStop(1, 'rgba(90,140,255,0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, 64, 64)
+  const tex = new THREE.CanvasTexture(c)
+  tex.needsUpdate = true
+  return tex
+}
+
+function buildTrail() {
+  trailPos = new Float32Array(TRAIL_MAX * 3)
+  trailGeo = new THREE.BufferGeometry()
+  trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3))
+  trailGeo.setDrawRange(0, 0)
+
+  trailLine = new THREE.Line(
+    trailGeo,
+    new THREE.LineBasicMaterial({
+      color: 0xcfe9ff,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  )
+  trailDots = new THREE.Points(
+    trailGeo,
+    new THREE.PointsMaterial({
+      color: 0xeaf6ff,
+      size: 2.6, // 固定像素大小，拉远也看得见这串点
+      sizeAttenuation: false,
+      map: makeTrailDot(),
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  )
+  trailLine.frustumCulled = false
+  trailDots.frustumCulled = false
+  trailLine.renderOrder = 3
+  trailDots.renderOrder = 4
+  scene.add(trailLine, trailDots)
+  trailCount = 0
+}
+
+function clearTrail() {
+  trailCount = 0
+  if (trailGeo) trailGeo.setDrawRange(0, 0)
+}
+
+function pushTrail(x, y, z) {
+  if (!trailGeo || trailCount >= TRAIL_MAX) return
+  const i = trailCount * 3
+  trailPos[i] = x
+  trailPos[i + 1] = y
+  trailPos[i + 2] = z
+  trailCount++
+  trailGeo.setDrawRange(0, trailCount)
+  trailGeo.attributes.position.needsUpdate = true
+  lastTrailPt.set(x, y, z)
+}
+
+/** 真实弹道有重力转向：横向位移随高度累积，箭体跟着压低机头，轨迹才是一条能看见的斜线 */
+const pathX = (a) => (0.3 * a * a) / (a + 30)
+const driftX = (t) => pathX(altAt(t))
+const pathTilt = (a) => Math.atan2(pathX(a + 0.05) - pathX(a), 0.05)
+
+/** 按真实高度曲线把 0~t 的路径整段补出来，跳段之后轨迹也不会断 */
+function rebuildTrail(t) {
+  clearTrail()
+  lastTrailPt.set(0, ROCKET_Y0, 0)
+  for (let tt = 0; tt <= t; tt += 2) pushTrail(driftX(tt), ROCKET_Y0 + altAt(tt), 0)
+  pushTrail(driftX(t), ROCKET_Y0 + altAt(t), 0)
+}
+
+const toggleFollow = () => {
+  followMode.value = !followMode.value
+  if (controls) controls.enabled = !followMode.value
 }
 
 const stageNameAt = (t) =>
@@ -530,9 +627,7 @@ function resetAll() {
   liftStart = -1
   flying = false
   ascentVel = 0
-  camPitch = 0.038
-  userDragging = false
-  userHoldUntil = 0
+  clearTrail()
   clockText.value = 'T+ 00:00.0'
   altText.value = '0.0'
   stageText.value = '待发射'
@@ -595,12 +690,11 @@ onMounted(() => {
       dampingFactor: 0.075,
       // 鼠标不设限：缩放范围开到几乎无限、上下俯仰全放开、平移不做盒子约束
       minDistance: 0.2,
-      maxDistance: 6000,
+      maxDistance: 60000,
       minPolarAngle: 0.001,
       maxPolarAngle: Math.PI - 0.001,
       enablePan: true,
-      zoomSpeed: 1.2,
-      panLimit: { enabled: false }
+      zoomSpeed: 1.2
     },
     postProcessing: {
       enabled: true,
@@ -636,6 +730,7 @@ onMounted(() => {
   rocket = createRocketModel()
   rocket.position.y = ROCKET_Y0
   scene.add(rocket)
+  buildTrail()
 
   flame = rocket.userData.flame
   boosterFlames = rocket.userData.boosterFlames || []
@@ -663,22 +758,6 @@ onMounted(() => {
   controls.rotateSpeed = 0.55
   controls.zoomSpeed = 1.2
   controls.update()
-
-  // 用户一动手就暂停镜头自动跟随，松手/停滚轮后 2 秒再交还给跟随逻辑
-  controls.addEventListener('start', () => {
-    userDragging = true
-  })
-  controls.addEventListener('end', () => {
-    userDragging = false
-    userHoldUntil = elapsed + 2
-  })
-  container.value.addEventListener(
-    'wheel',
-    () => {
-      userHoldUntil = elapsed + 1.5
-    },
-    { passive: true }
-  )
 
   // ==================== 每帧推进 ====================
   sceneView.animateCallback = (dt) => {
@@ -708,7 +787,9 @@ onMounted(() => {
         const alt = altAt(t)
         // 竖直速度用差分取，分离件继承它才有真实惯性
         ascentVel = (altAt(t + 0.4) - alt) / 0.4
-        rocket.position.y = ROCKET_Y0 + alt
+        rocket.position.set(driftX(t), ROCKET_Y0 + alt, 0)
+        // 机头压向飞行方向，姿态和轨迹对得上
+        rocket.rotation.z = -pathTilt(alt)
         shakeAmp = Math.max(0.05, 0.6 * Math.exp(-t * 0.35))
 
         // 真空段尾焰膨胀：越高越发散，但不改焰尾颜色
@@ -772,6 +853,17 @@ onMounted(() => {
         if (sepAt >= 0 && elapsed - sepAt > 8.2) stageText.value = '在轨飞行 · 太阳翼展开'
       }
 
+      // 轨迹：飞行段按位移补点，入轨后继续画轨道弧
+      if (payload) {
+        if (lastTrailPt.distanceToSquared(payload.position) > 900) {
+          pushTrail(payload.position.x, payload.position.y, payload.position.z)
+        }
+      } else if (flying && rocket) {
+        if (lastTrailPt.distanceToSquared(rocket.position) > 9) {
+          pushTrail(rocket.position.x, rocket.position.y, rocket.position.z)
+        }
+      }
+
       // 地球自转（加速演示，否则真实 15°/h 肉眼看不出来）
       if (earthBody) earthBody.rotation.y += step * EARTH_SPIN
 
@@ -824,6 +916,7 @@ onMounted(() => {
         let done = true
         const lerpK = Math.min(1, step * 6)
         rocket.position.y += (ROCKET_Y0 - rocket.position.y) * lerpK
+        rocket.position.x += (0 - rocket.position.x) * lerpK
         rocket.rotation.x *= 0.9
         rocket.rotation.z *= 0.9
         if (Math.abs(rocket.position.y - ROCKET_Y0) > 0.02) done = false
@@ -862,27 +955,28 @@ onMounted(() => {
         return
       }
 
-      // 相机跟随：不往远处推，半径锁在贴近箭体/卫星的区间，主体始终清楚
-      if (!resetting && controls && !userDragging && elapsed >= userHoldUntil) {
-        const off = camera.position.clone().sub(controls.target)
-        // 入轨后贴到卫星跟前，太阳翼展开看得清；飞行段锁在 12–34
-        const near = payload ? 5 : 12
-        const far = payload ? 16 : 34
-        const R = Math.min(far, Math.max(near, off.length()))
-        const yaw = new THREE.Vector3(off.x, 0, off.z)
-        if (yaw.lengthSq() < 1e-6) yaw.set(0.605, 0, 0.796)
-        yaw.normalize()
+      // 相机：没有"自动拉回原角度"那套了。普通模式相机跟着主体平移、角度和距离全归用户；
+      // 跟随模式锁死第三人称机位并禁用控制器，直到再按一次跟随。
+      if (!resetting && controls && rocket) {
+        const focus = payload
+          ? payload.position.clone()
+          : new THREE.Vector3(rocket.position.x, rocket.position.y + 7.25, 0)
 
-        // 轻微俯角：起飞时几乎平视，入轨后略低头看地球
-        const pitch = payload ? 0.2 : 0.06
-        if (payload) controls.target.copy(payload.position)
-        else controls.target.set(0, rocket.position.y + 7.25, 0)
-
-        camera.position.copy(controls.target)
-          .addScaledVector(yaw, Math.cos(pitch) * R)
-          .add(new THREE.Vector3(0, Math.sin(pitch) * R, 0))
-        prevCamTarget.copy(controls.target)
-        controls.update()
+        if (followMode.value) {
+          controls.target.copy(focus)
+          // 第三人称：侧后方拉开 20+，让箭体和尾焰都在画面里，不至于糊一嘴粒子
+          const back = payload ? 14 : 16
+          const side = payload ? 8 : 16
+          camera.position.set(focus.x + side, focus.y - back, focus.z + (payload ? 10 : 22))
+          camera.lookAt(focus)
+          controls.update()
+        } else {
+          // 只做平移跟随：主体升到哪，镜头整体跟着平移同样距离，方位角/距离保持用户当下选的
+          const delta = focus.sub(controls.target)
+          camera.position.add(delta)
+          controls.target.add(delta)
+          controls.update()
+        }
       }
 
       if (sky) sky.position.copy(camera.position)
@@ -942,6 +1036,9 @@ onUnmounted(() => {
 
     <div class="timeline">
       <div class="tl-tools">
+        <button class="ctrl-btn ghost" :class="{ active: followMode }" @click="toggleFollow">
+          {{ followMode ? '跟随中' : '跟随' }}
+        </button>
         <button class="ctrl-btn ghost" @click="resetAll">复位</button>
         <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? '🔇 静音' : '🔊 音效' }}</button>
       </div>
@@ -1246,6 +1343,13 @@ onUnmounted(() => {
     border: 1px solid rgba(120, 170, 255, 0.24);
     cursor: pointer;
     transition: all 0.18s ease;
+
+    &.active {
+      color: #eaf4ff;
+      border-color: rgba(150, 205, 255, 0.85);
+      background: rgba(58, 110, 180, 0.85);
+      box-shadow: 0 0 12px rgba(110, 180, 255, 0.45);
+    }
 
     &:hover:not(:disabled) {
       color: #fff;
