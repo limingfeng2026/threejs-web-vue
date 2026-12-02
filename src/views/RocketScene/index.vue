@@ -23,7 +23,7 @@ let earthHalo = null
 
 let ROCKET_Y0 = 0.19
 let ROCKET_S = 1 // 模型（按 11.8 单位高建）→ 真实 58 m 的缩放比
-let CAM_START = { x: 17.5, y: 8.6, z: 23 }
+let CAM_START = { x: 0, y: 2900, z: 6400 } // 自由/默认：站在地球外侧看这一侧球面，准星压地心
 // 准星高度：取箭体中下部（原来 7.25 过半，整箭在画面里偏下，喷口和尾焰被底部面板吃掉）
 const FOCUS_Y_K = 5.2
 // 尾焰挂点：抬到一级尾段裙（0.58），不然点火时整根焰都埋在台面圆孔下，俯视根本看不见
@@ -41,6 +41,13 @@ const LOCAL_CAP = 0.0039 // 发射场局部地表 ≈ 半径 25 km 的一小块�
 const ROCKET_H = 11.8
 const LIFT_ACC = 0.02 // 兼容旧口径，实际高度走真实时序表
 const GRAVITY = 0.06 // 分离件朝地心的重力加速度（略夸张，让掉落后段看得见）
+
+// ==================== 发射场经纬度（酒泉卫星发射中心 · 东风航天城 921 工位） ====================
+// 经纬度写进 SceneView 的 geo 配置，场景原点就代表这个点；worldScale 0.001 让 1 米 = 0.001 世界单位，
+// 正好和"1 单位 = 1 km"的尺度对上，发射场/地球/弹道共用同一个地理基准。
+const LAUNCH_LNG = 100.2954
+const LAUNCH_LAT = 40.9606
+const GEO_WORLD_SCALE = 0.001
 
 // ==================== 真实时序（长征二号F / 神舟，公开资料近似值） ====================
 const T_TOWER = 128 // 逃逸塔分离
@@ -497,6 +504,9 @@ const posToProgress = (clientX) => {
 
 // ==================== 飞行轨迹 + 跟随相机 ====================
 const followMode = ref(false)
+const overviewMode = ref(false)
+// 全景机位：高到能看见地球弧面，又能把发射场和整条 200 km 弹道一起收进画面
+const OVERVIEW_CAM = { x: 0, y: 4600, z: 9800 } // 全景再退一档，整个地球进画面
 const TRAIL_MAX = 4000
 let trailLine = null
 let trailDots = null
@@ -589,23 +599,42 @@ function rebuildTrail(t) {
   pushTrail(driftX(t), ROCKET_Y0 + visAlt(altAt(t)), 0)
 }
 
-/** 机位钉死在原地，只把准星交给火箭：相机自己不飞，靠转头目送 */
-function aimAtRocket() {
-  if (!controls || !rocket) return
-  const focus = payload
-    ? payload.position.clone()
-    : new THREE.Vector3(rocket.position.x, rocket.position.y + FOCUS_Y_K * ROCKET_S, 0)
-  controls.target.copy(focus)
+/** 准星锁地心：自由模式下镜头就是绕地球这一个点转，不再追着火箭跑 */
+function aimAtEarth() {
+  if (!controls || !camera) return
+  controls.target.copy(EARTH_CENTER)
   camera.lookAt(controls.target)
   controls.update()
 }
 
+/** 跟随相机的注视点：火箭阶段取箭体中下部，入轨后取卫星 */
+function followFocus() {
+  return payload
+    ? payload.position.clone()
+    : new THREE.Vector3(rocket.position.x, rocket.position.y + FOCUS_Y_K * ROCKET_S, 0)
+}
+
 const toggleFollow = () => {
   followMode.value = !followMode.value
+  if (followMode.value) overviewMode.value = false
   if (controls) {
     controls.enabled = !followMode.value
-    // 退出跟随：机位就停在当前这儿不再动，准星继续跟着火箭飞走
-    if (!followMode.value) aimAtRocket()
+    // 退出跟随：机位就停在当前这儿不再动，准星交回地心
+    if (!followMode.value) aimAtEarth()
+  }
+}
+
+/** 全景：一键升到高空俯瞰发射场 + 弹道，准星压到地心，控制器交还用户自己转 */
+const toggleOverview = () => {
+  overviewMode.value = !overviewMode.value
+  if (overviewMode.value) {
+    followMode.value = false
+    if (controls) controls.enabled = true
+    camera.position.set(OVERVIEW_CAM.x, OVERVIEW_CAM.y, OVERVIEW_CAM.z)
+    aimAtEarth()
+  } else {
+    camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
+    aimAtEarth()
   }
 }
 
@@ -717,7 +746,7 @@ function resetAll() {
   resetting = true
   // 机位也一并回家，省得用户哭诉"复位只复位了火箭"
   if (camera) camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
-  if (controls) aimAtRocket()
+  if (controls) aimAtEarth()
 
   // 尾焰回到一级底部
   if (flame && rocket) {
@@ -734,6 +763,8 @@ onMounted(() => {
   sceneView = new SceneView(container.value, {
     mode: '',
     bgColor: 0x070a12,
+    // 地理投影：投影中心 = 酒泉卫星发射中心，场景原点就落在这个经纬度上
+    geo: { center: [LAUNCH_LNG, LAUNCH_LAT], worldScale: GEO_WORLD_SCALE },
     environment: false,
     shadowMapEnabled: true,
     floor: { enabled: false },
@@ -764,7 +795,7 @@ onMounted(() => {
       dampingFactor: 0.075,
       // 鼠标不设限：缩放范围开到几乎无限、上下俯仰全放开、平移不做盒子约束
       minDistance: 0.2,
-      maxDistance: 60000,
+      maxDistance: 80000,
       minPolarAngle: 0.001,
       maxPolarAngle: Math.PI - 0.001,
       enablePan: true,
@@ -806,14 +837,19 @@ onMounted(() => {
   rocket = createRocketModel()
   ROCKET_S = ROCKET_H / (rocket.userData.totalHeight || 11.8)
   ROCKET_Y0 = 0.19 * ROCKET_S
-  CAM_START = { x: 17.5 * ROCKET_S, y: 8.6 * ROCKET_S, z: 23 * ROCKET_S }
+  CAM_START = { x: 0, y: 2900, z: 6400 }
+  // 发射场位置走 SceneView 的地理投影：传入酒泉经纬度，结果就是相对 geo.center 的场景坐标。
+  // 现在 geo.center 就取发射场的经纬度，所以结果是 (0,0,0)；换了投影中心发射场会跟着挪，不用改代码。
+  const launchBase = sceneView.projectToScene(LAUNCH_LNG, LAUNCH_LAT, 0)
   rocket.scale.setScalar(ROCKET_S)
-  rocket.position.y = ROCKET_Y0
+  rocket.position.set(launchBase.x, launchBase.y + ROCKET_Y0, launchBase.z)
   scene.add(rocket)
   pad.scale.setScalar(ROCKET_S)
+  pad.position.copy(launchBase)
   scene.add(pad)
   groundJet = pad.userData.groundJet || null
   apronG.scale.setScalar(ROCKET_S)
+  apronG.position.copy(launchBase)
   scene.add(apronG)
   buildTrail()
 
@@ -844,8 +880,8 @@ onMounted(() => {
   controls.enablePan = false
   // 准星一直在火箭身上，距离按"离火箭"算：最近贴到箭体表面，最远拉到 2000 看整条轨迹
   controls.minDistance = 0.6
-  controls.maxDistance = 2000
-  aimAtRocket()
+  controls.maxDistance = 16000 // 准星在地心，最远得能退到看整颗地球
+  aimAtEarth()
 
   // ==================== 每帧推进 ====================
   sceneView.animateCallback = (dt) => {
@@ -1063,33 +1099,33 @@ onMounted(() => {
         return
       }
 
-      // 相机：没有"自动拉回原角度"那套了。普通模式相机跟着主体平移、角度和距离全归用户；
-      // 跟随模式锁死第三人称机位并禁用控制器，直到再按一次跟随。
+      // 相机三态：跟随（机位站到箭顶往下俯视）/ 全景（高空俯瞰发射场，准星地心）/
+      // 自由（机位不动，准星锁地心，用户自己绕着地心转）
       if (!resetting && controls && rocket) {
         if (followMode.value) {
-          // 跟随：target 盯住火箭（入轨后盯卫星），第三人称贴上去，控制器此刻是关的
-          const focus = payload
-            ? payload.position.clone()
-            : new THREE.Vector3(rocket.position.x, rocket.position.y + FOCUS_Y_K * ROCKET_S, 0)
-          const back = (payload ? 14 : 16) * ROCKET_S
-          const side = (payload ? 8 : 16) * ROCKET_S
-          const up = (payload ? 10 : 22) * ROCKET_S
+          const H = ROCKET_H * ROCKET_S
+          const focus = followFocus()
           controls.target.copy(focus)
-          // 第三人称：机位在后上方，别埋进地里（focus 也会很低，机位 y 兜个底）
-          camera.position.set(
-            focus.x + side * 0.55,
-            Math.max(focus.y + up * 0.22, 1.6 * ROCKET_S),
-            focus.z + back * 1.25,
-          )
+          if (payload) {
+            // 入轨后盯卫星：机位退到卫星后上方
+            camera.position.set(focus.x + 8 * ROCKET_S, Math.max(focus.y + 10 * ROCKET_S, 1.6 * ROCKET_S), focus.z + 14 * ROCKET_S)
+          } else {
+            // 火箭阶段：机位站到箭顶上方再退一段，镜头朝下俯视整支箭 + 平台 + 塔
+            camera.position.set(
+              rocket.position.x + H * 0.36,
+              rocket.position.y + H * 2.25,
+              Math.max(rocket.position.z + H * 1.6, 1.6 * ROCKET_S),
+            )
+          }
           camera.lookAt(focus)
           controls.update()
+        } else if (overviewMode.value) {
+          // 全景：高空机位不看火箭，只看地球这一个球，弹道和发射场都在球面上
+          controls.target.copy(EARTH_CENTER)
+          controls.update()
         } else {
-          // 不跟随：机位钉死原地不动（用户自己拖到哪儿就停在哪儿），但 target 仍旧盯住火箭，
-          // 于是火箭越升越高、镜头就原地抬头目送它飞出画面
-          const focus = payload
-            ? payload.position.clone()
-            : new THREE.Vector3(rocket.position.x, rocket.position.y + FOCUS_Y_K * ROCKET_S, 0)
-          controls.target.copy(focus)
+          // 自由：机位钉死原地，准星压到地球中心
+          controls.target.copy(EARTH_CENTER)
           controls.update()
         }
 
@@ -1157,6 +1193,9 @@ onUnmounted(() => {
       <div class="tl-tools">
         <button class="ctrl-btn ghost" :class="{ active: followMode }" @click="toggleFollow">
           {{ followMode ? '跟随中' : '跟随' }}
+        </button>
+        <button class="ctrl-btn ghost" :class="{ active: overviewMode }" @click="toggleOverview">
+          {{ overviewMode ? '全景中' : '全景' }}
         </button>
         <button
           class="ctrl-btn ghost"
