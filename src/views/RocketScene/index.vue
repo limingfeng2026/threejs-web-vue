@@ -17,6 +17,8 @@ let flame = null
 let sky = null
 let stars = null
 let earthBody = null
+let earthAtmo = null
+let earthHalo = null
 
 const ROCKET_Y0 = -0.95
 const VIEW_TARGET = new THREE.Vector3(0, 6.3, 0)
@@ -537,9 +539,24 @@ function rebuildTrail(t) {
   pushTrail(driftX(t), ROCKET_Y0 + altAt(t), 0)
 }
 
+/** 机位钉死在原地，只把准星交给火箭：相机自己不飞，靠转头目送 */
+function aimAtRocket() {
+  if (!controls || !rocket) return
+  const focus = payload
+    ? payload.position.clone()
+    : new THREE.Vector3(rocket.position.x, rocket.position.y + 7.25, 0)
+  controls.target.copy(focus)
+  camera.lookAt(controls.target)
+  controls.update()
+}
+
 const toggleFollow = () => {
   followMode.value = !followMode.value
-  if (controls) controls.enabled = !followMode.value
+  if (controls) {
+    controls.enabled = !followMode.value
+    // 退出跟随：机位就停在当前这儿不再动，准星继续跟着火箭飞走
+    if (!followMode.value) aimAtRocket()
+  }
 }
 
 const stageNameAt = (t) =>
@@ -644,6 +661,9 @@ function resetAll() {
   if (rocket) rocket.visible = true
   if (sky) sky.material.uniforms.uSpace.value = 0
   resetting = true
+  // 机位也一并回家，省得用户哭诉"复位只复位了火箭"
+  if (camera) camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
+  if (controls) aimAtRocket()
 
   // 尾焰回到一级底部
   if (flame && rocket) {
@@ -714,6 +734,8 @@ onMounted(() => {
   scene.add(sky, stars)
   const earth = createEarth(EARTH_R)
   earthBody = earth.getObjectByName('earthBody')
+  earthAtmo = earth.getObjectByName('earthAtmosphere')
+  earthHalo = earth.getObjectByName('earthHalo')
   scene.add(earth)
   scene.add(createLocalGround(EARTH_R, LOCAL_CAP))
   scene.add(buildApron())
@@ -754,10 +776,13 @@ onMounted(() => {
   camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
   camera.updateProjectionMatrix()
 
-  controls.target.copy(VIEW_TARGET)
   controls.rotateSpeed = 0.55
   controls.zoomSpeed = 1.2
-  controls.update()
+  controls.enablePan = false
+  // 准星一直在火箭身上，所以距离按"离火箭"算
+  controls.minDistance = 6
+  controls.maxDistance = 600
+  aimAtRocket()
 
   // ==================== 每帧推进 ====================
   sceneView.animateCallback = (dt) => {
@@ -958,25 +983,30 @@ onMounted(() => {
       // 相机：没有"自动拉回原角度"那套了。普通模式相机跟着主体平移、角度和距离全归用户；
       // 跟随模式锁死第三人称机位并禁用控制器，直到再按一次跟随。
       if (!resetting && controls && rocket) {
-        const focus = payload
-          ? payload.position.clone()
-          : new THREE.Vector3(rocket.position.x, rocket.position.y + 7.25, 0)
-
         if (followMode.value) {
-          controls.target.copy(focus)
-          // 第三人称：侧后方拉开 20+，让箭体和尾焰都在画面里，不至于糊一嘴粒子
+          // 跟随：target 盯住火箭（入轨后盯卫星），第三人称贴上去，控制器此刻是关的
+          const focus = payload
+            ? payload.position.clone()
+            : new THREE.Vector3(rocket.position.x, rocket.position.y + 7.25, 0)
           const back = payload ? 14 : 16
           const side = payload ? 8 : 16
+          controls.target.copy(focus)
           camera.position.set(focus.x + side, focus.y - back, focus.z + (payload ? 10 : 22))
           camera.lookAt(focus)
           controls.update()
         } else {
-          // 只做平移跟随：主体升到哪，镜头整体跟着平移同样距离，方位角/距离保持用户当下选的
-          const delta = focus.sub(controls.target)
-          camera.position.add(delta)
-          controls.target.add(delta)
+          // 不跟随：机位钉死原地不动（用户自己拖到哪儿就停在哪儿），但 target 仍旧盯住火箭，
+          // 于是火箭越升越高、镜头就原地抬头目送它飞出画面
+          const focus = payload
+            ? payload.position.clone()
+            : new THREE.Vector3(rocket.position.x, rocket.position.y + 7.25, 0)
+          controls.target.copy(focus)
           controls.update()
         }
+
+        // 天空色按"相机自身高度"算，镜头被拉得很高时天才该发黑
+        const camAlt = camera.position.distanceTo(EARTH_CENTER) - EARTH_R
+        if (sky) sky.material.uniforms.uSpace.value = clamp01((camAlt - 8) / 120)
       }
 
       if (sky) sky.position.copy(camera.position)
@@ -1021,7 +1051,7 @@ onUnmounted(() => {
         <li>入轨：船箭分离后太阳翼展开，沿 202 km 近地圆轨道飞行；地球按 60 倍速自转演示</li>
         <li>地球：1:1 真实尺度（半径 6371 km）、大气层真实厚度 100 km，球缘带散射辉光</li>
         <li>分离件：脱离箭体后继承上升速度，再受地心重力逐渐掉回地面</li>
-        <li>相机：固定贴近火箭的机位，不随高度往后退</li>
+        <li>相机：默认机位钉在发射场自己不动，准星跟着火箭抬头目送；按「跟随」切第三人称尾随</li>
         <li>音效：Web Audio 现场合成，低频轰鸣 + 噪声咆哮 + 点火爆响，随推力变化</li>
       </ul>
     </aside>
@@ -1068,7 +1098,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div class="hint">左键旋转 · 右键平移 · 滚轮缩放</div>
+    <div class="hint">左键绕火箭旋转 · 滚轮缩放 · 机位自己不跟，只有准星跟 · 跟随模式下锁定机位</div>
 
     <div v-if="errText" class="err-bar">{{ errText }}</div>
   </div>
@@ -1198,10 +1228,10 @@ onUnmounted(() => {
     bottom: 22px;
     transform: translateX(-50%);
     display: flex;
-    align-items: flex-end;
-    gap: 12px;
+    flex-direction: column;
+    gap: 8px;
     width: min(820px, calc(100% - 40px));
-    padding: 10px 16px 18px;
+    padding: 10px 16px 16px;
     border-radius: 12px;
     background: rgba(10, 16, 28, 0.68);
     border: 1px solid rgba(120, 170, 255, 0.18);
@@ -1211,14 +1241,14 @@ onUnmounted(() => {
 
   .tl-tools {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    align-items: center;
     gap: 6px;
     flex: 0 0 auto;
-    padding-bottom: 2px;
 
     .ctrl-btn {
       height: 26px;
-      padding: 0 10px;
+      padding: 0 12px;
       font-size: 11.5px;
       white-space: nowrap;
     }
