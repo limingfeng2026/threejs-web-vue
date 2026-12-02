@@ -1324,9 +1324,19 @@ onMounted(() => {
       if (stars) stars.material.uniforms.uTime.value = elapsed
       // 中国国界流光：只在全景档跑（不可见时也照样推进时间，切过去就是接上状态）
       if (chinaOutline) chinaOutline.userData.tick(elapsed)
-      // 云层漂移：本地 y 轴就是地球自转轴，绕它慢慢转，云系会缓缓往东挪。
-      // 云和地面本来不同步（真实大气也在走），所以这里不跟着地球贴图一起静止
-      if (earthClouds) earthClouds.rotation.y += step * 0.0022
+      // 云层漂移：两层反向差速绕本地 y 轴（地球自转轴）转，低层厚云慢、高层卷云快，
+      // 交错处出视差；uTime 另外驱动 uv 自漂和噪声扭曲，云边一直在缓慢"长"
+      if (earthClouds) {
+        const cl = earthClouds.children
+        if (cl[0]) {
+          cl[0].rotation.y += step * 0.0026
+          cl[0].material.uniforms.uTime.value = elapsed
+        }
+        if (cl[1]) {
+          cl[1].rotation.y -= step * 0.0011
+          cl[1].material.uniforms.uTime.value = elapsed
+        }
+      }
       // 外层辉光壳是 BackSide：相机一旦落进球内（近景发射场、起飞爬升段），
       // 它就会把整片天空糊成蓝色。所以只在相机跑出大气层以后才放它出来
       if (earthHalo) {
