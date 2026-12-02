@@ -268,6 +268,84 @@ function buildStage2() {
   return g
 }
 
+/** 神舟飞船三舱（自下而上）：服务舱 / 返回舱 / 轨道舱。
+ *  它们藏在整流罩里，等罩体两瓣甩开后才露出来 —— 分离的只是外面那层壳，船本身不动 */
+function buildSpacecraft() {
+  const g = new THREE.Group()
+  g.name = 'spacecraft'
+  g.userData.part = 'spacecraft'
+
+  const solarMat = mat(0x16385f, 0.34, { metalness: 0.45 })
+  // 三舱按真实配色拉开层次：服务舱银灰、返回舱白、轨道舱浅蓝灰 —— 罩壳一甩开，三段一眼数得出来
+  const svcMat = mat(0xb7bfcb, 0.5, { metalness: 0.35 })
+  const capsuleMat = mat(0xeef1f6, 0.55, { metalness: 0.1 })
+  const orbMat = mat(0x9aa5b3, 0.45, { metalness: 0.4 })
+  const seamMat = mat(0x2a3038, 0.6, { metalness: 0.3 })
+
+  // —— 服务舱（推进舱）：直筒 + 底端推力环 + 侧壁收拢的两片太阳翼 ——
+  const svcH = 0.56
+  const svcY0 = STAGE2_TOP + 0.02
+  const service = mesh(cyl(0.245, 0.245, svcH, 32), svcMat, 'svcModule', 'spacecraft')
+  service.position.y = svcY0 + svcH / 2
+  g.add(service)
+  const ring = mesh(cyl(0.25, 0.215, 0.06, 32), M.nozzle, 'svcRing', 'spacecraft')
+  ring.position.y = svcY0 + 0.03
+  g.add(ring)
+  for (const s of [-1, 1]) {
+    const wing = mesh(new THREE.BoxGeometry(0.028, 0.5, 0.11), solarMat, 'svcWing', 'spacecraft')
+    wing.position.set(s * (0.245 + 0.018), svcY0 + svcH * 0.5, 0)
+    g.add(wing)
+  }
+
+  // —— 返回舱：上窄下宽的锥台，真实神舟返回舱就是这个钟形，表面压一层深灰 ——
+  const capH = 0.44
+  const capY0 = svcY0 + svcH + 0.02
+  const capsule = mesh(cyl(0.16, 0.245, capH, 32), capsuleMat, 'returnCapsule', 'spacecraft')
+  capsule.position.y = capY0 + capH / 2
+  g.add(capsule)
+  // 服务舱↔返回舱之间的深色接缝环：把两段切开，别糊成一根白管子
+  const seam1 = mesh(cyl(0.249, 0.249, 0.024, 32), seamMat, 'seamSvcCap', 'spacecraft')
+  seam1.position.y = capY0 + 0.012
+  g.add(seam1)
+  // 返回舱顶部的密封环
+  const capLid = mesh(cyl(0.16, 0.135, 0.05, 28), M.whiteShade, 'capsuleLid', 'spacecraft')
+  capLid.position.y = capY0 + capH + 0.02
+  g.add(capLid)
+  // 舱体侧面贴国旗（参考图里就在返回舱这一段）
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.1), flagMat())
+  const fTheta = Math.PI * 0.35
+  flag.position.set(Math.sin(fTheta) * 0.214, capY0 + capH * 0.42, Math.cos(fTheta) * 0.214)
+  flag.rotation.y = fTheta
+  flag.userData.part = 'spacecraft'
+  g.add(flag)
+
+  // —— 轨道舱：圆柱 + 顶端对接机构 + 两侧收拢的太阳翼 ——
+  const orbH = 0.46
+  const orbY0 = capY0 + capH + 0.09
+  const orbital = mesh(cyl(0.165, 0.165, orbH, 32), orbMat, 'orbitalModule', 'spacecraft')
+  orbital.position.y = orbY0 + orbH / 2
+  g.add(orbital)
+  // 返回舱↔轨道舱接缝
+  const seam2 = mesh(cyl(0.168, 0.168, 0.022, 28), seamMat, 'seamCapOrb', 'spacecraft')
+  seam2.position.y = orbY0 - 0.037
+  g.add(seam2)
+  for (const s of [-1, 1]) {
+    const wing = mesh(new THREE.BoxGeometry(0.026, 0.4, 0.1), solarMat, 'orbWing', 'spacecraft')
+    wing.position.set(s * (0.165 + 0.016), orbY0 + orbH * 0.5, 0)
+    g.add(wing)
+  }
+  // 对接口：一圈短筒 + 一个环
+  const dock = mesh(cyl(0.085, 0.075, 0.11, 24), M.whiteShade, 'dockPort', 'spacecraft')
+  dock.position.y = orbY0 + orbH + 0.05
+  g.add(dock)
+  const dockRing = mesh(new THREE.TorusGeometry(0.072, 0.012, 10, 28), M.nozzle, 'dockRing', 'spacecraft')
+  dockRing.position.y = orbY0 + orbH + 0.09
+  dockRing.rotation.x = Math.PI / 2
+  g.add(dockRing)
+
+  return g
+}
+
 function buildFairing() {
   const g = new THREE.Group()
   g.name = 'fairing'
@@ -277,36 +355,62 @@ function buildFairing() {
   const barrelH = 1.35
   const noseH = FAIRING_TOP - STAGE2_TOP - barrelH
 
-  // 参考图：整流罩是一段直筒 + 一条很长的收口曲线，顶端接近尖头而不是钝头
-  const barrel = mesh(cyl(r, r, barrelH, 48), M.white, 'fairingBarrel', 'fairing')
-  barrel.position.y = STAGE2_TOP + barrelH / 2
-  g.add(barrel)
+  // 半片壳要看得见内壁（甩开那一下镜头能钻进罩里），所以给她双面材质
+  const shellMat = mat(C.white, 0.55, { side: THREE.DoubleSide })
 
+  // 收口曲线：一段直筒 + 很长的收口，顶端接近尖头
   const pts = []
   for (let i = 0; i <= 18; i++) {
     const t = i / 18
     const rr = r * Math.pow(Math.cos(t * Math.PI * 0.5), 0.85)
     pts.push(new THREE.Vector2(Math.max(0.02, rr), STAGE2_TOP + barrelH + t * noseH))
   }
-  const nose = mesh(new THREE.LatheGeometry(pts, 48), M.white, 'fairingNose', 'fairing')
-  g.add(nose)
 
-  // 罩体红条 + “神舟”红字 + 国旗（参考图里全在这个直筒段上）
-  // 薄片中心压在 r+半厚 上：写在 r*0.99 会整根埋进筒体，只剩一条边在深度上打架、开页就闪
-  for (const th of [Math.PI * 0.12, Math.PI * 0.38]) {
-    const st = mesh(new THREE.BoxGeometry(0.05, barrelH * 0.92, 0.02), M.red, 'fairingStripe', 'fairing')
-    st.position.set(Math.sin(th) * (r + 0.012), STAGE2_TOP + barrelH / 2, Math.cos(th) * (r + 0.012))
-    st.rotation.y = th
-    g.add(st)
-  }
-  stackChars(g, '神舟', { r: r * 0.995, yTop: STAGE2_TOP + barrelH * 0.72, size: 0.16, gap: 0.2, color: '#c1121f', part: 'fairing', thetas: [Math.PI * 0.75] })
+  // 两瓣罩：phiStart = 0 是前半（+z 那面），π 是后半。分离时各往前后甩
+  const halves = [
+    { name: 'fairingHalfA', phi0: 0 },
+    { name: 'fairingHalfB', phi0: Math.PI },
+  ]
+  halves.forEach(({ name, phi0 }, i) => {
+    const h = new THREE.Group()
+    h.name = name
+    h.userData.part = 'fairing'
 
-  // 分半接缝
-  for (const side of [-1, 1]) {
-    const seam = mesh(new THREE.BoxGeometry(0.012, barrelH, 0.014), M.whiteShade, 'fairingSeam', 'fairing')
-    seam.position.set(side * 0.004, STAGE2_TOP + barrelH / 2, side * (r + 0.01))
-    g.add(seam)
-  }
+    const barrel = mesh(
+      new THREE.CylinderGeometry(r, r, barrelH, 24, 1, true, phi0, Math.PI),
+      shellMat,
+      `fairingBarrel_${i}`,
+      'fairing',
+    )
+    barrel.position.y = STAGE2_TOP + barrelH / 2
+    h.add(barrel)
+
+    const nose = mesh(
+      new THREE.LatheGeometry(pts, 24, phi0, Math.PI),
+      shellMat,
+      `fairingNose_${i}`,
+      'fairing',
+    )
+    h.add(nose)
+
+    // 罩体红条 + “神舟”红字：压在半片中央，两瓣各一份
+    const a = phi0 + Math.PI / 2
+    const stripe = mesh(new THREE.BoxGeometry(0.05, barrelH * 0.92, 0.02), M.red, 'fairingStripe', 'fairing')
+    stripe.position.set(Math.sin(a) * (r + 0.012), STAGE2_TOP + barrelH / 2, Math.cos(a) * (r + 0.012))
+    stripe.rotation.y = a
+    h.add(stripe)
+    stackChars(h, '神舟', {
+      r: r * 0.995,
+      yTop: STAGE2_TOP + barrelH * 0.72,
+      size: 0.16,
+      gap: 0.2,
+      color: '#c1121f',
+      part: 'fairing',
+      thetas: [a],
+    })
+
+    g.add(h)
+  })
 
   return g
 }
@@ -1298,6 +1402,7 @@ export function createRocketModel() {
 
   root.add(buildStage1())
   root.add(buildStage2())
+  root.add(buildSpacecraft())
   root.add(buildFairing())
   root.add(buildEscapeTower())
   root.add(buildBoosters())
@@ -1312,6 +1417,9 @@ export function createRocketModel() {
     stage1: root.getObjectByName('stage1'),
     stage2: root.getObjectByName('stage2'),
     fairing: root.getObjectByName('fairing'),
+    fairingHalfA: root.getObjectByName('fairingHalfA'),
+    fairingHalfB: root.getObjectByName('fairingHalfB'),
+    spacecraft: root.getObjectByName('spacecraft'),
     escapeTower: root.getObjectByName('escapeTower'),
     boosters: root.getObjectByName('boosters'),
   }

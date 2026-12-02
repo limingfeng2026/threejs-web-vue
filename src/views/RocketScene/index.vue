@@ -434,7 +434,9 @@ function sepStage1(parts) {
 function sepFairing(parts) {
   if (phase.value === 'ready' || separated.fairing) return
   separated.fairing = true
-  launchPart(parts.fairing, [2.6, 1.1, 1.0], [0.2, 0.5, 0.6])
+  // 整流罩是两瓣对开：只甩开外面这层壳，里面的飞船三舱原样留着
+  launchPart(parts.fairingHalfA, [0.4, 1.0, 2.8], [0.28, 0.12, 0.5])
+  launchPart(parts.fairingHalfB, [-0.4, 1.05, -2.8], [-0.24, -0.12, -0.46])
 }
 
 function sepTower(parts) {
@@ -444,8 +446,15 @@ function sepTower(parts) {
 }
 
 /** 船箭分离：二级关机后放出卫星，转入近地轨道（先 202 km，随后自行变轨爬升） */
-function startOrbit(alt) {
+function startOrbit(alt, skipCam) {
   if (payload || !scene) return
+
+  // 先抛二级：二级带着余速往后退开、慢慢掉下去，画面里能看到"船走了、箭留在这儿"
+  const parts = rocket?.userData.parts
+  if (parts && parts.stage2 && !parts.stage2.userData.fly) {
+    launchPart(parts.stage2, [0, -2.2, -0.7], [0.16, 0, -0.22])
+  }
+
   payload = createSatellite()
   payload.position.copy(orbitPos(0, ORBIT_ALT_INIT))
   payload.scale.setScalar(0.55 * ROCKET_S)
@@ -458,6 +467,14 @@ function startOrbit(alt) {
   setFlamePower(0)
   audio.stop()
   stageText.value = `船箭分离 · 入轨 ${ORBIT_ALT_INIT} km（随后变轨爬升到 ${ORBIT_ALT_FINAL} km）`
+
+  // 入轨那一下别让镜头"嗖"地瞬移过去：沿用当前相对机位，从箭体旁边弧线飞到飞船旁边
+  if (!skipCam && !overviewMode.value && camera && controls && camTween == null) {
+    const off = camera.position.clone().sub(controls.target)
+    const to = payload.position.clone().add(off)
+    controls.target.copy(payload.position)
+    flyToCamera(to, camera.up.clone(), 1.5)
+  }
 }
 
 /** 把箭体所有分段挂回原位、显形（拖时间轴前先清场） */
@@ -527,10 +544,16 @@ function seekTo(t) {
   if (t >= T_TOWER) hideNode(parts.escapeTower, 'escapeTower')
   if (t >= T_BOOSTER) boosterGroups.forEach((b) => hideNode(b, 'boosters'))
   if (t >= T_STAGE1) hideNode(parts.stage1, 'stage1')
-  if (t >= T_FAIRING) hideNode(parts.fairing, 'fairing')
+  if (t >= T_FAIRING) {
+    hideNode(parts.fairingHalfA, 'fairing')
+    hideNode(parts.fairingHalfB, 'fairing')
+  }
 
   if (t >= T_SEP) {
-    startOrbit(alt)
+    // 拖到入轨段时镜头不能留在"箭体那一帧"的位置：先记住现在的相对机位，
+    // 等飞船就位后原样搬过去。不走进 startOrbit 的飞行动画（camera 已被用户拖过，硬飞会二次抖）
+    const prevOff = camera && controls ? camera.position.clone().sub(controls.target) : null
+    startOrbit(alt, true)
     orbitPhi = (t - T_SEP) * ORBIT_W * ORBIT_SPEEDUP
     if (payload) {
       // 跳到入轨：卫星落到对应轨道相位，太阳翼从头开始展开（8s 动画，看得见）
@@ -540,6 +563,17 @@ function seekTo(t) {
       payload.quaternion.setFromUnitVectors(UP, radial)
       payload.scale.setScalar(0.55 * ROCKET_S)
       payload.userData.deploy(0)
+
+      // 机位：方向沿用刚才的视角，距离收进到能看清飞船的范围（飞船只有 0.55 倍箭体大小）
+      if (prevOff && camera && controls && !overviewMode.value) {
+        camTween = null
+        const off = prevOff.clone()
+        if (off.length() > 13) off.setLength(13)
+        controls.target.copy(payload.position)
+        camera.position.copy(payload.position).add(off)
+        camera.lookAt(controls.target)
+        controls.update()
+      }
     }
   }
 
@@ -1249,7 +1283,7 @@ onMounted(() => {
   setFlamePower(0)
 
   const parts = rocket.userData.parts
-  ;['stage1', 'stage2', 'fairing', 'escapeTower'].forEach((k) => {
+  ;['stage1', 'stage2', 'fairingHalfA', 'fairingHalfB', 'spacecraft', 'escapeTower'].forEach((k) => {
     const o = parts[k]
     originals.set(o, { pos: o.position.clone(), rot: o.rotation.clone(), parent: o.parent })
   })
@@ -1511,21 +1545,26 @@ onMounted(() => {
           ovApply()
         } else {
           // 发射中心档：准星钉住该看的点 —— 没点火是发射台，点火后是火箭本身。
-          // OrbitControls 是按 "position - target" 算球坐标的，target 一动相机就被拖着平移：
-          //   · 未点火：把这段位移从相机位置上扣掉 → 机位原地不动，纯目送
-          //   · 点火后：位移不扣 → 相机整台跟着平移，等于一台跟拍摄像机，火箭始终钉在画面中心
+          // 机位一律按"注视点 + 相对偏移"显式摆回去，不指望 OrbitControls 自己搬相机：
+          //   · 未点火：偏移每帧重算，机位原地不动，纯目送
+          //   · 点火后：偏移被按住不动，整台相机跟着准星平移，等于一台跟拍摄像机
           const lifted = phase.value !== 'ready'
-          const prevTarget = controls.target.clone()
+          const off = camera.position.clone().sub(controls.target)
           if (lifted) {
-            // 指数阻尼追：准星不会跟着弹道一跳一跳，而是稳稳咬住箭体
-            const kFollow = 1 - Math.exp(-step * 6.5)
-            controls.target.lerp(aimPoint(), kFollow)
+            if (payload) {
+              // 入轨后飞船在轨道上拖着 144 单位/秒跑，阻尼追会永远差 20 多单位 → 船直接飘出画面。
+              // 这一段不追，准星死死钉在飞船上
+              controls.target.copy(followFocus())
+            } else {
+              // 上升段：指数阻尼追，准星不会跟着弹道一跳一跳，而是稳稳咬住箭体
+              const kFollow = 1 - Math.exp(-step * 6.5)
+              controls.target.lerp(aimPoint(), kFollow)
+            }
           } else {
             controls.target.copy(padCenter)
           }
-          const tDelta = controls.target.clone().sub(prevTarget)
           controls.update()
-          if (!lifted) camera.position.sub(tDelta)
+          camera.position.copy(controls.target).add(off)
           camera.lookAt(controls.target)
         }
 
