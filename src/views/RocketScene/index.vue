@@ -91,49 +91,26 @@ let orbitPhi = 0
 let sepAt = -1
 const UP = new THREE.Vector3(0, 1, 0)
 
-// ==================== 时间轴：节点分段 + 可拖动指针 ====================
-const MILESTONES = [
-  { t: 0, label: '起飞' },
-  { t: T_TOWER, label: '逃逸塔' },
-  { t: T_BOOSTER, label: '助推器' },
-  { t: T_STAGE1, label: '一级' },
-  { t: T_FAIRING, label: '整流罩' },
-  { t: T_SECO, label: '关机' },
-  { t: T_SEP, label: '入轨' },
+// ==================== 时间轴：真实时间等比 + 节点刻度 + 可拖动指针 ====================
+// 进度条严格按真实时间等比：位置 = t / T_SEP，所以拖到哪，T+ 就是真实的那一秒
+const MARKERS = [
+  { t: 0, label: '起飞', align: 'start' },
+  { t: T_TOWER, label: '逃逸塔', row: 1 },
+  { t: T_BOOSTER, label: '助推', row: 0 },
+  { t: T_STAGE1, label: '一级', row: 1 },
+  { t: T_FAIRING, label: '整流罩', row: 0 },
+  { t: T_SECO, label: '关机', row: 1, align: 'end' },
+  { t: T_SEP, label: '入轨', row: 0, align: 'end' },
 ]
 
-const SEGMENTS = [
-  { label: '点火起飞' },
-  { label: '逃逸塔分离' },
-  { label: '助推器分离' },
-  { label: '一级分离' },
-  { label: '整流罩 / 二级飞行' },
-  { label: '关机 · 船箭分离' },
-]
+const markerFrac = (t) => clamp01(t / T_SEP) * 100
 
-const N_SEG = SEGMENTS.length
 const trackRef = ref(null)
 const progress = ref(0) // 0~1，播放头 / 拖动指针位置
 const dragging = ref(false)
 
-const timeAtProgress = (p) => {
-  const x = clamp01(p) * N_SEG
-  const i = Math.min(N_SEG - 1, Math.floor(x))
-  const u = x - i
-  const a = MILESTONES[i].t
-  const b = MILESTONES[i + 1].t
-  return a + (b - a) * u
-}
-
-const progressAtTime = (t) => {
-  if (t <= 0) return 0
-  for (let i = 0; i < N_SEG; i++) {
-    const a = MILESTONES[i].t
-    const b = MILESTONES[i + 1].t
-    if (t <= b) return (i + (t - a) / (b - a || 1)) / N_SEG
-  }
-  return 1
-}
+const timeAtProgress = (p) => clamp01(p) * T_SEP
+const progressAtTime = (t) => clamp01(t / T_SEP)
 
 const fmtClock = (t) => {
   const m = Math.floor(t / 60)
@@ -156,6 +133,7 @@ let shakeAmp = 0
 let elapsed = 0
 let ignStart = -1
 let liftStart = -1
+let flying = false // 是否已经离架起飞（不能用 liftStart 的正负判断，跳到后段时它会算成负数）
 let resetting = false
 let ascentVel = 0 // 当前上升速度（单位/s），分离件继承它才有"一起往上飞再掉下来"的惯性
 
@@ -402,7 +380,8 @@ function seekTo(t) {
   resetting = false
 
   phase.value = t <= 0.05 ? 'ready' : 'flight'
-  liftStart = t <= 0.05 ? -1 : elapsed - t
+  flying = t > 0.05
+  liftStart = flying ? elapsed - t : -1
   ignStart = -1
   ascentVel = (altAt(t + 0.4) - altAt(t)) / 0.4
 
@@ -435,61 +414,109 @@ function seekTo(t) {
     startOrbit(alt)
     orbitPhi = (t - T_SEP) * ORBIT_W * ORBIT_SPEEDUP
     if (payload) {
-      // 跳到入轨后：太阳翼按"已经展开完"处理，卫星直接落在对应轨道相位
-      sepAt = elapsed - 8.5
+      // 跳到入轨：卫星落到对应轨道相位，太阳翼从头开始展开（8s 动画，看得见）
+      sepAt = elapsed
       const r = EARTH_R + ORBIT_ALT
       payload.position.set(Math.sin(orbitPhi) * r, -EARTH_R + Math.cos(orbitPhi) * r, 0)
       const radial = new THREE.Vector3(payload.position.x, payload.position.y + EARTH_R, 0).normalize()
       payload.quaternion.setFromUnitVectors(UP, radial)
-      payload.userData.deploy(1)
+      payload.scale.setScalar(0.55)
+      payload.userData.deploy(0)
     }
   }
 
-  stageText.value =
-    t >= T_SEP
-      ? '在轨飞行'
-      : t >= T_SECO
-        ? '二级关机'
-        : t >= T_FAIRING
-          ? '整流罩已分离 · 二级飞行'
-          : t >= T_STAGE1
-            ? '一级已分离 · 二级点火'
-            : t >= T_BOOSTER
-              ? '助推器已分离'
-              : t >= T_TOWER
-                ? '逃逸塔已分离'
-                : t > 0.05
-                  ? '一级飞行'
-                  : '待发射'
+  stageText.value = t >= T_SEP ? '船箭分离 · 太阳翼展开中' : stageNameAt(t)
 
   clockText.value = fmtClock(t)
   altText.value = alt.toFixed(1)
   progress.value = progressAtTime(t)
 }
 
-// —— 指针拖动 ——
+// —— 指针拖动（window 级监听，指针拖出进度条也不会断）——
+const dragTip = ref('')
+let dragPointerId = null
+let lastPreview = 0
+
 const posToProgress = (clientX) => {
-  const r = trackRef.value.getBoundingClientRect()
+  const el = trackRef.value
+  if (!el) return 0
+  const r = el.getBoundingClientRect()
+  if (!r.width) return 0
   return clamp01((clientX - r.left) / r.width)
 }
+
+const stageNameAt = (t) =>
+  t >= T_SEP
+    ? '在轨飞行'
+    : t >= T_SECO
+      ? '二级关机'
+      : t >= T_FAIRING
+        ? '整流罩分离后 · 二级飞行'
+        : t >= T_STAGE1
+          ? '一级分离后 · 二级点火'
+          : t >= T_BOOSTER
+            ? '助推器分离后'
+            : t >= T_TOWER
+              ? '逃逸塔分离后'
+              : t > 0.05
+                ? '一级飞行'
+                : '待发射'
+
+const previewAt = (p) => {
+  const t = timeAtProgress(p)
+  return { t, text: `${fmtClock(t)} · ${stageNameAt(t)}` }
+}
+
+const applySeek = (t) => {
+  try {
+    seekTo(t)
+  } catch (e) {
+    errText.value = '时间轴：' + (e && e.message ? e.message : String(e))
+    console.error(e)
+  }
+}
+
+
 
 const onDown = (e) => {
   if (!trackRef.value) return
   dragging.value = true
-  trackRef.value.setPointerCapture?.(e.pointerId)
-  progress.value = posToProgress(e.clientX)
+  dragPointerId = e.pointerId
+  const p = posToProgress(e.clientX)
+  progress.value = p
+  dragTip.value = previewAt(p).text
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onUp)
+  if (previewAt(p).t < T_SECO) applySeek(previewAt(p).t)
 }
 
 const onMove = (e) => {
-  if (!dragging.value) return
-  progress.value = posToProgress(e.clientX)
+  if (!dragging.value || e.pointerId !== dragPointerId) return
+  const p = posToProgress(e.clientX)
+  progress.value = p
+  const { t, text } = previewAt(p)
+  dragTip.value = text
+  // 拖动时即时预演（关机之后不动，避免每一帧重新造卫星）
+  const now = performance.now()
+  if (t < T_SECO && now - lastPreview > 70) {
+    lastPreview = now
+    applySeek(t)
+  }
 }
+
+const snapTime = (t, p) => (p > 0.99 ? T_SEP : t) // 拖到最右端一定进得了轨
 
 const onUp = (e) => {
   if (!dragging.value) return
+  if (e && e.pointerId != null && e.pointerId !== dragPointerId) return
   dragging.value = false
-  trackRef.value?.releasePointerCapture?.(e.pointerId)
-  seekTo(timeAtProgress(progress.value))
+  dragPointerId = null
+  window.removeEventListener('pointermove', onMove)
+  window.removeEventListener('pointerup', onUp)
+  window.removeEventListener('pointercancel', onUp)
+  applySeek(snapTime(timeAtProgress(progress.value), progress.value))
+  dragTip.value = ''
 }
 
 function resetAll() {
@@ -501,6 +528,7 @@ function resetAll() {
   shakeAmp = 0
   ignStart = -1
   liftStart = -1
+  flying = false
   ascentVel = 0
   camPitch = 0.038
   userDragging = false
@@ -669,12 +697,13 @@ onMounted(() => {
         shakeAmp = easeOutQuad(k) * 0.9
         if (k >= 1) {
           phase.value = 'flight'
+          flying = true
           liftStart = elapsed
         }
       }
 
       // 升空：按真实时序的高度-时间曲线走，不再用匀加速硬推
-      if (phase.value === 'flight' && liftStart >= 0) {
+      if (phase.value === 'flight' && flying) {
         const t = elapsed - liftStart
         const alt = altAt(t)
         // 竖直速度用差分取，分离件继承它才有真实惯性
@@ -749,7 +778,7 @@ onMounted(() => {
       // 起飞计时 + 真实高度读数：约 12Hz 刷新，不动 60fps 的渲染节奏
       if (elapsed - lastHudAt > 0.08) {
         lastHudAt = elapsed
-        const tFly = liftStart >= 0 ? Math.max(0, elapsed - liftStart) : 0
+        const tFly = flying ? Math.max(0, elapsed - liftStart) : 0
         clockText.value = fmtClock(tFly)
         altText.value = payload ? ORBIT_ALT.toFixed(1) : Math.max(0, rocket.position.y - ROCKET_Y0).toFixed(1)
         if (!dragging.value) progress.value = progressAtTime(tFly)
@@ -833,17 +862,19 @@ onMounted(() => {
         return
       }
 
-      // 相机跟随：不往远处推，半径锁在贴近火箭的区间，火箭始终清楚
+      // 相机跟随：不往远处推，半径锁在贴近箭体/卫星的区间，主体始终清楚
       if (!resetting && controls && !userDragging && elapsed >= userHoldUntil) {
-        // 用当前构图量出方位角，缩放距离夹在 12–34 之间（用户手滚也推不远）
         const off = camera.position.clone().sub(controls.target)
-        const R = Math.min(34, Math.max(12, off.length()))
+        // 入轨后贴到卫星跟前，太阳翼展开看得清；飞行段锁在 12–34
+        const near = payload ? 5 : 12
+        const far = payload ? 16 : 34
+        const R = Math.min(far, Math.max(near, off.length()))
         const yaw = new THREE.Vector3(off.x, 0, off.z)
         if (yaw.lengthSq() < 1e-6) yaw.set(0.605, 0, 0.796)
         yaw.normalize()
 
         // 轻微俯角：起飞时几乎平视，入轨后略低头看地球
-        const pitch = payload ? 0.18 : 0.06
+        const pitch = payload ? 0.2 : 0.06
         if (payload) controls.target.copy(payload.position)
         else controls.target.set(0, rocket.position.y + 7.25, 0)
 
@@ -910,23 +941,33 @@ onUnmounted(() => {
     </div>
 
     <div class="timeline">
-      <div class="tl-labels">
-        <span v-for="(s, i) in SEGMENTS" :key="i" class="tl-label">{{ s.label }}</span>
-      </div>
-      <div
-        ref="trackRef"
-        class="tl-track"
-        @pointerdown.stop="onDown"
-        @pointermove="onMove"
-        @pointerup="onUp"
-        @pointercancel="onUp"
-      >
-        <div class="tl-fill" :style="{ width: progress * 100 + '%' }"></div>
-        <div class="tl-pointer" :style="{ left: progress * 100 + '%' }"></div>
-      </div>
       <div class="tl-tools">
         <button class="ctrl-btn ghost" @click="resetAll">复位</button>
-        <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? '🔇 已静音' : '🔊 音效开' }}</button>
+        <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? '🔇 静音' : '🔊 音效' }}</button>
+      </div>
+      <div class="tl-main">
+        <div class="tl-labels">
+          <span
+            v-for="(m, i) in MARKERS"
+            :key="i"
+            class="tl-label"
+            :class="[m.row === 1 ? 'row1' : '', m.align || '']"
+            :style="{ left: markerFrac(m.t) + '%' }"
+            >{{ m.label }}</span
+          >
+        </div>
+        <div ref="trackRef" class="tl-track" @pointerdown.stop="onDown">
+          <span
+            v-for="(m, i) in MARKERS"
+            :key="'k' + i"
+            class="tl-tick"
+            :style="{ left: markerFrac(m.t) + '%' }"
+          ></span>
+          <div class="tl-fill" :style="{ width: progress * 100 + '%' }"></div>
+          <div class="tl-pointer" :style="{ left: progress * 100 + '%' }">
+            <span class="tl-tip" :class="{ show: dragging }">{{ dragTip || clockText }}</span>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -1059,8 +1100,11 @@ onUnmounted(() => {
     left: 50%;
     bottom: 22px;
     transform: translateX(-50%);
-    width: min(780px, calc(100% - 40px));
-    padding: 10px 16px 12px;
+    display: flex;
+    align-items: flex-end;
+    gap: 12px;
+    width: min(820px, calc(100% - 40px));
+    padding: 10px 16px 18px;
     border-radius: 12px;
     background: rgba(10, 16, 28, 0.68);
     border: 1px solid rgba(120, 170, 255, 0.18);
@@ -1068,48 +1112,81 @@ onUnmounted(() => {
     user-select: none;
   }
 
-  .tl-labels {
+  .tl-tools {
     display: flex;
-    margin-bottom: 7px;
+    flex-direction: column;
+    gap: 6px;
+    flex: 0 0 auto;
+    padding-bottom: 2px;
 
-    span {
-      flex: 1;
-      min-width: 0;
-      padding: 0 2px;
-      font-size: 10.5px;
-      color: #7d90ad;
-      text-align: center;
+    .ctrl-btn {
+      height: 26px;
+      padding: 0 10px;
+      font-size: 11.5px;
       white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      border-left: 1px solid rgba(120, 170, 255, 0.16);
+    }
+  }
 
-      &:first-child {
-        border-left: none;
-      }
+  .tl-main {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .tl-labels {
+    position: relative;
+    height: 30px;
+  }
+
+  .tl-label {
+    position: absolute;
+    top: 0;
+    font-size: 10px;
+    line-height: 14px;
+    color: #8ea3c4;
+    white-space: nowrap;
+    transform: translateX(-50%);
+    pointer-events: none;
+
+    &.row1 {
+      top: 15px;
+    }
+
+    &.start {
+      transform: none;
+    }
+
+    &.end {
+      transform: translateX(-100%);
     }
   }
 
   .tl-track {
     position: relative;
-    height: 7px;
-    margin: 0 0 15px;
-    border-radius: 4px;
+    height: 10px;
+    margin: 0 0 18px;
+    border-radius: 5px;
     cursor: pointer;
     touch-action: none;
-    background:
-      linear-gradient(90deg, rgba(120, 170, 255, 0.22) 0 1px, transparent 1px) 0 0 / calc(100% / 6) 100%,
-      rgba(38, 55, 86, 0.9);
+    background: rgba(38, 55, 86, 0.9);
 
-    // 视觉只有 7px，但上下各扩 10px 的命中区，好抓指针
+    // 视觉只有 10px，但上下各扩 14px 的命中区，三角指针也一并罩住
     &::after {
       content: '';
       position: absolute;
-      left: 0;
-      right: 0;
-      top: -10px;
-      bottom: -10px;
+      left: -4px;
+      right: -4px;
+      top: -14px;
+      bottom: -26px;
     }
+  }
+
+  .tl-tick {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    width: 1px;
+    background: rgba(150, 190, 255, 0.38);
+    pointer-events: none;
   }
 
   .tl-fill {
@@ -1117,7 +1194,7 @@ onUnmounted(() => {
     left: 0;
     top: 0;
     bottom: 0;
-    border-radius: 4px;
+    border-radius: 5px;
     background: linear-gradient(90deg, #ffcf7a, #6fb6ff);
     box-shadow: 0 0 12px rgba(120, 180, 255, 0.45);
     pointer-events: none;
@@ -1125,26 +1202,37 @@ onUnmounted(() => {
 
   .tl-pointer {
     position: absolute;
-    bottom: -12px;
+    bottom: -18px;
     width: 0;
     height: 0;
     transform: translateX(-50%);
-    border-left: 6px solid transparent;
-    border-right: 6px solid transparent;
-    border-bottom: 9px solid #a9d6ff;
-    filter: drop-shadow(0 0 6px rgba(120, 180, 255, 0.75));
+    border-left: 11px solid transparent;
+    border-right: 11px solid transparent;
+    border-bottom: 18px solid #bfe0ff;
+    filter: drop-shadow(0 0 7px rgba(130, 190, 255, 0.85));
     pointer-events: none;
-  }
 
-  .tl-tools {
-    display: flex;
-    justify-content: flex-end;
-    gap: 6px;
+    .tl-tip {
+      position: absolute;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      line-height: 15px;
+      color: #dbe9ff;
+      white-space: nowrap;
+      background: rgba(18, 30, 52, 0.92);
+      border: 1px solid rgba(130, 180, 255, 0.35);
+      opacity: 0;
+      transition: opacity 0.15s;
+      pointer-events: none;
+    }
 
-    .ctrl-btn {
-      height: 26px;
-      padding: 0 10px;
-      font-size: 11.5px;
+    &:hover .tl-tip,
+    &.show .tl-tip {
+      opacity: 1;
     }
   }
 
