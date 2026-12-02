@@ -57,6 +57,8 @@ const originals = new Map() // obj -> { pos, rot }
 let boosterFlames = []
 const prevCamTarget = new THREE.Vector3(0, 6.3, 0)
 let camPitch = 0.038 // 初始视角几乎平视，随高度变陡
+let userHoldUntil = 0 // 用户正在拖动/滚轮时暂停自动跟随，别抢鼠标
+let userDragging = false
 
 // 所有自带补间都用时间函数自己算，不引外部 tween 库：
 // 之前挂在 SceneView 的 TWEEN 调度上和页面里的 TWEEN 实例不是同一条更新链，
@@ -247,6 +249,8 @@ function resetAll() {
   liftStart = -1
   ascentVel = 0
   camPitch = 0.038
+  userDragging = false
+  userHoldUntil = 0
   if (sky) sky.material.uniforms.uSpace.value = 0
   resetting = true
 
@@ -293,11 +297,14 @@ onMounted(() => {
       type: 'orbit',
       enableDamping: true,
       dampingFactor: 0.075,
-      minDistance: 8,
-      maxDistance: 110,
-      minPolarAngle: 0,
-      maxPolarAngle: Math.PI,
+      // 鼠标不设限：缩放范围开到几乎无限、上下俯仰全放开、平移不做盒子约束
+      minDistance: 0.2,
+      maxDistance: 6000,
+      minPolarAngle: 0.001,
+      maxPolarAngle: Math.PI - 0.001,
       enablePan: true,
+      zoomSpeed: 1.2,
+      panLimit: { enabled: false }
     },
     postProcessing: {
       enabled: true,
@@ -353,8 +360,24 @@ onMounted(() => {
 
   controls.target.copy(VIEW_TARGET)
   controls.rotateSpeed = 0.55
-  controls.zoomSpeed = 0.6
+  controls.zoomSpeed = 1.2
   controls.update()
+
+  // 用户一动手就暂停镜头自动跟随，松手/停滚轮后 2 秒再交还给跟随逻辑
+  controls.addEventListener('start', () => {
+    userDragging = true
+  })
+  controls.addEventListener('end', () => {
+    userDragging = false
+    userHoldUntil = elapsed + 2
+  })
+  container.value.addEventListener(
+    'wheel',
+    () => {
+      userHoldUntil = elapsed + 1.5
+    },
+    { passive: true }
+  )
 
   // ==================== 每帧推进 ====================
   sceneView.animateCallback = (dt) => {
@@ -472,27 +495,28 @@ onMounted(() => {
           if (o.position.distanceTo(d.pos) > 0.03) done = false
         })
 
-        camera.position.x += (CAM_START.x - camera.position.x) * lerpK
-        camera.position.y += (CAM_START.y - camera.position.y) * lerpK
-        camera.position.z += (CAM_START.z - camera.position.z) * lerpK
-        controls.target.x += (VIEW_TARGET.x - controls.target.x) * lerpK
-        controls.target.y += (VIEW_TARGET.y - controls.target.y) * lerpK
-        controls.target.z += (VIEW_TARGET.z - controls.target.z) * lerpK
-        controls.update()
-        prevCamTarget.copy(controls.target)
+        // camera.position.x += (CAM_START.x - camera.position.x) * lerpK
+        // camera.position.y += (CAM_START.y - camera.position.y) * lerpK
+        // camera.position.z += (CAM_START.z - camera.position.z) * lerpK
+        // controls.target.x += (VIEW_TARGET.x - controls.target.x) * lerpK
+        // controls.target.y += (VIEW_TARGET.y - controls.target.y) * lerpK
+        // controls.target.z += (VIEW_TARGET.z - controls.target.z) * lerpK
+        // controls.update()
+        // prevCamTarget.copy(controls.target)
         prevRocketY = rocket.position.y
         if (done) resetting = false
         return
       }
 
       // 相机跟随：火箭永远框在中间，随高度逐步低头，让地球一直留在画面下方
-      if (!resetting && controls) {
+      // 用户拖动/滚轮期间不介入，保证鼠标操作不被限制、不被抢镜头
+      if (!resetting && controls && !userDragging && elapsed >= userHoldUntil) {
         const alt = Math.max(0, rocket.position.y - ROCKET_Y0)
         const pitchWant = 0.92 * clamp01((alt - 8) / 185) // 0 → 53°
         camPitch += (pitchWant - camPitch) * Math.min(1, step * 3)
 
-        // 用上一帧的构图（含用户自己转的方位/缩放）量出半径和方位，再按新目标重摆相机
-        const off = camera.position.clone().sub(prevCamTarget)
+        // 用当前构图（含用户自己转的方位/缩放）量出半径和方位，再按新目标重摆相机
+        const off = camera.position.clone().sub(controls.target)
         const R = Math.max(6, off.length())
         const yaw = new THREE.Vector3(off.x, 0, off.z)
         if (yaw.lengthSq() < 1e-6) yaw.set(0.605, 0, 0.796)
