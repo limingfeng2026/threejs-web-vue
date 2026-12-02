@@ -172,6 +172,32 @@ const MARKERS = [
 
 const markerFrac = (t) => clamp01(t / T_SEP) * 100
 
+// 阶段标签排版：相邻节点太近（128 逃逸塔 / 130 助推只差 0.3%）文字会叠在一起，
+// 所以按估算的文字宽度逐行装箱，能塞进第一行就塞，塞不下往下掉一行，最多三行
+const LABEL_ROW_H = 13
+const LABEL_MAX_ROW = 3
+const markerRows = computed(() => {
+  const TRACK_W = 800 // 估算点：轨道最宽 820px，两边留一点余量
+  const rowEnd = new Array(LABEL_MAX_ROW).fill(-1e9)
+  const usedRow = []
+  return MARKERS.map((m) => {
+    const p = markerFrac(m.t)
+    // 汉字按 11px 宽估，两侧各留 4px 气口
+    const wPct = (((m.label.length * 11 + 8) / TRACK_W) * 100)
+    let left = p - wPct / 2
+    if (m.align === 'start') left = p
+    else if (m.align === 'end') left = p - wPct
+    left = Math.max(0, Math.min(100 - wPct, left))
+    let row = 0
+    while (row < LABEL_MAX_ROW && left <= rowEnd[row] + 0.8) row++
+    if (row >= LABEL_MAX_ROW) row = usedRow.reduce((a, b) => (b < a ? b : a), 0)
+    rowEnd[row] = left + wPct
+    usedRow[row] = (usedRow[row] || 0) + 1
+    return { ...m, left, row, passed: p / 100 <= progress.value + 1e-4 }
+  })
+})
+const labelsHeight = computed(() => LABEL_ROW_H * LABEL_MAX_ROW - 2)
+
 // 中间按钮的文字：未点火显示"点火"，点过了才显示"复位"（详见 centerBtnText）
 const canIgnite = computed(() => phase.value === 'ready')
 
@@ -1574,36 +1600,15 @@ onUnmounted(() => {
       </ul>
     </aside>
 
-    <div class="flight-hud">
-      <span class="hud-clock">{{ clockText }}</span>
-      <span class="hud-divider"></span>
-      <span class="hud-alt">高度 <b>{{ altText }}</b> km</span>
-      <span class="hud-divider"></span>
-      <span class="hud-stage">{{ stageText }}</span>
-    </div>
-
-    <div class="timeline" :class="{ 'is-ov': overviewMode }">
-      <div class="tl-tools">
-        <button class="ctrl-btn ghost" :class="{ active: overviewMode }" @click="backToOverview">
-          {{ overviewMode ? '全景中' : '全景' }}
-        </button>
-        <button
-          class="ctrl-btn ghost"
-          :class="{ active: !overviewMode, 'ignite-btn': canIgnite && !overviewMode }"
-          @click="onCenterBtn"
-        >
-          {{ centerBtnText }}
-        </button>
-        <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? '🔇 静音' : '🔊 音效' }}</button>
-      </div>
-      <div v-show="!overviewMode" class="tl-main">
-        <div class="tl-labels">
+    <div v-show="!overviewMode" class="timeline">
+      <div class="tl-main">
+        <div class="tl-labels" :style="{ height: labelsHeight + 'px' }">
           <span
-            v-for="(m, i) in MARKERS"
+            v-for="(m, i) in markerRows"
             :key="i"
             class="tl-label"
-            :class="[m.row === 1 ? 'row1' : '', m.align || '']"
-            :style="{ left: markerFrac(m.t) + '%' }"
+            :class="[m.align || '', m.passed ? 'passed' : '']"
+            :style="{ left: m.left + '%', top: m.row * 13 + 'px' }"
             >{{ m.label }}</span
           >
         </div>
@@ -1620,6 +1625,28 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
+
+      <div class="tl-hud">
+        <span class="hud-clock">{{ clockText }}</span>
+        <span class="hud-divider"></span>
+        <span class="hud-alt">高度 <b>{{ altText }}</b> km</span>
+        <span class="hud-divider"></span>
+        <span class="hud-stage">{{ stageText }}</span>
+      </div>
+    </div>
+
+    <div class="ctrl-dock">
+      <button class="ctrl-btn ghost" :class="{ active: overviewMode }" @click="backToOverview">
+        {{ overviewMode ? '全景中' : '全景' }}
+      </button>
+      <button
+        class="ctrl-btn ghost"
+        :class="{ active: !overviewMode, 'ignite-btn': canIgnite && !overviewMode }"
+        @click="onCenterBtn"
+      >
+        {{ centerBtnText }}
+      </button>
+      <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? '🔇 静音' : '🔊 音效' }}</button>
     </div>
 
     <div class="hint">{{ hintText }}</div>
@@ -1698,25 +1725,21 @@ onUnmounted(() => {
     }
   }
 
-  .flight-hud {
-    position: absolute;
-    left: 50%;
-    bottom: 96px;
-    transform: translateX(-50%);
+  // 计时 / 高度 / 阶段：塞在进度条容器里、压在进度条下方，跟进度条同一块面板
+  .tl-hud {
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: 12px;
-    padding: 6px 16px;
-    border-radius: 10px;
-    background: rgba(10, 16, 28, 0.62);
-    border: 1px solid rgba(120, 170, 255, 0.18);
-    backdrop-filter: blur(10px);
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px solid rgba(120, 170, 255, 0.14);
     color: #cfe0ff;
     font-variant-numeric: tabular-nums;
     pointer-events: none;
 
     .hud-clock {
-      font-size: 15px;
+      font-size: 13.5px;
       font-weight: 600;
       letter-spacing: 1px;
       color: #eaf3ff;
@@ -1725,12 +1748,12 @@ onUnmounted(() => {
 
     .hud-divider {
       width: 1px;
-      height: 14px;
+      height: 13px;
       background: rgba(120, 170, 255, 0.28);
     }
 
     .hud-alt {
-      font-size: 12px;
+      font-size: 11.5px;
       color: #93a6c4;
 
       b {
@@ -1740,20 +1763,18 @@ onUnmounted(() => {
     }
 
     .hud-stage {
-      font-size: 11.5px;
+      font-size: 11px;
       color: #7fb6ff;
       letter-spacing: 0.5px;
     }
   }
 
+  // 进度条单独一块浮层，浮在按钮条上方；全景档整块不出现
   .timeline {
     position: absolute;
     left: 50%;
-    bottom: 14px;
+    bottom: 52px;
     transform: translateX(-50%);
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
     width: min(820px, calc(100% - 40px));
     padding: 8px 14px;
     border-radius: 10px;
@@ -1763,14 +1784,22 @@ onUnmounted(() => {
     user-select: none;
   }
 
-  .tl-tools {
+  // 按钮条自己一块容器，常驻底部居中
+  .ctrl-dock {
+    position: absolute;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
     display: flex;
-    flex-direction: row;
     align-items: center;
     justify-content: center;
     gap: 5px;
-    flex: 0 0 auto;
-    margin-bottom: 0;
+    padding: 6px 12px;
+    border-radius: 10px;
+    background: rgba(10, 16, 28, 0.68);
+    border: 1px solid rgba(120, 170, 255, 0.18);
+    backdrop-filter: blur(10px);
+    user-select: none;
 
     .ctrl-btn {
       height: 22px;
@@ -1782,33 +1811,33 @@ onUnmounted(() => {
   }
 
   .tl-main {
-    flex: 1 1 auto;
     min-width: 0;
-  }
-
-  // 全景档：底下没有进度条，面板缩成一排按钮，别占着半个屏幕
-  .timeline.is-ov {
-    width: auto;
-    padding: 6px 12px;
   }
 
   .tl-labels {
     position: relative;
-    height: 21px;
+    height: 37px;
+    margin-bottom: 1px;
   }
 
   .tl-label {
     position: absolute;
     top: 0;
-    font-size: 9.5px;
-    line-height: 11px;
-    color: #8ea3c4;
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 12px;
+    letter-spacing: 0.4px;
+    color: #7d90ad;
     white-space: nowrap;
-    transform: translateX(-50%);
     pointer-events: none;
+    transition:
+      color 0.25s ease,
+      text-shadow 0.25s ease;
 
-    &.row1 {
-      top: 10px;
+    // 已经飞过的阶段亮一档，一眼能看出走到哪了
+    &.passed {
+      color: #9fc9ff;
+      text-shadow: 0 0 8px rgba(120, 180, 255, 0.35);
     }
 
     &.start {
@@ -1816,7 +1845,7 @@ onUnmounted(() => {
     }
 
     &.end {
-      transform: translateX(-100%);
+      transform: none;
     }
   }
 
@@ -1988,17 +2017,19 @@ onUnmounted(() => {
     }
 
     .timeline {
-      bottom: 12px;
+      bottom: 52px;
       width: calc(100% - 24px);
       padding: 8px 10px 10px;
     }
 
-    .tl-labels span {
-      font-size: 9px;
+    .ctrl-dock {
+      bottom: 12px;
+      width: calc(100% - 24px);
+      justify-content: center;
     }
 
-    .flight-hud {
-      bottom: 120px;
+    .tl-labels span {
+      font-size: 9px;
     }
 
     .hint {

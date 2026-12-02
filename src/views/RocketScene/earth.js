@@ -243,7 +243,7 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
         uSun: { value: SUN_DIR.clone() },
         uPow: { value: 6.1 },
         uStrength: { value: 2.30 },
-        uTint: { value: new THREE.Color(0.40, 0.80, 1.0) },
+        uTint: { value: new THREE.Color(0.14, 0.42, 0.98) },
       },
       vertexShader: atmoVert,
       fragmentShader: atmoFrag,
@@ -260,14 +260,14 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   // 壳收窄到 1.14 倍半径（EarthScene 是 1.48），p 从 2.4 提到 3.2，
   // 于是亮度从球缘迅速衰减到黑，不再是一大团雾
   const halo = new THREE.Mesh(
-    new THREE.SphereGeometry(radius * 1.14, 128, 96),
+    new THREE.SphereGeometry(radius * 1.08, 128, 96),
     new THREE.ShaderMaterial({
       uniforms: {
         glowColor: { value: new THREE.Color(0.14, 0.42, 0.98) },
-        c: { value: 0.22 },
-        p: { value: 3.2 },
+        c: { value: 0.5 },
+        p: { value: 8 },
         uIntensity: { value: 2.4 },
-        uOpacity: { value: 0.85 },
+        uOpacity: { value: 1 },
       },
       vertexShader: glowVertexShader,
       fragmentShader: glowFrag,
