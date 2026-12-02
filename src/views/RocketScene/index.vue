@@ -174,7 +174,7 @@ const markerFrac = (t) => clamp01(t / T_SEP) * 100
 
 // 阶段标签排版：相邻节点太近（128 逃逸塔 / 130 助推只差 0.3%）文字会叠在一起，
 // 所以按估算的文字宽度逐行装箱，能塞进第一行就塞，塞不下往下掉一行，最多三行
-const LABEL_ROW_H = 13
+const LABEL_ROW_H = 12
 const LABEL_MAX_ROW = 3
 const markerRows = computed(() => {
   const TRACK_W = 800 // 估算点：轨道最宽 820px，两边留一点余量
@@ -1608,7 +1608,7 @@ onUnmounted(() => {
             :key="i"
             class="tl-label"
             :class="[m.align || '', m.passed ? 'passed' : '']"
-            :style="{ left: m.left + '%', top: m.row * 13 + 'px' }"
+            :style="{ left: m.left + '%', top: m.row * 12 + 'px' }"
             >{{ m.label }}</span
           >
         </div>
@@ -1816,14 +1816,14 @@ onUnmounted(() => {
 
   .tl-labels {
     position: relative;
-    height: 37px;
-    margin-bottom: 1px;
+    height: 34px;
+    margin-bottom: 0;
   }
 
   .tl-label {
     position: absolute;
     top: 0;
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 500;
     line-height: 12px;
     letter-spacing: 0.4px;
