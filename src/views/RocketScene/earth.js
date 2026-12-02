@@ -1,7 +1,4 @@
 /**
- * 地球：一颗真正的球体（球心在发射场正下方），程序化生成海陆 / 极冠 / 云层，
- * 外加一层菲涅尔大气光晕。发射场只是这颗球北极附近的一小块地表。
- *
  * 目的：火箭一路往上爬时，地面会自然退成一颗带弧度的球，而不是一块平板。
  */
 import * as THREE from 'three'
@@ -148,7 +145,7 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
     }),
   )
   atmo.name = 'earthAtmosphere'
-  g.add(atmo)
+  // g.add(atmo)
 
   // 外层大气辉光：参考 EarthScene 的做法 —— 壳用 BackSide，只渲染"远侧那半边"，
   // 被地球本体挡住，于是只在球轮廓外侧露出一圈从球缘往外淡出的冷蓝光，不会糊在球面上

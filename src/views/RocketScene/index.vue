@@ -5,6 +5,7 @@ import SceneView from '@/components/SceneView/index.js'
 import { createRocketModel, buildPad, createSatellite } from './model.js'
 import { createEarth, createLocalGround } from './earth.js'
 import { createChinaOutline } from './chinaOutline.js'
+import { createGlobeGrid } from './globeGrid.js'
 import { createRocketAudio } from './audio.js'
 
 const container = ref(null)
@@ -538,8 +539,7 @@ const posToProgress = (clientX) => {
   return clamp01((clientX - r.left) / r.width)
 }
 
-// ==================== 飞行轨迹 + 跟随相机 ====================
-const followMode = ref(false)
+// ==================== 飞行轨迹 + 相机（全景 / 火箭发射中心 两档） ====================
 const overviewMode = ref(false)
 // 全景机位不再写死坐标，而是"从地心沿中国中心方向退出去"：
 // 这样画面正中心永远压在中国版图中心，地球弧面也完整入画（不随地球姿态变化而偏）
@@ -549,40 +549,171 @@ const OVERVIEW_DIST = 26000 // 距地心距离：地球盘约占画面高度八�
 const OVERVIEW_TILT_DEG = 0 // 只在需要侧一点角度时用，默认正对
 let overviewDir = new THREE.Vector3(0, 1, 0) // 中国中心方向，挂载后按地球姿态算
 let earthAxisVec = new THREE.Vector3(0, 1, 0) // 地球自转轴（南北极连线），全景时当"上方向"
+let gridGroup = null // 经纬网 + 极轴 + 赤道的图层
+const padCenter = new THREE.Vector3(0, 6, 0) // 发射中心注视点，挂载后按发射台位置算
 
-// 全景自己的一套镜头：只允许绕极轴转（azimuth）+ 推拉（dist），俯仰角固定不动
+// 全景自己的一套镜头：绕极轴转方位角 + 在极平面里改俯仰 + 推拉。
+// 为什么不用 OrbitControls：它的球坐标是绕场景 y 轴算的，而地球极轴是斜的，
+// 交给它就会被拽回 y 轴方向，中国直接被甩到画面边上去。
 const OV_MIN_DIST = 12000 // 再近地球就切边了
 const OV_MAX_DIST = 36000
-const ovView = { az: 0, dist: OVERVIEW_DIST, dragging: false, x: 0 }
+const OV_PHI_MIN = 0.36 // 极角下限：不许翻到北极正上方
+const OV_PHI_MAX = THREE.MathUtils.degToRad(124) // 极角上限：能往下压着看南半球，但永远到不了南极
+const ovView = { az: 0, phi: 0, dist: OVERVIEW_DIST, dragging: false, x: 0, y: 0 }
 
-/** 按"地心 + 绕极轴旋转后的中国中心方向 + 距离"重新摆机位，北永远朝上 */
+/** 极角 phi = 视线方向与北极轴的夹角；0 在北极头顶、π 在南极头顶 */
+function ovDirection() {
+  const base = overviewDir.clone().applyAxisAngle(earthAxisVec, ovView.az)
+  const phiNow = Math.acos(Math.min(1, Math.max(-1, base.dot(earthAxisVec))))
+  // phi 没设过（<=0）就用中国中心自身的极角，别被下限硬拽到北极那边去
+  const phi = Math.min(OV_PHI_MAX, Math.max(OV_PHI_MIN, ovView.phi > 0 ? ovView.phi : phiNow))
+  if (Math.abs(phi - phiNow) < 1e-6) return base
+  // 绕"极轴 × 当前方向"这根横轴转，等于在过中国中心的极平面里上下摆
+  const tiltAxis = new THREE.Vector3().crossVectors(earthAxisVec, base)
+  if (tiltAxis.lengthSq() < 1e-9) return base
+  tiltAxis.normalize()
+  return base.applyAxisAngle(tiltAxis, phi - phiNow)
+}
+
+/** 按"地心 + 当前视线方向 + 距离"重新摆机位，北永远朝上 */
 function ovApply() {
   if (!camera || !controls) return
-  const dir = overviewDir.clone().applyAxisAngle(earthAxisVec, ovView.az)
+  const dir = ovDirection()
   camera.up.copy(earthAxisVec)
   controls.target.copy(EARTH_CENTER)
   camera.position.copy(EARTH_CENTER).addScaledVector(dir, ovView.dist)
   camera.lookAt(EARTH_CENTER)
 }
 
+/** 全景机位的世界坐标（给飞行动画算终点用） */
+function ovWorldPos() {
+  return EARTH_CENTER.clone().addScaledVector(ovDirection(), ovView.dist)
+}
+
+// ---------- 相机飞行：绕地心的弧线插值，不会从球里穿过去 ----------
+const easeInOut = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2)
+let camTween = null
+
+function flyToCamera(toPos, toUp, dur = 1.0) {
+  if (!camera) return
+  const d0 = camera.position.clone().sub(EARTH_CENTER)
+  const d1 = toPos.clone().sub(EARTH_CENTER)
+  const r0 = d0.length()
+  const r1 = d1.length()
+  const n0 = d0.clone().normalize()
+  const n1 = d1.clone().normalize()
+  const axis = new THREE.Vector3().crossVectors(n0, n1)
+  let angle = Math.acos(Math.min(1, Math.max(-1, n0.dot(n1))))
+  if (axis.lengthSq() < 1e-7) {
+    // 几乎同方向：随便找根垂直轴，保证插值能走
+    axis.crossVectors(n0, new THREE.Vector3(0, 1, 0))
+    if (axis.lengthSq() < 1e-7) axis.set(1, 0, 0)
+    angle = 0
+  }
+  axis.normalize()
+  camTween = {
+    t: 0,
+    dur,
+    n0,
+    r0,
+    r1,
+    axis,
+    angle,
+    u0: camera.up.clone(),
+    u1: toUp.clone(),
+  }
+  if (controls) controls.enabled = false
+}
+
+function stepCameraTween(step) {
+  if (!camTween || !camera) return
+  camTween.t += step
+  const k = easeInOut(Math.min(1, camTween.t / camTween.dur))
+  const dir = camTween.n0.clone().applyAxisAngle(camTween.axis, camTween.angle * k)
+  camera.position
+    .copy(EARTH_CENTER)
+    .addScaledVector(dir, camTween.r0 + (camTween.r1 - camTween.r0) * k)
+  camera.up.copy(camTween.u0).lerp(camTween.u1, k)
+  if (camera.up.lengthSq() < 1e-6) camera.up.copy(camTween.u1)
+  camera.up.normalize()
+  if (overviewMode.value) camera.lookAt(EARTH_CENTER)
+  else camera.lookAt(controls ? controls.target : padCenter)
+  if (k >= 1) {
+    camTween = null
+    if (overviewMode.value) {
+      ovApply()
+    } else if (controls) {
+      controls.enabled = true
+      controls.target.copy(padCenter)
+      camera.lookAt(padCenter)
+    }
+  }
+}
+
+/** 进全景：从当前机位飞过去，落到中国正上方，露出经纬网 */
+function enterOverview(instant = false) {
+  overviewMode.value = true
+  ovView.az = 0
+  // 极角取中国中心自身的角度：这样落点正对中国，不偏南北
+  ovView.phi = overviewDir.angleTo(earthAxisVec)
+  ovView.dist = OVERVIEW_DIST
+  if (chinaOutline) chinaOutline.visible = true
+  if (gridGroup) gridGroup.visible = true
+  if (!camera) return
+  if (instant) {
+    ovApply()
+    if (controls) controls.enabled = false
+    return
+  }
+  flyToCamera(ovWorldPos(), earthAxisVec, 1.15)
+}
+
+/** 进发射中心档：飞到发射场侧后方，机位从此钉死，只让准星锁发射中心 */
+function enterCenter(instant = false) {
+  overviewMode.value = false
+  if (chinaOutline) chinaOutline.visible = false
+  if (gridGroup) gridGroup.visible = false
+  const to = new THREE.Vector3(CAM_START.x, CAM_START.y, CAM_START.z)
+  if (instant || !camera) {
+    camera.position.copy(to)
+    camera.up.set(0, 1, 0)
+    if (controls) {
+      controls.enabled = true
+      controls.target.copy(padCenter)
+    }
+    camera.lookAt(padCenter)
+    return
+  }
+  controls.target.copy(padCenter)
+  flyToCamera(to, new THREE.Vector3(0, 1, 0), 1.15)
+}
+
+const toggleOverview = () => (overviewMode.value ? enterCenter() : enterOverview())
+const toggleCenter = () => enterCenter()
+
 const ovDown = (e) => {
-  if (!overviewMode.value) return
+  if (!overviewMode.value || camTween) return
   ovView.dragging = true
   ovView.x = e.clientX
+  ovView.y = e.clientY
 }
 const ovMove = (e) => {
-  if (!overviewMode.value || !ovView.dragging) return
+  if (!overviewMode.value || !ovView.dragging || camTween) return
   const dx = e.clientX - ovView.x
+  const dy = e.clientY - ovView.y
   ovView.x = e.clientX
-  // 只能左右转：横向拖动 → 绕极轴改方位角；上下拖动一律不理
+  ovView.y = e.clientY
+  // 横向拖动 → 绕南北极轴转圈；纵向拖动 → 往下压着看，但夹在南极之前
   ovView.az -= dx * 0.0042
+  const phiNow = ovView.phi || overviewDir.angleTo(earthAxisVec)
+  ovView.phi = Math.min(OV_PHI_MAX, Math.max(OV_PHI_MIN, phiNow + dy * 0.0035))
   ovApply()
 }
 const ovUp = () => {
   ovView.dragging = false
 }
 const ovWheel = (e) => {
-  if (!overviewMode.value) return
+  if (!overviewMode.value || camTween) return
   e.preventDefault()
   const step = e.deltaY > 0 ? 1.08 : 1 / 1.08
   ovView.dist = Math.min(OV_MAX_DIST, Math.max(OV_MIN_DIST, ovView.dist * step))
@@ -703,38 +834,12 @@ function aimAtRocket() {
   controls.update()
 }
 
-const toggleFollow = () => {
-  followMode.value = !followMode.value
-  if (followMode.value) overviewMode.value = false
-  // 切进跟随等于退出全景，国界描边得跟着收掉
-  if (chinaOutline) chinaOutline.visible = overviewMode.value
-  if (controls) {
-    controls.enabled = !followMode.value
-    // 退出跟随：机位停在当前这儿不动，准星交回火箭
-    if (!followMode.value) aimAtRocket()
-  }
-}
-
-/** 全景：退到高空、画面正中心压在中国版图中心，准星压到地心。
- *  鼠标自己接管：只能绕南北极轴左右转（像转地球仪），不能上下翻；滚轮缩放。 */
-const toggleOverview = () => {
-  overviewMode.value = !overviewMode.value
-  if (overviewMode.value) {
-    followMode.value = false
-    // OrbitControls 的球坐标是绕场景 y 轴算的，而地球极轴是斜的，
-    // 交给它就会被拽回 y 轴方向（中国直接被甩到画面边上去），所以全景这一档干脆自己算
-    if (controls) controls.enabled = false
-    ovView.az = 0
-    ovView.dist = OVERVIEW_DIST
-    ovApply()
-  } else {
-    if (controls) controls.enabled = true
-    camera.up.set(0, 1, 0)
-    camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
-    aimAtRocket()
-  }
-  // 中国轮廓描边只在全景档出现：近景机位离地几公里，国界线在这里既看不见也纯属干扰
-  if (chinaOutline) chinaOutline.visible = overviewMode.value
+/** 火箭发射中心档的准星：钉在发射台身上，不管火箭飞多高都不挪（要看箭就拉远/自己拖） */
+function aimAtPad() {
+  if (!controls || !camera) return
+  controls.target.copy(padCenter)
+  camera.lookAt(controls.target)
+  controls.update()
 }
 
 const stageNameAt = (t) =>
@@ -843,9 +948,9 @@ function resetAll() {
   if (rocket) rocket.visible = true
   if (sky) sky.material.uniforms.uSpace.value = 0
   resetting = true
-  // 机位也一并回家，省得用户哭诉"复位只复位了火箭"
-  if (camera) camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
-  if (controls) aimAtRocket()
+  // 机位也一并回家，省得用户哭诉"复位只复位了火箭"；复位一律回发射中心档
+  camTween = null
+  if (camera) enterCenter(true)
 
   // 尾焰回到一级底部
   if (flame && rocket) {
@@ -927,6 +1032,10 @@ onMounted(() => {
   // 全景要对着"中国版图中心"：把贴图坐标下的中国中心转到场景里，机位就顺着这根轴往外退
   overviewDir = geoUnit(CHINA_LNG, CHINA_LAT).applyQuaternion(earth.quaternion).normalize()
   earthAxisVec = new THREE.Vector3(0, 1, 0).applyQuaternion(earth.quaternion).normalize()
+  // 经纬网 + 南北极轴 + 赤道 + 文字标签：只在全景档露脸（近景离地几公里，网格全是干扰）
+  gridGroup = createGlobeGrid(EARTH_R)
+  gridGroup.visible = false
+  earth.add(gridGroup)
   scene.add(earth)
   scene.add(createLocalGround(EARTH_R, LOCAL_CAP))
   const apronG = buildApron()
@@ -957,6 +1066,8 @@ onMounted(() => {
   apronG.scale.setScalar(ROCKET_S)
   apronG.position.copy(launchBase)
   scene.add(apronG)
+  // 发射中心注视点：发射台中部，两个档位共用一个准星
+  padCenter.set(launchBase.x, launchBase.y + 5.2 * ROCKET_S, launchBase.z)
   buildTrail()
 
   flame = rocket.userData.flame
@@ -986,8 +1097,8 @@ onMounted(() => {
   controls.enablePan = false
   // 准星一直在火箭身上，距离按"离火箭"算：最近贴到箭体表面，最远拉到 2000 看整条轨迹
   controls.minDistance = 0.6
-  controls.maxDistance = 34000 // 准星在地心，最远得能退到看整颗地球
-  aimAtRocket()
+  controls.maxDistance = 34000 // 准星在发射中心，最远得能退到看整颗地球
+  aimAtPad()
 
   // ==================== 每帧推进 ====================
   sceneView.animateCallback = (dt) => {
@@ -1213,37 +1324,22 @@ onMounted(() => {
         return
       }
 
-      // 相机三态：跟随（机位站到箭顶往下俯视）/ 全景（高空俯瞰发射场，准星地心）/
-      // 自由（机位不动，准星锁地心，用户自己绕着地心转）
+      // 相机两档：全景（自定义机位，绕南北极轴转）/ 火箭发射中心（机位钉死，准星锁发射台）
       if (!resetting && controls && rocket) {
-        if (followMode.value) {
-          const H = ROCKET_H * ROCKET_S
-          const focus = followFocus()
-          controls.target.copy(focus)
-          if (payload) {
-            // 入轨后盯卫星：机位退到卫星后上方
-            camera.position.set(focus.x + 8 * ROCKET_S, Math.max(focus.y + 10 * ROCKET_S, 1.6 * ROCKET_S), focus.z + 14 * ROCKET_S)
-          } else {
-            // 火箭阶段：机位站到箭顶上方再退一段，镜头朝下俯视整支箭 + 平台 + 塔
-            camera.position.set(
-              rocket.position.x + H * 0.36,
-              rocket.position.y + H * 2.25,
-              Math.max(rocket.position.z + H * 1.6, 1.6 * ROCKET_S),
-            )
-          }
-          camera.lookAt(focus)
-          controls.update()
+        if (camTween) {
+          // 视角切换一律走飞行插值，不生硬跳
+          stepCameraTween(step)
         } else if (overviewMode.value) {
           // 全景：机位由自己接管（见 ovApply），这里每帧刷一次，
-          // 保证地球转/用户拖动之后相机依然严格贴在"地心 + 绕极轴转出来的方向"上
+          // 保证拖动/缩放之后相机依然严格贴在"地心 + 当前视线方向"上
           ovApply()
         } else {
-          // 默认档：准星盯住火箭，但相机一步都不许挪。
+          // 发射中心档：准星钉住发射台，但相机一步都不许挪。
           // OrbitControls 是按 "position - target" 算球坐标的，target 一变相机就会被拖着平移，
           // 所以这里先记下 target 的位移量，update 完再把这段位移从相机位置上扣掉 ——
-          // 结果就是"准星跟着火箭走、机位原地转头目送"，用户自己拖动/缩放依旧正常
+          // 结果就是"准星锁发射中心、机位原地不动，用户拖动/缩放依旧正常"
           const prevTarget = controls.target.clone()
-          controls.target.copy(followFocus())
+          controls.target.copy(padCenter)
           const tDelta = controls.target.clone().sub(prevTarget)
           controls.update()
           camera.position.sub(tDelta)
@@ -1265,7 +1361,10 @@ onMounted(() => {
 
   sceneView.start()
 
-  // 全景的手动镜头：在画布上拖动 = 绕极轴转，滚轮 = 推拉
+  // 默认一进来就是全景：先站近景再看它飞出去，也耽误用户时间
+  enterOverview(true)
+
+  // 全景的手动镜头：在画布上拖动 = 绕极轴转 + 有限俯仰，滚轮 = 推拉
   const el = container.value
   if (el) {
     el.addEventListener('pointerdown', ovDown)
@@ -1313,7 +1412,7 @@ onUnmounted(() => {
         <li>入轨：船箭分离后先入 202 km 初始轨道，两次变轨爬到约 390 km（天宫高度），倾角 41.5°</li>
         <li>地球：1:1 真实尺度（半径 6371 km）、大气层真实厚度 100 km，球缘带散射辉光</li>
         <li>分离件：脱离箭体后继承上升速度，再受地心重力逐渐掉回地面</li>
-        <li>相机：默认机位钉在发射场自己不动，准星跟着火箭抬头目送；按「跟随」切第三人称尾随</li>
+        <li>相机：默认打开就是全景（中国正对画面中心）；全景可绕南北极轴转、上下有限俯仰并带经纬网与极轴标注，按「火箭发射中心」飞回发射场近景，切换是弧线飞行不是硬切</li>
         <li>音效：Web Audio 现场合成，低频轰鸣 + 噪声咆哮 + 点火爆响，随推力变化</li>
       </ul>
     </aside>
@@ -1328,8 +1427,8 @@ onUnmounted(() => {
 
     <div class="timeline">
       <div class="tl-tools">
-        <button class="ctrl-btn ghost" :class="{ active: followMode }" @click="toggleFollow">
-          {{ followMode ? '跟随中' : '跟随' }}
+        <button class="ctrl-btn ghost" :class="{ active: !overviewMode }" @click="toggleCenter">
+          火箭发射中心
         </button>
         <button class="ctrl-btn ghost" :class="{ active: overviewMode }" @click="toggleOverview">
           {{ overviewMode ? '全景中' : '全景' }}
@@ -1369,7 +1468,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div class="hint">左键绕火箭旋转 · 滚轮缩放 · 机位自己不跟，只有准星跟 · 跟随模式下锁定机位</div>
+    <div class="hint">全景：左键拖动绕南北极轴转 · 滚轮缩放 · 俯仰有上限，翻不到南极 · 切视角走飞行动画</div>
 
     <div v-if="errText" class="err-bar">{{ errText }}</div>
   </div>
