@@ -79,35 +79,58 @@ const atmoFrag = /* glsl */ `
   }
 `
 
-/** 大气辉光壳的着色器：跟 EarthScene 的 earthGlow 同一套算法
- *  —— BackSide 球壳，只看"远侧那半边"，用视线夹角做 Fresnel，
- *  pow(clamp(c - N·V), p) 决定"从球缘往外淡出"的宽度，再乘以系数当颜色和透明度。
+/** 球缘亮带：FrontSide 球壳 + 视线夹角 Fresnel。
+ *  N·V 在球轮廓处趋近 0、球心方向趋近 1，所以 pow(1 - N·V, uPow) 天然是一条"咬住边缘"的亮带，
+ *  uPow 越大带子越窄。这层只负责发光，不透明贴图该多清楚还是多清楚。
  */
-const glowVert = /* glsl */ `
-  varying vec3 vNormal;
-  varying vec3 vWorldPos;
+const rimFrag = /* glsl */ `
+  precision highp float;
+  varying vec3 vNrm;
+  varying vec3 vEye;
+  uniform vec3 uTint;
+  uniform float uPow;
+  uniform float uStrength;
+  uniform float uOpacity;
+
   void main() {
-    vNormal = normalize(mat3(modelMatrix) * normal);
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldPos = wp.xyz;
-    gl_Position = projectionMatrix * viewMatrix * wp;
+    float ndv = clamp(dot(normalize(vNrm), normalize(vEye)), 0.0, 1.0);
+    float rim = pow(1.0 - ndv, uPow);
+    // 颜色只给色相，亮度全交给 alpha：要是把 rim 也乘进颜色，等于 rim²，
+    // 亮带会被压成一条细缝、还发灰 —— 参考实拍那条饱和的亮蓝边就出不来
+    gl_FragColor = vec4(uTint * uStrength, rim * uOpacity);
+  }
+`
+const rimVert = atmoVert
+
+/** 云层：clouds.jpg 是灰白位图（白=云厚、黑=晴空，没有 alpha 通道），
+ *  所以用亮度当透明度，再用 smoothstep 压掉薄雾，只留下块状云系；
+ *  受光面亮、晨昏线外压暗，跟地球本体共用同一个太阳方向。 */
+const cloudVert = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vNrm;
+  void main() {
+    vUv = uv;
+    vNrm = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
   }
 `
 
-const glowFrag = /* glsl */ `
+const cloudFrag = /* glsl */ `
   precision highp float;
-  uniform vec3 glowColor;
-  uniform float c;
-  uniform float p;
-  uniform float uIntensity;
+  varying vec2 vUv;
+  varying vec3 vNrm;
+  uniform sampler2D uCloud;
+  uniform vec3 uSun;
   uniform float uOpacity;
-  varying vec3 vNormal;
-  varying vec3 vWorldPos;
 
   void main() {
-    vec3 viewDir = normalize(cameraPosition - vWorldPos);
-    float intensity = pow(clamp(c - dot(normalize(vNormal), viewDir), 0.0, 1.0), p) * uIntensity;
-    gl_FragColor = vec4(glowColor * intensity, clamp(intensity, 0.0, 1.0) * uOpacity);
+    vec3 c = texture2D(uCloud, vUv).rgb;
+    float dens = max(c.r, max(c.g, c.b));
+    // 0.30 以下当晴空、0.92 以上当厚云：中间给一段柔坡，云的边缘才不硬
+    float a = smoothstep(0.30, 0.92, dens);
+    float lit = clamp(dot(normalize(vNrm), uSun) * 0.85 + 0.32, 0.0, 1.0);
+    vec3 col = vec3(0.97, 0.985, 1.0) * (0.30 + 0.70 * lit);
+    gl_FragColor = vec4(col, a * uOpacity * (0.45 + 0.55 * lit));
   }
 `
 
@@ -159,6 +182,32 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   g.quaternion.copy(qx).multiply(qy)
   g.add(earth)
 
+  // 大气云层：贴 public/3d/earth/clouds.jpg，壳挂在球外 1.008 倍半径（约 50 km 高度），
+  // 比地表贴图明显高一层，既不会抢深度，也不会把大陆糊住（云只按亮度盖一层薄纱）
+  const cloudMap = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}3d/earth/clouds.jpg`)
+  cloudMap.colorSpace = THREE.SRGBColorSpace
+  cloudMap.anisotropy = 16
+  cloudMap.minFilter = THREE.LinearMipmapLinearFilter
+  cloudMap.magFilter = THREE.LinearFilter
+  cloudMap.generateMipmaps = true
+  const clouds = new THREE.Mesh(
+    new THREE.SphereGeometry(radius * 1.008, 128, 96),
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uCloud: { value: cloudMap },
+        uSun: { value: SUN_DIR.clone() },
+        uOpacity: { value: 0.62 },
+      },
+      vertexShader: cloudVert,
+      fragmentShader: cloudFrag,
+      transparent: true,
+      depthWrite: false,
+    }),
+  )
+  clouds.name = 'earthClouds'
+  clouds.renderOrder = 2
+  g.add(clouds)
+
   // 大气层：真实厚度 100 km 的球壳，负责紧贴球缘那一圈锐利的蓝白光
   const atmo = new THREE.Mesh(
     new THREE.SphereGeometry(radius + atmoAlt, 128, 96),
@@ -179,22 +228,21 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   atmo.name = 'earthAtmosphere'
   // g.add(atmo)
 
-  // 外层大气辉光：直接照 EarthScene 的 earthGlow —— BackSide 球壳 + Fresnel 幂函数，
-  // 壳只包到球半径的 1.12 倍（约 760 km），所以露出来的是"从球缘往外柔柔淡出"的一圈冷蓝，
-  // 不会像 FrontSide 那样把蓝雾糊满整个球面
+  // 大气辉光：照参考实拍（NASA 蓝边地球）做成"贴着球缘的一条亮蓝带 + 外侧薄雾"。
+  // 用 FrontSide 壳，fragment 里按 pow(1 - N·V) 出边：壳上越靠近球轮廓 N·V 越小，
+  // 所以亮带死死咬住球缘、往外柔柔淡出，内侧只罩一层极淡的蓝（不会把贴图糊死）
   const halo = new THREE.Mesh(
-    new THREE.SphereGeometry(radius * 1.18, 128, 96),
+    new THREE.SphereGeometry(radius * 1.045, 128, 96),
     new THREE.ShaderMaterial({
       uniforms: {
-        glowColor: { value: new THREE.Color(0.30, 0.64, 1.0) },
-        c: { value: 0.18 },
-        p: { value: 2.5 },
-        uIntensity: { value: 1.05 },
-        uOpacity: { value: 0.58 },
+        uTint: { value: new THREE.Color(0.16, 0.45, 0.95) },
+        uPow: { value: 2.6 },
+        uStrength: { value: 0.5 },
+        uOpacity: { value: 0.45 },
       },
-      vertexShader: glowVert,
-      fragmentShader: glowFrag,
-      side: THREE.BackSide,
+      vertexShader: rimVert,
+      fragmentShader: rimFrag,
+      side: THREE.FrontSide,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -202,6 +250,28 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   )
   halo.name = 'earthHalo'
   halo.renderOrder = 5
+
+  // 内芯：再贴球一层，细而亮的一条高光线 —— 边缘"发亮"的观感主要来自它
+  const haloCore = new THREE.Mesh(
+    new THREE.SphereGeometry(radius * 1.014, 128, 96),
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uTint: { value: new THREE.Color(0.46, 0.78, 1.0) },
+        uPow: { value: 7.0 },
+        uStrength: { value: 1.5 },
+        uOpacity: { value: 0.9 },
+      },
+      vertexShader: rimVert,
+      fragmentShader: rimFrag,
+      side: THREE.FrontSide,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  )
+  haloCore.name = 'earthHaloCore'
+  haloCore.renderOrder = 6
+  halo.add(haloCore)
   g.add(halo)
 
   g.position.set(0, -radius, 0)

@@ -22,6 +22,7 @@ let stars = null
 let earthBody = null
 let earthAtmo = null
 let earthHalo = null
+let earthClouds = null
 let chinaOutline = null
 
 let ROCKET_Y0 = 0.19
@@ -1111,6 +1112,7 @@ onMounted(() => {
   earthBody = earth.getObjectByName('earthBody')
   earthAtmo = earth.getObjectByName('earthAtmosphere')
   earthHalo = earth.getObjectByName('earthHalo')
+  earthClouds = earth.getObjectByName('earthClouds')
   // 中国國界动态描边挂在 earth group 里：父级的经纬度对齐旋转会一并套到轮廓上
   chinaOutline = createChinaOutline(EARTH_R)
   chinaOutline.visible = false
@@ -1197,6 +1199,9 @@ onMounted(() => {
       if (stars) stars.material.uniforms.uTime.value = elapsed
       // 中国国界流光：只在全景档跑（不可见时也照样推进时间，切过去就是接上状态）
       if (chinaOutline) chinaOutline.userData.tick(elapsed)
+      // 云层漂移：本地 y 轴就是地球自转轴，绕它慢慢转，云系会缓缓往东挪。
+      // 云和地面本来不同步（真实大气也在走），所以这里不跟着地球贴图一起静止
+      if (earthClouds) earthClouds.rotation.y += step * 0.0022
       // 外层辉光壳是 BackSide：相机一旦落进球内（近景发射场、起飞爬升段），
       // 它就会把整片天空糊成蓝色。所以只在相机跑出大气层以后才放它出来
       if (earthHalo) {
