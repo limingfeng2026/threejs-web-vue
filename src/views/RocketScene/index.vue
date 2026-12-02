@@ -172,9 +172,8 @@ const MARKERS = [
 
 const markerFrac = (t) => clamp01(t / T_SEP) * 100
 
-// 复位按钮未点火时显示"点火"：点它就是点火；已经点过火（飞行/入轨中）才显示"复位"
+// 中间按钮的文字：未点火显示"点火"，点过了才显示"复位"（详见 centerBtnText）
 const canIgnite = computed(() => phase.value === 'ready')
-const onResetClick = () => (canIgnite.value ? ignite() : resetAll())
 
 const trackRef = ref(null)
 const progress = ref(0) // 0~1，播放头 / 拖动指针位置
@@ -760,8 +759,32 @@ function enterCenter(instant = false) {
   flyToCamera(to, new THREE.Vector3(0, 1, 0), 1.15)
 }
 
-const toggleOverview = () => (overviewMode.value ? enterCenter() : enterOverview())
-const toggleCenter = () => enterCenter()
+/** 中间那颗按钮：全景档是「火箭发射中心」，切进近景就变成「点火」，点完火再变成「复位」 */
+const centerBtnText = computed(() =>
+  overviewMode.value ? '火箭发射中心' : canIgnite.value ? '点火' : '复位',
+)
+const onCenterBtn = () => {
+  if (overviewMode.value) enterCenter()
+  else if (canIgnite.value) ignite()
+  else resetAll()
+}
+
+/** 操作提示随档位换，省得全景看一套、近景还看全景的说明 */
+const hintText = computed(() =>
+  overviewMode.value
+    ? '全景：左键拖动绕南北极轴转 · 滚轮缩放 · 俯仰有上限，翻不到南极 · 切视角走飞行动画'
+    : '近景：左键拖动绕火箭环视 · 滚轮缩放 · 点火后相机自动跟拍，点「复位」或「全景」回到初始',
+)
+
+/** 回全景 = 一切归零：火箭、分离件、时间轴、HUD 全回初始，再从当前机位弧线飞回全景 */
+function backToOverview() {
+  if (overviewMode.value) {
+    enterOverview(true)
+    return
+  }
+  resetAll(true) // keepCamera：镜头不挪，物件瞬间归位
+  enterOverview()
+}
 
 const ovDown = (e) => {
   if (!overviewMode.value || camTween) return
@@ -1022,7 +1045,7 @@ const onUp = (e) => {
   dragTip.value = ''
 }
 
-function resetAll() {
+function resetAll(keepCamera = false) {
   phase.value = 'ready'
   Object.keys(separated).forEach((k) => (separated[k] = false))
   setFlamePower(0)
@@ -1053,10 +1076,27 @@ function resetAll() {
   sepAt = -1
   if (rocket) rocket.visible = true
   if (sky) sky.material.uniforms.uSpace.value = 0
-  resetting = true
+  resetting = !keepCamera
   // 机位也一并回家，省得用户哭诉"复位只复位了火箭"；复位一律回发射中心档
   camTween = null
-  if (camera) enterCenter(true)
+  if (keepCamera) {
+    // 全景档里复位：镜头留在全景不许挪，箭体/分离件直接瞬回原位
+    // （26000 外这点位移看不见，没必要再做一段插值动画）
+    if (rocket) {
+      rocket.position.set(0, ROCKET_Y0, 0)
+      rocket.rotation.set(0, 0, 0)
+    }
+    originals.forEach((d, o) => {
+      if (o.parent !== d.parent) d.parent.attach(o)
+      o.position.copy(d.pos)
+      o.rotation.copy(d.rot)
+      o.visible = true
+      o.userData.fly = null
+    })
+    prevRocketY = rocket ? rocket.position.y : 0
+  } else if (camera) {
+    enterCenter(true)
+  }
 
   // 尾焰回到一级底部
   if (flame && rocket) {
@@ -1542,24 +1582,21 @@ onUnmounted(() => {
       <span class="hud-stage">{{ stageText }}</span>
     </div>
 
-    <div class="timeline">
+    <div class="timeline" :class="{ 'is-ov': overviewMode }">
       <div class="tl-tools">
-        <button class="ctrl-btn ghost" :class="{ active: !overviewMode }" @click="toggleCenter">
-          火箭发射中心
-        </button>
-        <button class="ctrl-btn ghost" :class="{ active: overviewMode }" @click="toggleOverview">
+        <button class="ctrl-btn ghost" :class="{ active: overviewMode }" @click="backToOverview">
           {{ overviewMode ? '全景中' : '全景' }}
         </button>
         <button
           class="ctrl-btn ghost"
-          :class="{ 'ignite-btn': canIgnite }"
-          @click="onResetClick"
+          :class="{ active: !overviewMode, 'ignite-btn': canIgnite && !overviewMode }"
+          @click="onCenterBtn"
         >
-          {{ canIgnite ? '点火' : '复位' }}
+          {{ centerBtnText }}
         </button>
         <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? '🔇 静音' : '🔊 音效' }}</button>
       </div>
-      <div class="tl-main">
+      <div v-show="!overviewMode" class="tl-main">
         <div class="tl-labels">
           <span
             v-for="(m, i) in MARKERS"
@@ -1585,7 +1622,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div class="hint">全景：左键拖动绕南北极轴转 · 滚轮缩放 · 俯仰有上限，翻不到南极 · 切视角走飞行动画</div>
+    <div class="hint">{{ hintText }}</div>
 
     <div v-if="errText" class="err-bar">{{ errText }}</div>
   </div>
@@ -1747,6 +1784,12 @@ onUnmounted(() => {
   .tl-main {
     flex: 1 1 auto;
     min-width: 0;
+  }
+
+  // 全景档：底下没有进度条，面板缩成一排按钮，别占着半个屏幕
+  .timeline.is-ov {
+    width: auto;
+    padding: 6px 12px;
   }
 
   .tl-labels {

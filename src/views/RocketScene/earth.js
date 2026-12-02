@@ -237,12 +237,12 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
 
   // 大气层：真实厚度 100 km 的球壳，负责紧贴球缘那一圈锐利的蓝白光
   const atmo = new THREE.Mesh(
-    new THREE.SphereGeometry(radius + atmoAlt, 128, 96),
+    new THREE.SphereGeometry(radius + atmoAlt/2, 128, 96),
     new THREE.ShaderMaterial({
       uniforms: {
         uSun: { value: SUN_DIR.clone() },
-        uPow: { value: 3.1 },
-        uStrength: { value: 1.30 },
+        uPow: { value: 6.1 },
+        uStrength: { value: 2.30 },
         uTint: { value: new THREE.Color(0.40, 0.80, 1.0) },
       },
       vertexShader: atmoVert,
@@ -253,7 +253,7 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
     }),
   )
   atmo.name = 'earthAtmosphere'
-  // g.add(atmo)
+  g.add(atmo)
 
   // 大气辉光：EarthScene earthGlow 的同一套壳与公式，参数按"贴边亮蓝带"重新配。
   // BackSide 只画远侧那半边，被球体挡住，露出来的就是球缘外侧那一圈；
