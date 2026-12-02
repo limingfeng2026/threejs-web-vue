@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import * as THREE from 'three'
 import SceneView from '@/components/SceneView/index.js'
 import { createRocketModel, buildPad, createSatellite } from './model.js'
@@ -14,15 +14,20 @@ let camera = null
 let controls = null
 let rocket = null
 let flame = null
+let groundJet = null
 let sky = null
 let stars = null
 let earthBody = null
 let earthAtmo = null
 let earthHalo = null
 
-let ROCKET_Y0 = -0.95
+let ROCKET_Y0 = 1.05
 let ROCKET_S = 1 // 模型（按 11.8 单位高建）→ 真实 58 m 的缩放比
-let CAM_START = { x: 17.5, y: 7.4, z: 23 }
+let CAM_START = { x: 17.5, y: 8.6, z: 23 }
+// 准星高度：取箭体中下部（原来 7.25 过半，整箭在画面里偏下，喷口和尾焰被底部面板吃掉）
+const FOCUS_Y_K = 5.2
+// 尾焰挂点：抬到一级尾段裙（0.58），不然点火时整根焰都埋在台面圆孔下，俯视根本看不见
+const FLAME_ANCHOR_Y = 0.09
 const VIEW_TARGET = new THREE.Vector3(0, 6.3, 0)
 
 // ==================== 尺度 / 物理口径 ====================
@@ -101,7 +106,7 @@ const altText = ref('0.0')
 const stageText = ref('待发射')
 let lastHudAt = -1
 let baseTilt = 0 // 弹道倾角基线，抖动只在它上面加噪
-let readyAt = 0 // 自动点火的倒计时起点
+let readyAt = 0 // 解锁手动点火前的等待时间（保留作状态记录，点火已改为按钮触发）
 let payload = null // 入轨后的卫星组合体
 let orbitPhi = 0
 let sepAt = -1
@@ -120,6 +125,10 @@ const MARKERS = [
 ]
 
 const markerFrac = (t) => clamp01(t / T_SEP) * 100
+
+// 复位按钮未点火时显示"点火"：点它就是点火；已经点过火（飞行/入轨中）才显示"复位"
+const canIgnite = computed(() => phase.value === 'ready')
+const onResetClick = () => (canIgnite.value ? ignite() : resetAll())
 
 const trackRef = ref(null)
 const progress = ref(0) // 0~1，播放头 / 拖动指针位置
@@ -280,12 +289,34 @@ const setFlamePower = (p) => {
   }
 }
 
+/** 焰长系数：点火那一下从 0.2 拉到 1，尾焰才有"从喷口射出来"的动态，而不是整根瞬间点亮 */
+const setFlameLen = (k) => {
+  if (flame && flame.userData.setLen) flame.userData.setLen(k)
+  boosterFlames.forEach((f) => {
+    if (f.parent && f.parent.userData.fly) return
+    if (f.userData.setLen) f.userData.setLen(k)
+  })
+}
+
+/** 横向铺开系数：点火瞬间火焰往四周翻卷，包住箭尾，之后收成一根 */
+const setFlameWide = (w) => {
+  if (flame && flame.userData.setWide) flame.userData.setWide(w)
+  boosterFlames.forEach((f) => {
+    if (f.parent && f.parent.userData.fly) return
+    if (f.userData.setWide) f.userData.setWide(w)
+  })
+}
+
 const ignite = () => {
   if (phase.value !== 'ready') return
   phase.value = 'ignition'
   ignStart = elapsed
   stageText.value = '点火 · 推力建立'
   lastThrustSent = -1
+  // 一按就有半截火冲出来，剩下的在 ignition 段里长满
+  setFlameLen(0.5)
+  setFlamePower(0.38)
+  setFlameWide(1.5)
   audio.start() // 必须在点击里创建 AudioContext，否则浏览器不给放
 }
 
@@ -413,11 +444,13 @@ function seekTo(t) {
       flame.position.set(0, rocket.userData.nozzleY.stage2, 0)
     } else {
       rocket.add(flame)
-      flame.position.set(0, rocket.userData.nozzleY.stage1 + 0.05, 0)
+      flame.position.set(0, FLAME_ANCHOR_Y, 0)
     }
     flame.scale.set(1, 1, 1)
   }
   setFlamePower(t > 0.05 && t < T_SECO ? 0.95 : 0)
+  setFlameLen(1)
+  setFlameWide(1)
 
   // 已经过掉的节点：直接从箭体上摘掉，当作早抛了
   if (t >= T_TOWER) hideNode(parts.escapeTower, 'escapeTower')
@@ -561,7 +594,7 @@ function aimAtRocket() {
   if (!controls || !rocket) return
   const focus = payload
     ? payload.position.clone()
-    : new THREE.Vector3(rocket.position.x, rocket.position.y + 7.25 * ROCKET_S, 0)
+    : new THREE.Vector3(rocket.position.x, rocket.position.y + FOCUS_Y_K * ROCKET_S, 0)
   controls.target.copy(focus)
   camera.lookAt(controls.target)
   controls.update()
@@ -663,6 +696,8 @@ function resetAll() {
   baseTilt = 0
   readyAt = elapsed
   ascentVel = 0
+  setFlameLen(0)
+  setFlameWide(1)
   clearTrail()
   clockText.value = 'T+ 00:00.0'
   altText.value = '0.0'
@@ -687,7 +722,7 @@ function resetAll() {
   // 尾焰回到一级底部
   if (flame && rocket) {
     rocket.add(flame)
-    flame.position.set(0, rocket.userData.nozzleY.stage1 + 0.05, 0)
+    flame.position.set(0, FLAME_ANCHOR_Y, 0)
     flame.scale.set(1, 1, 1)
   }
   originals.forEach((d, o) => (o.userData.fly = null))
@@ -770,13 +805,14 @@ onMounted(() => {
   // 箭塔/发射台/水泥坪都是按"箭模型旧单位"建的，统一缩到真 1:1，才算和高度同一把尺子
   rocket = createRocketModel()
   ROCKET_S = ROCKET_H / (rocket.userData.totalHeight || 11.8)
-  ROCKET_Y0 = -0.95 * ROCKET_S
-  CAM_START = { x: 17.5 * ROCKET_S, y: 7.4 * ROCKET_S, z: 23 * ROCKET_S }
+  ROCKET_Y0 = 1.05 * ROCKET_S
+  CAM_START = { x: 17.5 * ROCKET_S, y: 8.6 * ROCKET_S, z: 23 * ROCKET_S }
   rocket.scale.setScalar(ROCKET_S)
   rocket.position.y = ROCKET_Y0
   scene.add(rocket)
   pad.scale.setScalar(ROCKET_S)
   scene.add(pad)
+  groundJet = pad.userData.groundJet || null
   apronG.scale.setScalar(ROCKET_S)
   scene.add(apronG)
   buildTrail()
@@ -821,18 +857,33 @@ onMounted(() => {
       boosterFlames.forEach((f) => f.userData.tick(elapsed + 0.7))
       if (stars) stars.material.uniforms.uTime.value = elapsed
 
-      // 开场/复位后自动点火倒计时：ignite 之前是个没人调用的死函数，火箭一直杵着不动
-      if (phase.value === 'ready' && !dragging.value && elapsed - readyAt > 1.6) ignite()
+      // 导流槽火舌：跟着推力亮，箭一离台就随高度淡掉
+      if (groundJet) {
+        const gjp = thrustLevel * clamp01(1 - altAt(elapsed) / 5)
+        groundJet.visible = gjp > 0.04
+        groundJet.material.opacity = gjp * 0.8
+        groundJet.scale.set(0.85 + 0.28 * Math.sin(elapsed * 9.3), 1, 0.9 + 0.18 * Math.sin(elapsed * 6.1 + 1.2))
+      }
 
-      // 点火：火焰 1.4s 起满，箭体轻微抖动，台面开始滚烟
+      // 点火交给"点火"按钮（复位后不再自己偷偷烧起来），这里只跑点火过程的动画
+      // 0–0.45s：焰长从 0.18 拉到满、推力过冲一下再回落 —— 尾焰是"射出来"的，不是整根瞬间亮
       if (phase.value === 'ignition' && ignStart >= 0) {
-        const k = clamp01((elapsed - ignStart) / 1.4)
-        setFlamePower(easeOutQuad(k) * 0.95)
+        const sinceIgn = elapsed - ignStart
+        const jet = clamp01(sinceIgn / 0.28) // 喷射展开：0.28s 内整根焰冲出来
+        const k = clamp01(sinceIgn / 1.2) // 推力建立
+        const over = 1 + 0.35 * Math.exp(-sinceIgn * 3) // 点火那一下的过冲
+        setFlameLen(0.5 + 0.5 * easeOutQuad(jet))
+        // 点火瞬间横向铺开包住箭尾，0.5s 内收成一根
+        setFlameWide(1 + 0.5 * Math.exp(-sinceIgn * 2.2))
+        // 别从 0 开始涨：一按就有一团火冲出来（0.4 起步），0.28s 内到 1
+        setFlamePower(Math.min(1, (0.4 + 0.6 * easeOutQuad(jet)) * over) * 0.95)
         shakeAmp = easeOutQuad(k) * 0.9
         if (k >= 1) {
           phase.value = 'flight'
           flying = true
           liftStart = elapsed
+          setFlameLen(1)
+          setFlameWide(1)
         }
       }
 
@@ -1019,7 +1070,7 @@ onMounted(() => {
           // 跟随：target 盯住火箭（入轨后盯卫星），第三人称贴上去，控制器此刻是关的
           const focus = payload
             ? payload.position.clone()
-            : new THREE.Vector3(rocket.position.x, rocket.position.y + 7.25 * ROCKET_S, 0)
+            : new THREE.Vector3(rocket.position.x, rocket.position.y + FOCUS_Y_K * ROCKET_S, 0)
           const back = (payload ? 14 : 16) * ROCKET_S
           const side = (payload ? 8 : 16) * ROCKET_S
           const up = (payload ? 10 : 22) * ROCKET_S
@@ -1037,7 +1088,7 @@ onMounted(() => {
           // 于是火箭越升越高、镜头就原地抬头目送它飞出画面
           const focus = payload
             ? payload.position.clone()
-            : new THREE.Vector3(rocket.position.x, rocket.position.y + 7.25 * ROCKET_S, 0)
+            : new THREE.Vector3(rocket.position.x, rocket.position.y + FOCUS_Y_K * ROCKET_S, 0)
           controls.target.copy(focus)
           controls.update()
         }
@@ -1107,7 +1158,13 @@ onUnmounted(() => {
         <button class="ctrl-btn ghost" :class="{ active: followMode }" @click="toggleFollow">
           {{ followMode ? '跟随中' : '跟随' }}
         </button>
-        <button class="ctrl-btn ghost" @click="resetAll">复位</button>
+        <button
+          class="ctrl-btn ghost"
+          :class="{ 'ignite-btn': canIgnite }"
+          @click="onResetClick"
+        >
+          {{ canIgnite ? '点火' : '复位' }}
+        </button>
         <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? '🔇 静音' : '🔊 音效' }}</button>
       </div>
       <div class="tl-main">
@@ -1215,7 +1272,7 @@ onUnmounted(() => {
   .flight-hud {
     position: absolute;
     left: 50%;
-    bottom: 132px;
+    bottom: 96px;
     transform: translateX(-50%);
     display: flex;
     align-items: center;
@@ -1263,14 +1320,14 @@ onUnmounted(() => {
   .timeline {
     position: absolute;
     left: 50%;
-    bottom: 22px;
+    bottom: 14px;
     transform: translateX(-50%);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 4px;
     width: min(820px, calc(100% - 40px));
-    padding: 10px 16px 16px;
-    border-radius: 12px;
+    padding: 8px 14px;
+    border-radius: 10px;
     background: rgba(10, 16, 28, 0.68);
     border: 1px solid rgba(120, 170, 255, 0.18);
     backdrop-filter: blur(10px);
@@ -1281,13 +1338,16 @@ onUnmounted(() => {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 6px;
+    justify-content: center;
+    gap: 5px;
     flex: 0 0 auto;
+    margin-bottom: 0;
 
     .ctrl-btn {
-      height: 26px;
-      padding: 0 12px;
-      font-size: 11.5px;
+      height: 22px;
+      padding: 0 10px;
+      font-size: 11px;
+      line-height: 1;
       white-space: nowrap;
     }
   }
@@ -1299,21 +1359,21 @@ onUnmounted(() => {
 
   .tl-labels {
     position: relative;
-    height: 30px;
+    height: 21px;
   }
 
   .tl-label {
     position: absolute;
     top: 0;
-    font-size: 10px;
-    line-height: 14px;
+    font-size: 9.5px;
+    line-height: 11px;
     color: #8ea3c4;
     white-space: nowrap;
     transform: translateX(-50%);
     pointer-events: none;
 
     &.row1 {
-      top: 15px;
+      top: 10px;
     }
 
     &.start {
@@ -1327,21 +1387,21 @@ onUnmounted(() => {
 
   .tl-track {
     position: relative;
-    height: 10px;
-    margin: 0 0 18px;
-    border-radius: 5px;
+    height: 8px;
+    margin: 0 0 14px;
+    border-radius: 4px;
     cursor: pointer;
     touch-action: none;
     background: rgba(38, 55, 86, 0.9);
 
-    // 视觉只有 10px，但上下各扩 14px 的命中区，三角指针也一并罩住
+    // 视觉只有 8px，但上下各扩十几像素的命中区，三角指针也一并罩住
     &::after {
       content: '';
       position: absolute;
       left: -4px;
       right: -4px;
-      top: -14px;
-      bottom: -26px;
+      top: -12px;
+      bottom: -20px;
     }
   }
 
@@ -1359,7 +1419,7 @@ onUnmounted(() => {
     left: 0;
     top: 0;
     bottom: 0;
-    border-radius: 5px;
+    border-radius: 4px;
     background: linear-gradient(90deg, #ffcf7a, #6fb6ff);
     box-shadow: 0 0 12px rgba(120, 180, 255, 0.45);
     pointer-events: none;
@@ -1367,20 +1427,20 @@ onUnmounted(() => {
 
   .tl-pointer {
     position: absolute;
-    bottom: -18px;
+    bottom: -14px;
     width: 0;
     height: 0;
     transform: translateX(-50%);
-    border-left: 11px solid transparent;
-    border-right: 11px solid transparent;
-    border-bottom: 18px solid #bfe0ff;
+    border-left: 9px solid transparent;
+    border-right: 9px solid transparent;
+    border-bottom: 14px solid #bfe0ff;
     filter: drop-shadow(0 0 7px rgba(130, 190, 255, 0.85));
     pointer-events: none;
 
     .tl-tip {
       position: absolute;
       left: 50%;
-      bottom: 18px;
+      bottom: 14px;
       transform: translateX(-50%);
       padding: 2px 8px;
       border-radius: 6px;
@@ -1417,6 +1477,14 @@ onUnmounted(() => {
       border-color: rgba(150, 205, 255, 0.85);
       background: rgba(58, 110, 180, 0.85);
       box-shadow: 0 0 12px rgba(110, 180, 255, 0.45);
+    }
+
+    // 未点火：这颗按钮是"点火"，给个暖色警示，跟灰色复位区分开
+    &.ignite-btn {
+      color: #ffe7cf;
+      border-color: rgba(255, 168, 96, 0.75);
+      background: rgba(120, 58, 26, 0.78);
+      box-shadow: 0 0 12px rgba(255, 150, 70, 0.35);
     }
 
     &:hover:not(:disabled) {

@@ -223,7 +223,7 @@ function buildStage1() {
   const flagW = 0.2
   const flagR = R1 * 1.012 + (flagW * flagW) / (8 * R1) + 0.004
   const flag = new THREE.Mesh(new THREE.PlaneGeometry(flagW, 0.13), flagMat())
-  flag.position.set(Math.sin(Math.PI * 0.7) * flagR, 4.15, Math.cos(Math.PI * 0.7) * flagR)
+  flag.position.set(Math.sin(Math.PI * 0.7) * flagR, 8.15, Math.cos(Math.PI * 0.7) * flagR)
   flag.rotation.y = Math.PI * 0.7
   flag.userData.part = 'stage1'
   g.add(flag)
@@ -262,9 +262,8 @@ function buildStage2() {
   }
 
   // 红字“神舟”+ 蓝字“中国航天”
-  stackChars(g, '神舟', { r: R1 * 1.014, yTop: STAGE2_TOP - 0.62, size: 0.15, gap: 0.19, color: '#c1121f', part: 'stage2' })
-  stackChars(g, '中国', { r: R1 * 1.014, yTop: 7.0 - 0.2, size: 0.12, gap: 0.15, color: '#16325a', part: 'stage2' })
-  stackChars(g, '航天', { r: R1 * 1.014, yTop: 5.86, size: 0.1, gap: 0.12, color: '#e9ecf2', part: 'stage2' })
+  stackChars(g, '中国', { r: R1, yTop: 7, size: 0.3, gap: 0.25, color: '#16325a', part: 'stage2' })
+  stackChars(g, '航天', { r: R1, yTop: 6.5, size: 0.3, gap: 0.25, color: '#16325a', part: 'stage2' })
 
   return g
 }
@@ -436,7 +435,7 @@ function buildPad() {
   g.name = 'launchPad'
 
   // 圆形混凝土台面：中间留导流孔，火焰才能从台面里露出来，不然被台板整块挡住
-  const deck = new THREE.Mesh(new THREE.RingGeometry(1.15, 5.6, 48), M.pad)
+  const deck = new THREE.Mesh(new THREE.RingGeometry(2.2, 5.6, 48), M.pad)
   deck.name = 'padDeck'
   deck.userData.part = 'pad'
   deck.rotation.x = -Math.PI / 2
@@ -444,18 +443,19 @@ function buildPad() {
   deck.receiveShadow = true
   g.add(deck)
 
-  const outerWall = mesh(new THREE.CylinderGeometry(5.6, 5.6, 0.7, 48, 1, true), M.pad, 'padOuterWall', 'pad')
-  outerWall.position.y = -0.35
+  const outerWall = mesh(new THREE.CylinderGeometry(5.6, 5.6, 2.2, 48, 1, true), M.pad, 'padOuterWall', 'pad')
+  outerWall.position.y = -1.1
   g.add(outerWall)
 
-  const wellWall = mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.7, 32, 1, true), M.padDark, 'padWell', 'pad')
-  wellWall.position.y = -0.35
+  // 导流孔挖深一点：太浅的话点火瞬间整根尾焰都埋在孔下面，俯视角只能看到一点点亮
+  const wellWall = mesh(new THREE.CylinderGeometry(2.2, 2.2, 2.2, 32, 1, true), M.padDark, 'padWell', 'pad')
+  wellWall.position.y = -1.1
   wellWall.material.side = THREE.DoubleSide
   g.add(wellWall)
 
-  const wellFloor = mesh(new THREE.CircleGeometry(1.15, 32), M.padDark, 'padWellFloor', 'pad')
+  const wellFloor = mesh(new THREE.CircleGeometry(2.2, 32), M.padDark, 'padWellFloor', 'pad')
   wellFloor.rotation.x = -Math.PI / 2
-  wellFloor.position.y = -0.66
+  wellFloor.position.y = -2.18
   g.add(wellFloor)
 
   const rimRing = mesh(new THREE.TorusGeometry(5.6, 0.12, 8, 48), M.padDark, 'padRim', 'pad')
@@ -465,6 +465,17 @@ function buildPad() {
 
   // 导流槽改由台面中央的导流孔承担，不再单独铺一条板
 
+  // 箭体抬到台面上方，靠四根支撑臂托住尾段（真实发射台上也是这样架的）
+  for (let i = 0; i < 4; i++) {
+    const a = (Math.PI / 2) * i + Math.PI / 4
+    const arm = mesh(new THREE.BoxGeometry(0.22, 1.05, 0.22), M.dark, `padArm_${i}`, 'pad')
+    arm.position.set(Math.cos(a) * 1.45, 0.52, Math.sin(a) * 1.45)
+    g.add(arm)
+    const head = mesh(new THREE.BoxGeometry(0.5, 0.16, 0.5), M.dark, `padArmHead_${i}`, 'pad')
+    head.position.set(Math.cos(a) * 1.45, 1.05, Math.sin(a) * 1.45)
+    g.add(head)
+  }
+
   // 四个小支腿，别做成水泥墩
   for (let i = 0; i < 4; i++) {
     const a = (Math.PI / 2) * i + Math.PI / 4
@@ -473,29 +484,109 @@ function buildPad() {
     g.add(leg)
   }
 
-  // 塔架：放在箭体后侧（相机在 +x+z，塔架走 -x-z），做成能看出结构的桁架
+  // 活动发射塔：长征 2F 的塔比箭还高（实物 75 m 塔对 58 m 箭），所以这里塔高取箭高的 1.3 倍。
+  // 桁架方塔：4 根主立柱 + 逐层横梁/斜撑/平台，另配 3 层摆杆和顶部避雷针。
   const towerG = new THREE.Group()
-  towerG.position.set(-7.2, 0.35, -6.2)
-  towerG.rotation.y = Math.PI / 5
-  for (const sx of [-0.75, 0.75]) {
-    for (const sz of [-0.6, 0.6]) {
-      const post = mesh(new THREE.BoxGeometry(0.13, 6.2, 0.13), M.grid, 'towerPost', 'pad')
-      post.position.set(sx, 3.1, sz)
+  towerG.position.set(-3.62, 0, -1.52)
+  // 让塔的本地 +x 正对箭体，摆杆才是指着箭的
+  towerG.rotation.y = -0.398
+  const TW = 1.0 // 塔身半宽
+  const TH = 13.4 // 塔高（箭高 11.8 的 1.24 倍，和实物 75m 塔 / 58m 箭对得上）
+  for (const sx of [-TW, TW]) {
+    for (const sz of [-TW, TW]) {
+      const post = mesh(new THREE.BoxGeometry(0.11, TH, 0.11), M.grid, 'towerPost', 'pad')
+      post.position.set(sx, TH / 2, sz)
       towerG.add(post)
     }
   }
-  for (let level = 0; level < 4; level++) {
-    for (const sz of [-0.6, 0.6]) {
-      const beam = mesh(new THREE.BoxGeometry(1.6, 0.09, 0.09), M.grid, 'towerBeam', 'pad')
-      beam.position.set(0, 0.75 + level * 1.5, sz)
+  const LV = 1.28
+  for (let i = 0, y = 0.55; y <= TH + 0.01; i++, y += LV) {
+    for (const sz of [-TW, TW]) {
+      const beam = mesh(new THREE.BoxGeometry(TW * 2, 0.06, 0.06), i % 4 === 0 ? M.red : M.grid, 'towerBeam', 'pad')
+      beam.position.set(0, y, sz)
       towerG.add(beam)
     }
-    const diag = mesh(new THREE.BoxGeometry(0.8, 1.5, 0.07), M.grid, 'towerBrace', 'pad')
-    diag.position.set(0.75, 0.75 + level * 1.5, 0)
-    diag.rotation.x = (level % 2 ? 1 : -1) * 0.55
-    towerG.add(diag)
+    for (const sx of [-TW, TW]) {
+      const beam = mesh(new THREE.BoxGeometry(0.06, 0.06, TW * 2), M.grid, 'towerBeam', 'pad')
+      beam.position.set(sx, y, 0)
+      towerG.add(beam)
+    }
+    // 每隔两层铺一块检修平台
+    if (i % 2 === 1) {
+      const deck = mesh(new THREE.BoxGeometry(TW * 2 + 0.14, 0.045, TW * 2 + 0.14), M.dark, 'towerDeck', 'pad')
+      deck.position.set(0, y, 0)
+      towerG.add(deck)
+    }
+    // 斜撑：交替方向，桁架味儿就靠它
+    for (const sz of [-TW, TW]) {
+      const diag = mesh(new THREE.BoxGeometry(0.05, LV * 1.25, 0.05), M.grid, 'towerBrace', 'pad')
+      diag.position.set(0, y + LV / 2, sz)
+      diag.rotation.z = i % 2 ? 0.78 : -0.78
+      towerG.add(diag)
+    }
+    for (const sx of [-TW, TW]) {
+      const diag = mesh(new THREE.BoxGeometry(0.05, LV * 1.25, 0.05), M.grid, 'towerBrace', 'pad')
+      diag.position.set(sx, y + LV / 2, 0)
+      diag.rotation.x = i % 2 ? 0.78 : -0.78
+      towerG.add(diag)
+    }
   }
+  // 三层摆杆：平时搭在箭体上给箭供气/送电，发射前摆开
+  for (const [yy, len] of [
+    [4.0, 2.6],
+    [8.2, 2.6],
+    [11.2, 2.4],
+  ]) {
+    const arm = mesh(new THREE.BoxGeometry(len, 0.09, 0.09), M.grid, 'towerArm', 'pad')
+    arm.position.set(TW + len / 2 - 0.05, yy, 0)
+    towerG.add(arm)
+    const clamp1 = mesh(new THREE.BoxGeometry(0.12, 0.44, 0.44), M.dark, 'towerClamp', 'pad')
+    clamp1.position.set(TW + len - 0.05, yy, 0)
+    towerG.add(clamp1)
+    const hinge = mesh(new THREE.BoxGeometry(0.16, 0.24, 0.24), M.dark, 'towerHinge', 'pad')
+    hinge.position.set(TW - 0.04, yy, 0)
+    towerG.add(hinge)
+  }
+  // 塔顶平台 + 避雷针
+  const cap = mesh(new THREE.BoxGeometry(TW * 2 + 0.3, 0.08, TW * 2 + 0.3), M.dark, 'towerCap', 'pad')
+  cap.position.set(0, TH + 0.04, 0)
+  towerG.add(cap)
+  const mast = mesh(new THREE.CylinderGeometry(0.045, 0.05, 2.3, 8), M.grid, 'towerMast', 'pad')
+  mast.position.set(0, TH + 1.2, 0)
+  towerG.add(mast)
+  const tip = mesh(new THREE.ConeGeometry(0.055, 0.36, 8), M.dark, 'towerTip', 'pad')
+  tip.position.set(0, TH + 2.5, 0)
+  towerG.add(tip)
   g.add(towerG)
+
+  // 贴地火环：孔里冲出来的火焰把台面烫成一片环状亮光，换什么机位都看得见
+  // （试过"朝某个方向的一长条火舌"，朝 +x 被底部面板压住、朝 +z 被透视压成一条线，都不稳）
+  const jetTex = makeTex(160, 160, (ctx, w, h) => {
+    const rg = ctx.createRadialGradient(w / 2, h / 2, w * 0.05, w / 2, h / 2, w * 0.5)
+    rg.addColorStop(0, 'rgba(255,255,252,0.95)')
+    rg.addColorStop(0.22, 'rgba(255,241,216,0.9)')
+    rg.addColorStop(0.46, 'rgba(255,208,152,0.5)')
+    rg.addColorStop(0.72, 'rgba(255,172,98,0.2)')
+    rg.addColorStop(1, 'rgba(255,150,70,0)')
+    ctx.fillStyle = rg
+    ctx.fillRect(0, 0, w, h)
+  })
+  const jetMat = new THREE.MeshBasicMaterial({
+    map: jetTex,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    opacity: 0,
+  })
+  const groundJet = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 6.4), jetMat)
+  groundJet.name = 'groundJet'
+  groundJet.rotateX(-Math.PI / 2)
+  groundJet.position.set(0, 0.07, 1.2)
+  groundJet.visible = false
+  g.add(groundJet)
+  g.userData.groundJet = groundJet
 
   return g
 }
@@ -619,7 +710,9 @@ const plumeFragmentShader = /* glsl */ `
 
     // 首尾淡出：喷口不硬切，焰尾拉得更长再收
     float fade = smoothstep(0.0, 0.10, vLife) * (1.0 - smoothstep(0.88, 1.0, vLife));
-    float a = soft * fade * (0.0225 + 0.0190 * vSeed) * uPower;
+    // 单粒子透明度：11.8 单位 = 11.8 km 的标尺下相机离箭 20~30 单位，粒子点径只有十几像素，
+    // 原来 0.02 的系数叠不满一片亮，火焰几乎看不见 —— 这里按"看得见"重定到 0.07 量级
+    float a = soft * fade * (0.070 + 0.050 * vSeed) * uPower;
     // 激波节点更实、腰更透，整体保持高通透
     a *= 1.0 + shock * 2.0;
 
@@ -857,7 +950,7 @@ export function createFlame(scale = 1, light = false) {
     count: light ? 520 : 1200,
     length: 5.8,
     radius: 0.42,
-    pointScale: 1.1,
+    pointScale: 1.35,
     turb: 1.0,
     core: 0,
   })
@@ -867,7 +960,7 @@ export function createFlame(scale = 1, light = false) {
     count: light ? 380 : 900,
     length: 4.6,
     radius: 0.20,
-    pointScale: 0.9,
+    pointScale: 1.1,
     turb: 0.5,
     core: 1,
   })
@@ -901,12 +994,33 @@ export function createFlame(scale = 1, light = false) {
     })
     g.visible = p > 0.01
   }
+  // 喷口"射出来"用：k 是焰长系数（0 = 只冒一点点，1 = 满长）。
+  // 点火瞬间从 0 拉到 1，焰流就有一个从喷口往下长的过程，而不是整根一下子点亮。
+  const lenBase = []
+  if (warm.mat.uniforms.uLength) lenBase.push([warm.mat.uniforms.uLength, 5.8])
+  if (core.mat.uniforms.uLength) lenBase.push([core.mat.uniforms.uLength, 4.6])
+  if (!light) {
+    const sparksMat = mats[2]
+    if (sparksMat && sparksMat.uniforms && sparksMat.uniforms.uLength) lenBase.push([sparksMat.uniforms.uLength, 5.2])
+  }
+  const shockGroup = g.children.find((c) => c.name === 'shockCore')
+  g.userData.setLen = (k) => {
+    const t = Math.max(0.02, Math.min(1.6, k))
+    lenBase.forEach(([u, base]) => (u.value = base * t))
+    if (shockGroup) shockGroup.scale.set(1, t, 1)
+  }
+  // 点火那一下火焰会横向铺开包住箭尾（真实点火时火球是往四周翻的），w 就是横向倍率
+  g.userData.setWide = (w) => {
+    const s = Math.max(0.6, Math.min(2.2, w))
+    g.scale.set(s, 1, s)
+  }
   g.userData.tick = (t) => {
     mats.forEach((m) => {
       if (m.uniforms && m.uniforms.uTime) m.uniforms.uTime.value = t
     })
   }
   g.userData.setPower(0)
+  g.userData.setLen(1)
 
   return g
 }
@@ -1160,7 +1274,7 @@ export function createRocketModel() {
   root.add(buildBoosters())
 
   const flame = createFlame()
-  flame.position.y = 0.04
+  flame.position.y = 0.09 // 一级喷管口下方一点，火焰从箭底喷出去
   root.add(flame)
 
   root.userData.flame = flame
