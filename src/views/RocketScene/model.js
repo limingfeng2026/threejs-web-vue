@@ -465,15 +465,44 @@ function buildPad() {
 
   // 导流槽改由台面中央的导流孔承担，不再单独铺一条板
 
-  // 箭体抬到台面上方，靠四根支撑臂托住尾段（真实发射台上也是这样架的）
+  // 活动发射平台：火箭是"坐"在这块平台上的（参考实拍里那圈蓝色的发射平台 + 黄色托架），
+  // 平台中间留孔给喷管，四角用斜撑腿撑到台面上，看上去落地而不是悬空
+  const lpMat = new THREE.MeshStandardMaterial({ color: 0x2b4a86, roughness: 0.52, metalness: 0.35 })
+  const lpRim = new THREE.MeshStandardMaterial({ color: 0x39507e, roughness: 0.7, metalness: 0.25 })
+  const yrMat = new THREE.MeshStandardMaterial({ color: 0xd0a521, roughness: 0.45, metalness: 0.45 })
+  const LP_H = 0.55
+  const LP_R = 1.72
+  const LP_HOLE = 1.0 // 孔开大一点，尾焰才能从平台里露出来一截
+  const deckRing = mesh(new THREE.CylinderGeometry(LP_R, LP_R, LP_H, 28, 1, true), lpMat, 'platformWall', 'pad')
+  deckRing.position.y = LP_H / 2
+  g.add(deckRing)
+  const topRing = mesh(new THREE.RingGeometry(LP_HOLE, LP_R, 28), lpMat, 'platformTop', 'pad')
+  topRing.rotation.x = -Math.PI / 2
+  topRing.position.y = LP_H
+  g.add(topRing)
+  const holeWall = mesh(new THREE.CylinderGeometry(LP_HOLE, LP_HOLE, LP_H, 20, 1, true), lpRim, 'platformHole', 'pad')
+  holeWall.position.y = LP_H / 2
+  holeWall.material.side = THREE.DoubleSide
+  g.add(holeWall)
+  const topRim = mesh(new THREE.TorusGeometry(LP_R, 0.05, 6, 28), yrMat, 'platformRim', 'pad')
+  topRim.rotation.x = Math.PI / 2
+  topRim.position.y = LP_H
+  g.add(topRim)
+  // 四角斜撑腿：从平台外侧斜下来落到台面上
   for (let i = 0; i < 4; i++) {
     const a = (Math.PI / 2) * i + Math.PI / 4
-    const arm = mesh(new THREE.BoxGeometry(0.22, 1.05, 0.22), M.dark, `padArm_${i}`, 'pad')
-    arm.position.set(Math.cos(a) * 1.45, 0.52, Math.sin(a) * 1.45)
-    g.add(arm)
-    const head = mesh(new THREE.BoxGeometry(0.5, 0.16, 0.5), M.dark, `padArmHead_${i}`, 'pad')
-    head.position.set(Math.cos(a) * 1.45, 1.05, Math.sin(a) * 1.45)
-    g.add(head)
+    const leg = mesh(new THREE.BoxGeometry(0.24, 0.55, 0.24), lpRim, `platformLeg_${i}`, 'pad')
+    leg.position.set(Math.cos(a) * 1.85, LP_H * 0.5, Math.sin(a) * 1.85)
+    leg.rotation.z = Math.cos(a) * 0.42
+    leg.rotation.x = -Math.sin(a) * 0.42
+    g.add(leg)
+  }
+  // 四个黄色托架：四个助推器就坐在这些块上（实拍里最显眼的黄家伙）
+  for (let i = 0; i < 4; i++) {
+    const a = (Math.PI / 2) * i + Math.PI / 4
+    const block = mesh(new THREE.BoxGeometry(0.55, LP_H, 0.55), yrMat, `platformSaddle_${i}`, 'pad')
+    block.position.set(Math.cos(a) * 0.96, LP_H / 2, Math.sin(a) * 0.96)
+    g.add(block)
   }
 
   // 四个小支腿，别做成水泥墩
@@ -580,10 +609,10 @@ function buildPad() {
     toneMapped: false,
     opacity: 0,
   })
-  const groundJet = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 6.4), jetMat)
+  const groundJet = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 5.2), jetMat)
   groundJet.name = 'groundJet'
   groundJet.rotateX(-Math.PI / 2)
-  groundJet.position.set(0, 0.07, 1.2)
+  groundJet.position.set(0, 0.585, 0.4) // 铺在发射平台上表面：孔里喷出来的火把台面烤亮
   groundJet.visible = false
   g.add(groundJet)
   g.userData.groundJet = groundJet

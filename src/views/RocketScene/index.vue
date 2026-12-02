@@ -21,7 +21,7 @@ let earthBody = null
 let earthAtmo = null
 let earthHalo = null
 
-let ROCKET_Y0 = 1.05
+let ROCKET_Y0 = 0.19
 let ROCKET_S = 1 // 模型（按 11.8 单位高建）→ 真实 58 m 的缩放比
 let CAM_START = { x: 17.5, y: 8.6, z: 23 }
 // 准星高度：取箭体中下部（原来 7.25 过半，整箭在画面里偏下，喷口和尾焰被底部面板吃掉）
@@ -805,7 +805,7 @@ onMounted(() => {
   // 箭塔/发射台/水泥坪都是按"箭模型旧单位"建的，统一缩到真 1:1，才算和高度同一把尺子
   rocket = createRocketModel()
   ROCKET_S = ROCKET_H / (rocket.userData.totalHeight || 11.8)
-  ROCKET_Y0 = 1.05 * ROCKET_S
+  ROCKET_Y0 = 0.19 * ROCKET_S
   CAM_START = { x: 17.5 * ROCKET_S, y: 8.6 * ROCKET_S, z: 23 * ROCKET_S }
   rocket.scale.setScalar(ROCKET_S)
   rocket.position.y = ROCKET_Y0
