@@ -41,28 +41,36 @@ const T_FAIRING = 196 // 整流罩分离
 const T_SECO = 580 // 二级发动机关机
 const T_SEP = 583 // 船箭分离，入轨
 const ORBIT_ALT = 202 // 入轨高度 200 km 量级
+
+// 视觉高度系数：HUD 报的 km 与画面里的单位 1:1（1 单位 = 1 km），
+// 火箭本体是刻意放大的展示比例，所以它飞到 190 km 时看着还认得出，但绝不可能是真照片里的小点。
+const ALT_VIS_K = 1
+const visAlt = (a) => a * ALT_VIS_K
 const ORBIT_W = 0.0011 // 真实近地轨道角速度：90 分钟一圈
 const ORBIT_SPEEDUP = 20 // 轨道演示倍速
 const EARTH_SPIN = 0.0044 // 地球自转（比真实 15°/h 快约 60 倍，否则肉眼看不出来）
 
-// 竖直方向的高度-时间曲线：刚起飞猛抬、越过卡门线后逐渐转平（真实弹道近似）
+// 竖直方向的高度-时间曲线：[秒, 高度 km]。起飞先猛后缓、越往上越接近停泊高度。
+// 注意顺序是"时间在前"，之前写成 [高度, 时间] 被当时间用，等于整条弹道都被压缩成了地面蠕动。
 const ALT_PROFILE = [
   [0, 0],
-  [20, 0.6],
-  [40, 3.0],
-  [60, 8.5],
-  [80, 17],
-  [100, 30],
-  [120, 45],
-  [140, 62],
-  [160, 82],
-  [180, 100],
-  [200, 122],
-  [240, 150],
-  [300, 170],
-  [400, 188],
-  [500, 197],
-  [580, ORBIT_ALT],
+  [2, 1],
+  [5, 5],
+  [8, 12],
+  [12, 22],
+  [18, 34],
+  [26, 48],
+  [36, 64],
+  [50, 82],
+  [70, 102],
+  [90, 120],
+  [110, 138],
+  [128, 152],
+  [160, 172],
+  [196, 186],
+  [240, 194],
+  [300, 198],
+  [583, ORBIT_ALT],
 ]
 
 function altAt(t) {
@@ -88,6 +96,8 @@ const clockText = ref('T+ 00:00.0')
 const altText = ref('0.0')
 const stageText = ref('待发射')
 let lastHudAt = -1
+let baseTilt = 0 // 弹道倾角基线，抖动只在它上面加噪
+let readyAt = 0 // 自动点火的倒计时起点
 let payload = null // 入轨后的卫星组合体
 let orbitPhi = 0
 let sepAt = -1
@@ -270,6 +280,7 @@ const ignite = () => {
   if (phase.value !== 'ready') return
   phase.value = 'ignition'
   ignStart = elapsed
+  stageText.value = '点火 · 推力建立'
   lastThrustSent = -1
   audio.start() // 必须在点击里创建 AudioContext，否则浏览器不给放
 }
@@ -330,7 +341,7 @@ function sepTower(parts) {
 function startOrbit(alt) {
   if (payload || !scene) return
   payload = createSatellite()
-  payload.position.set(0, ORBIT_ALT, 0)
+  payload.position.set(0, visAlt(ORBIT_ALT), 0)
   payload.scale.setScalar(0.55)
   payload.userData.deploy(0)
   scene.add(payload)
@@ -381,11 +392,13 @@ function seekTo(t) {
   flying = t > 0.05
   liftStart = flying ? elapsed - t : -1
   ignStart = -1
-  ascentVel = (altAt(t + 0.4) - altAt(t)) / 0.4
+  if (!flying) readyAt = elapsed + 2 // 拖回起点先歇两秒再自动点火，不然松手就窜
+  ascentVel = (visAlt(altAt(t + 0.4)) - visAlt(altAt(t))) / 0.4
 
   const alt = altAt(t)
-  rocket.position.set(driftX(t), ROCKET_Y0 + alt, 0)
-  rocket.rotation.set(0, 0, -pathTilt(alt))
+  baseTilt = -pathTilt(visAlt(alt))
+  rocket.position.set(driftX(t), ROCKET_Y0 + visAlt(alt), 0)
+  rocket.rotation.set(0, 0, baseTilt)
   rocket.visible = true
   if (sky) sky.material.uniforms.uSpace.value = clamp01((alt - 8) / 120)
 
@@ -414,7 +427,7 @@ function seekTo(t) {
     if (payload) {
       // 跳到入轨：卫星落到对应轨道相位，太阳翼从头开始展开（8s 动画，看得见）
       sepAt = elapsed
-      const r = EARTH_R + ORBIT_ALT
+      const r = EARTH_R + visAlt(ORBIT_ALT)
       payload.position.set(Math.sin(orbitPhi) * r, -EARTH_R + Math.cos(orbitPhi) * r, 0)
       const radial = new THREE.Vector3(payload.position.x, payload.position.y + EARTH_R, 0).normalize()
       payload.quaternion.setFromUnitVectors(UP, radial)
@@ -528,15 +541,15 @@ function pushTrail(x, y, z) {
 
 /** 真实弹道有重力转向：横向位移随高度累积，箭体跟着压低机头，轨迹才是一条能看见的斜线 */
 const pathX = (a) => (0.3 * a * a) / (a + 30)
-const driftX = (t) => pathX(altAt(t))
+const driftX = (t) => pathX(visAlt(altAt(t)))
 const pathTilt = (a) => Math.atan2(pathX(a + 0.05) - pathX(a), 0.05)
 
 /** 按真实高度曲线把 0~t 的路径整段补出来，跳段之后轨迹也不会断 */
 function rebuildTrail(t) {
   clearTrail()
   lastTrailPt.set(0, ROCKET_Y0, 0)
-  for (let tt = 0; tt <= t; tt += 2) pushTrail(driftX(tt), ROCKET_Y0 + altAt(tt), 0)
-  pushTrail(driftX(t), ROCKET_Y0 + altAt(t), 0)
+  for (let tt = 0; tt <= t; tt += 2) pushTrail(driftX(tt), ROCKET_Y0 + visAlt(altAt(tt)), 0)
+  pushTrail(driftX(t), ROCKET_Y0 + visAlt(altAt(t)), 0)
 }
 
 /** 机位钉死在原地，只把准星交给火箭：相机自己不飞，靠转头目送 */
@@ -643,6 +656,8 @@ function resetAll() {
   ignStart = -1
   liftStart = -1
   flying = false
+  baseTilt = 0
+  readyAt = elapsed
   ascentVel = 0
   clearTrail()
   clockText.value = 'T+ 00:00.0'
@@ -794,6 +809,9 @@ onMounted(() => {
       boosterFlames.forEach((f) => f.userData.tick(elapsed + 0.7))
       if (stars) stars.material.uniforms.uTime.value = elapsed
 
+      // 开场/复位后自动点火倒计时：ignite 之前是个没人调用的死函数，火箭一直杵着不动
+      if (phase.value === 'ready' && !dragging.value && elapsed - readyAt > 1.6) ignite()
+
       // 点火：火焰 1.4s 起满，箭体轻微抖动，台面开始滚烟
       if (phase.value === 'ignition' && ignStart >= 0) {
         const k = clamp01((elapsed - ignStart) / 1.4)
@@ -811,10 +829,9 @@ onMounted(() => {
         const t = elapsed - liftStart
         const alt = altAt(t)
         // 竖直速度用差分取，分离件继承它才有真实惯性
-        ascentVel = (altAt(t + 0.4) - alt) / 0.4
-        rocket.position.set(driftX(t), ROCKET_Y0 + alt, 0)
-        // 机头压向飞行方向，姿态和轨迹对得上
-        rocket.rotation.z = -pathTilt(alt)
+        ascentVel = (visAlt(altAt(t + 0.4)) - visAlt(alt)) / 0.4
+        baseTilt = -pathTilt(visAlt(alt))
+        rocket.position.set(driftX(t), ROCKET_Y0 + visAlt(alt), 0)
         shakeAmp = Math.max(0.05, 0.6 * Math.exp(-t * 0.35))
 
         // 真空段尾焰膨胀：越高越发散，但不改焰尾颜色
@@ -829,6 +846,9 @@ onMounted(() => {
         boosterFlames.forEach((f) => {
           if (!(f.parent && f.parent.userData.fly)) f.userData.setPower(bp)
         })
+
+        // 真时序还没到第一个分离点时，阶段文案得说"正在爬升"，别一路挂着"待发射"
+        if (t < T_TOWER) stageText.value = `起飞 · 一级飞行 · ${alt.toFixed(0)} km`
 
         // 真实时序分级：T+128 逃逸塔、130 助推、160 一级、196 整流罩
         const parts = rocket.userData.parts
@@ -867,7 +887,7 @@ onMounted(() => {
       // 入轨后：卫星沿近地圆轨道飞，太阳翼展开
       if (payload) {
         orbitPhi += step * ORBIT_W * ORBIT_SPEEDUP
-        const r = EARTH_R + ORBIT_ALT
+        const r = EARTH_R + visAlt(ORBIT_ALT)
         const px = Math.sin(orbitPhi) * r
         const py = -EARTH_R + Math.cos(orbitPhi) * r
         payload.position.set(px, py, 0)
@@ -897,17 +917,17 @@ onMounted(() => {
         lastHudAt = elapsed
         const tFly = flying ? Math.max(0, elapsed - liftStart) : 0
         clockText.value = fmtClock(tFly)
-        altText.value = payload ? ORBIT_ALT.toFixed(1) : Math.max(0, rocket.position.y - ROCKET_Y0).toFixed(1)
+        altText.value = payload ? ORBIT_ALT.toFixed(1) : altAt(tFly).toFixed(1)
         if (!dragging.value) progress.value = progressAtTime(tFly)
       }
 
-      // 抖动：高频小幅，不能像乱飘
+      // 抖动：高频小幅，不能像乱飘；基线是弹道倾角，别把姿态抖没了
       if (shakeAmp > 0.001) {
         const s = shakeAmp * 0.004
-        rocket.rotation.z = Math.sin(elapsed * 78) * s
+        rocket.rotation.z = baseTilt + Math.sin(elapsed * 78) * s
         rocket.rotation.x = Math.cos(elapsed * 66) * s
       } else {
-        rocket.rotation.z *= 0.9
+        rocket.rotation.z = baseTilt
         rocket.rotation.x *= 0.9
       }
 
