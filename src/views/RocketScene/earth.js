@@ -115,8 +115,7 @@ const glowFrag = /* glsl */ `
 
 /** 云层：clouds.jpg 是灰白位图（白=云厚、黑=晴空，没有 alpha 通道），
  *  所以用亮度当透明度，再用 smoothstep 压掉薄雾，只留下块状云系；
- *  受光面亮、晨昏线外压暗，跟地球本体共用同一个太阳方向。
- *  采样前先用一张烘焙噪声扰动 uv，云边才不会沿着经纬网格一刀切。 */
+ *  受光面亮、晨昏线外压暗，跟地球本体共用同一个太阳方向。 */
 const cloudVert = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vNrm;
@@ -136,37 +135,16 @@ const cloudFrag = /* glsl */ `
   varying vec3 vNrm;
   varying vec3 vWPos;
   uniform sampler2D uCloud;
-  uniform sampler2D uNoise;
   uniform vec3 uSun;
   uniform float uOpacity;
   uniform float uFresPow;
-  uniform float uTime;
-  uniform float uDrift;      // uv 自漂速度（层内"生长"感）
-  uniform float uWarp;       // 噪声扭曲幅度，0 = 保留原始贴图
-  uniform float uScale;      // uv 缩放，高层云拉大、显得更稀更绵
-  uniform float uThreshold;  // 云量阈值，越大越稀疏
-  uniform float uWarm;       // 晨昏暖光强度
 
   void main() {
-    vec2 uv = vUv * uScale + vec2(uTime * uDrift, uTime * uDrift * 0.18);
-    // 低频噪声把采样坐标推开：云团边缘出现参差、不再像贴纸
-    vec2 n1 = texture2D(uNoise, uv * 1.7 + vec2(uTime * 0.0015, 0.0)).rg;
-    vec2 wuv = uv + (n1 * 2.0 - 1.0) * uWarp;
-    vec3 c = texture2D(uCloud, wuv).rgb;
+    vec3 c = texture2D(uCloud, vUv).rgb;
     float dens = max(c.r, max(c.g, c.b));
-    // 高频噪声在阈值附近抖一下：云边有绒毛，不是硬边
-    vec2 n2 = texture2D(uNoise, uv * 6.0 - uTime * 0.002).rg;
-    dens += (n2.r - 0.5) * 0.10;
-
-    // 0.30 以下当晴空、0.92 以上当厚云：中间给一段柔坡，云的边缘才不硬；
-    // 再收一次对比，云心变实、边缘化丝，不会一整片平涂的白
-    float a = smoothstep(uThreshold, uThreshold + 0.62, dens);
-    a = a * a * (3.0 - 2.0 * a);
-
-    float nDotL = clamp(dot(normalize(vNrm), uSun), 0.0, 1.0);
-    // 云顶起伏：用高频噪声给受光做低频明暗，云团内部才有亮暗过渡而不是一块白漆
-    float relief = (n2.r - 0.5) * 2.0;
-    float lit = clamp(nDotL * 0.85 + 0.32 + relief * 0.16, 0.0, 1.0);
+    // 0.30 以下当晴空、0.92 以上当厚云：中间给一段柔坡，云的边缘才不硬
+    float a = smoothstep(0.30, 0.92, dens);
+    float lit = clamp(dot(normalize(vNrm), uSun) * 0.85 + 0.32, 0.0, 1.0);
 
     // 菲涅尔：视线越贴着球面走（球缘、晨昏线附近），穿过的大气越厚，
     // 云层就越实、越偏蓝；正对着看时云薄而透，地面看得清
@@ -178,74 +156,9 @@ const cloudFrag = /* glsl */ `
     vec3 white = vec3(0.97, 0.985, 1.0) * (0.30 + 0.70 * lit);
     // 掠射时往冷蓝偏一点，云的厚度感才像大气而不是一张白纸
     vec3 col = mix(white, vec3(0.56, 0.78, 1.0), 0.46 * fres);
-    // 晨昏线附近太阳几乎贴着云面打，云顶吃一层暖橙
-    float term = smoothstep(0.02, 0.42, nDotL) * (1.0 - smoothstep(0.42, 0.95, nDotL));
-    col += vec3(1.0, 0.60, 0.32) * term * uWarm;
-    // 背光的云压成冷蓝灰，夜里不该还是一团圆亮
-    col = mix(vec3(0.10, 0.13, 0.22), col, smoothstep(0.0, 0.30, nDotL));
-
     gl_FragColor = vec4(col, a * uOpacity * (0.45 + 0.55 * lit) * thick);
   }
 `
-
-/** 云层扭曲用的噪声贴图：启动时程序生成一次（可平铺），
- *  比每像素算 hash 噪声便宜得多，是双层云能压住开销的关键 */
-function makeNoiseTexture(size = 128) {
-  const cv = document.createElement('canvas')
-  cv.width = cv.height = size
-  const ctx = cv.getContext('2d')
-  const img = ctx.createImageData(size, size)
-  const px = img.data
-  const acc = new Float32Array(size * size)
-  const octaves = [
-    [4, 0.52],
-    [8, 0.26],
-    [16, 0.14],
-    [32, 0.08],
-  ]
-  for (const [f, amp] of octaves) {
-    const rnd = new Float32Array(f * f)
-    for (let i = 0; i < rnd.length; i++) rnd[i] = Math.random()
-    const at = (ix, iy) => rnd[(((iy % f) + f) % f) * f + (((ix % f) + f) % f)]
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const fx = (x / size) * f
-        const fy = (y / size) * f
-        const x0 = Math.floor(fx)
-        const y0 = Math.floor(fy)
-        let tx = fx - x0
-        let ty = fy - y0
-        tx = tx * tx * (3 - 2 * tx)
-        ty = ty * ty * (3 - 2 * ty)
-        const v =
-          (at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx) * (1 - ty) +
-          (at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx) * ty
-        acc[y * size + x] += v * amp
-      }
-    }
-  }
-  let mn = Infinity
-  let mx = -Infinity
-  for (let i = 0; i < acc.length; i++) {
-    if (acc[i] < mn) mn = acc[i]
-    if (acc[i] > mx) mx = acc[i]
-  }
-  for (let i = 0; i < acc.length; i++) {
-    const v = Math.round(((acc[i] - mn) / (mx - mn)) * 255)
-    px[i * 4] = v
-    px[i * 4 + 1] = v
-    px[i * 4 + 2] = v
-    px[i * 4 + 3] = 255
-  }
-  ctx.putImageData(img, 0, 0)
-  const tex = new THREE.CanvasTexture(cv)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.minFilter = THREE.LinearFilter
-  tex.magFilter = THREE.LinearFilter
-  tex.generateMipmaps = false
-  return tex
-}
 
 /** 地球本体（含大气晕），返回的 group 已经把球心放到 y = -radius。
  * 1:1 尺度：radius 用真实千米（6371），大气壳按真实厚度（约 100 km）叠在外面。
@@ -295,73 +208,31 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   g.quaternion.copy(qx).multiply(qy)
   g.add(earth)
 
-  // 云层拆两层：低层厚积云（1.0055r）压着地表慢慢走，
-  // 高层薄卷云（1.0105r）更快、反向、更稀，两层交错出视差 —— 单层壳永远像贴纸
+  // 大气云层：贴 public/3d/earth/clouds.jpg，壳挂在球外 1.008 倍半径（约 50 km 高度），
+  // 比地表贴图明显高一层，既不会抢深度，也不会把大陆糊住（云只按亮度盖一层薄纱）
   const cloudMap = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}3d/earth/clouds.jpg`)
   cloudMap.colorSpace = THREE.SRGBColorSpace
   cloudMap.anisotropy = 16
   cloudMap.minFilter = THREE.LinearMipmapLinearFilter
   cloudMap.magFilter = THREE.LinearFilter
   cloudMap.generateMipmaps = true
-  const cloudNoise = makeNoiseTexture(128)
-
-  const cloudLayers = [
-    {
-      name: 'cloudLow',
-      r: radius * 1.0055,
-      seg: [128, 96],
-      uOpacity: 0.80,
-      uFresPow: 2.7,
-      uWarp: 0.026,
-      uScale: 1.0,
-      uThreshold: 0.24,
-      uDrift: 0.0012,
-      uWarm: 0.75,
-      order: 2,
-    },
-    {
-      name: 'cloudHigh',
-      r: radius * 1.0105,
-      seg: [96, 72],
-      uOpacity: 0.38,
-      uFresPow: 3.4,
-      uWarp: 0.05,
-      uScale: 1.55,
-      uThreshold: 0.30,
-      uDrift: 0.0028,
-      uWarm: 0.5,
-      order: 3,
-    },
-  ]
-  const clouds = new THREE.Group()
+  const clouds = new THREE.Mesh(
+    new THREE.SphereGeometry(radius * 1.008, 128, 96),
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uCloud: { value: cloudMap },
+        uSun: { value: SUN_DIR.clone() },
+        uOpacity: { value: 0.62 },
+        uFresPow: { value: 2.7 },
+      },
+      vertexShader: cloudVert,
+      fragmentShader: cloudFrag,
+      transparent: true,
+      depthWrite: false,
+    }),
+  )
   clouds.name = 'earthClouds'
-  cloudLayers.forEach((L) => {
-    const m = new THREE.Mesh(
-      new THREE.SphereGeometry(L.r, L.seg[0], L.seg[1]),
-      new THREE.ShaderMaterial({
-        uniforms: {
-          uCloud: { value: cloudMap },
-          uNoise: { value: cloudNoise },
-          uSun: { value: SUN_DIR.clone() },
-          uOpacity: { value: L.uOpacity },
-          uFresPow: { value: L.uFresPow },
-          uTime: { value: 0 },
-          uDrift: { value: L.uDrift },
-          uWarp: { value: L.uWarp },
-          uScale: { value: L.uScale },
-          uThreshold: { value: L.uThreshold },
-          uWarm: { value: L.uWarm },
-        },
-        vertexShader: cloudVert,
-        fragmentShader: cloudFrag,
-        transparent: true,
-        depthWrite: false,
-      }),
-    )
-    m.name = L.name
-    m.renderOrder = L.order
-    clouds.add(m)
-  })
+  clouds.renderOrder = 2
   g.add(clouds)
 
   // 大气层：真实厚度 100 km 的球壳，负责紧贴球缘那一圈锐利的蓝白光
