@@ -136,7 +136,7 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
         uSun: { value: SUN_DIR.clone() },
         uPow: { value: 3.1 },
         uStrength: { value: 1.30 },
-        uTint: { value: new THREE.Color(0.32, 0.62, 1.0) },
+        uTint: { value: new THREE.Color(0.40, 0.80, 1.0) },
       },
       vertexShader: atmoVert,
       fragmentShader: atmoFrag,
@@ -148,24 +148,27 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   atmo.name = 'earthAtmosphere'
   g.add(atmo)
 
-  // 更外面一层：宽而柔的散射辉光，一直往外渐隐到黑，地球才像"悬在太空里"而不是一颗贴纸
+  // 外层大气辉光：参考 EarthScene 的做法 —— 壳用 BackSide，只渲染"远侧那半边"，
+  // 被地球本体挡住，于是只在球轮廓外侧露出一圈从球缘往外淡出的冷蓝光，不会糊在球面上
   const halo = new THREE.Mesh(
     new THREE.SphereGeometry(radius + atmoAlt * 6, 96, 72),
     new THREE.ShaderMaterial({
       uniforms: {
         uSun: { value: SUN_DIR.clone() },
         uPow: { value: 1.7 },
-        uStrength: { value: 0.22 },
-        uTint: { value: new THREE.Color(0.20, 0.46, 0.95) },
+        uStrength: { value: 0.55 },
+        uTint: { value: new THREE.Color(0.28, 0.66, 1.0) },
       },
       vertexShader: atmoVert,
       fragmentShader: atmoFrag,
+      side: THREE.BackSide,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }),
   )
   halo.name = 'earthHalo'
+  halo.renderOrder = 5
   g.add(halo)
 
   g.position.set(0, -radius, 0)

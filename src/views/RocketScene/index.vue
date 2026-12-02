@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import SceneView from '@/components/SceneView/index.js'
 import { createRocketModel, buildPad, createSatellite } from './model.js'
 import { createEarth, createLocalGround } from './earth.js'
+import { createChinaOutline } from './chinaOutline.js'
 import { createRocketAudio } from './audio.js'
 
 const container = ref(null)
@@ -20,6 +21,7 @@ let stars = null
 let earthBody = null
 let earthAtmo = null
 let earthHalo = null
+let chinaOutline = null
 
 let ROCKET_Y0 = 0.19
 let ROCKET_S = 1 // 模型（按 11.8 单位高建）→ 真实 58 m 的缩放比
@@ -625,6 +627,8 @@ function aimAtRocket() {
 const toggleFollow = () => {
   followMode.value = !followMode.value
   if (followMode.value) overviewMode.value = false
+  // 切进跟随等于退出全景，国界描边得跟着收掉
+  if (chinaOutline) chinaOutline.visible = overviewMode.value
   if (controls) {
     controls.enabled = !followMode.value
     // 退出跟随：机位停在当前这儿不动，准星交回火箭
@@ -644,6 +648,8 @@ const toggleOverview = () => {
     camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
     aimAtRocket()
   }
+  // 中国轮廓描边只在全景档出现：近景机位离地几公里，国界线在这里既看不见也纯属干扰
+  if (chinaOutline) chinaOutline.visible = overviewMode.value
 }
 
 const stageNameAt = (t) =>
@@ -803,7 +809,7 @@ onMounted(() => {
       dampingFactor: 0.075,
       // 鼠标不设限：缩放范围开到几乎无限、上下俯仰全放开、平移不做盒子约束
       minDistance: 0.2,
-      maxDistance: 600000,
+      maxDistance: 60000,
       minPolarAngle: 0.001,
       maxPolarAngle: Math.PI - 0.001,
       enablePan: true,
@@ -829,6 +835,10 @@ onMounted(() => {
   earthBody = earth.getObjectByName('earthBody')
   earthAtmo = earth.getObjectByName('earthAtmosphere')
   earthHalo = earth.getObjectByName('earthHalo')
+  // 中国國界动态描边挂在 earth group 里：父级的经纬度对齐旋转会一并套到轮廓上
+  chinaOutline = createChinaOutline(EARTH_R)
+  chinaOutline.visible = false
+  earth.add(chinaOutline)
   scene.add(earth)
   scene.add(createLocalGround(EARTH_R, LOCAL_CAP))
   const apronG = buildApron()
@@ -888,7 +898,7 @@ onMounted(() => {
   controls.enablePan = false
   // 准星一直在火箭身上，距离按"离火箭"算：最近贴到箭体表面，最远拉到 2000 看整条轨迹
   controls.minDistance = 0.6
-  controls.maxDistance = 16000 // 准星在地心，最远得能退到看整颗地球
+  controls.maxDistance = 25000 // 准星在地心，最远得能退到看整颗地球
   aimAtRocket()
 
   // ==================== 每帧推进 ====================
@@ -900,6 +910,13 @@ onMounted(() => {
       if (flame) flame.userData.tick(elapsed)
       boosterFlames.forEach((f) => f.userData.tick(elapsed + 0.7))
       if (stars) stars.material.uniforms.uTime.value = elapsed
+      // 中国国界流光：只在全景档跑（不可见时也照样推进时间，切过去就是接上状态）
+      if (chinaOutline) chinaOutline.userData.tick(elapsed)
+      // 外层辉光壳是 BackSide：相机一旦落进球内（近景发射场、起飞爬升段），
+      // 它就会把整片天空糊成蓝色。所以只在相机跑出大气层以后才放它出来
+      if (earthHalo) {
+        earthHalo.visible = camera.position.distanceTo(EARTH_CENTER) > EARTH_R * 1.05
+      }
 
       // 导流槽火舌：跟着推力亮，箭一离台就随高度淡掉
       if (groundJet) {
