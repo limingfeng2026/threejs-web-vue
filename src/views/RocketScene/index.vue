@@ -22,18 +22,30 @@ const VIEW_TARGET = new THREE.Vector3(0, 6.3, 0)
 const CAM_START = { x: 17.5, y: 7.4, z: 23 }
 
 // ==================== 尺度 / 物理口径 ====================
-// 1 场景单位 ≈ 1 km：地球半径 420 单位、卡门线 100 单位，
-// 火箭本体仍是放大后的视觉尺寸（真实比例下会小到看不见），
-// 高度与时间用真实量纲，箭体只做视觉夸张。
-const EARTH_R = 420
+// 1 场景单位 = 1 km：地球半径按真实值 6371 km、大气层按真实厚度约 100 km，
+// 高度与时间也用真实量纲；只有火箭本体保留视觉放大（真 1:1 会小到看不见）。
+const EARTH_R = 6371
 const EARTH_CENTER = new THREE.Vector3(0, -EARTH_R, 0)
-const LIFT_ACC = 0.02 // 单位/s²：约 100 s 爬到 100 km 卡门线
+const LOCAL_CAP = 0.0039 // 发射场局部地表 ≈ 半径 25 km 的一小块球冠
+const LIFT_ACC = 0.02 // 单位/s² = 20 m/s² 量级：约 100 s 爬到 100 km 卡门线
 const GRAVITY = 0.06 // 分离件朝地心的重力加速度（略夸张，让掉落后段看得见）
 
 const errText = ref('')
 const phase = ref('ready') // ready | ignition | flight
 const separated = reactive({ boosters: false, stage1: false, fairing: false, escapeTower: false })
 const audioMuted = ref(false)
+
+// 起飞计时（T+）与真实高度读数
+const clockText = ref('T+ 00:00.0')
+const altText = ref('0.0')
+let lastHudAt = -1
+
+const fmtClock = (t) => {
+  const m = Math.floor(t / 60)
+  const s = t - m * 60
+  const ss = s.toFixed(1).padStart(4, '0')
+  return `T+ ${String(m).padStart(2, '0')}:${ss}`
+}
 
 const audio = createRocketAudio()
 let thrustLevel = 0
@@ -70,7 +82,8 @@ const easeInQuad = (k) => k * k
 // ==================== 环境：渐变天穹 + 星空 ====================
 
 function buildSky() {
-  const geo = new THREE.SphereGeometry(2000, 32, 24)
+  // 天穹半径要大于地球直径，否则爬到高空时天穹会挡在地球前面
+  const geo = new THREE.SphereGeometry(20000, 32, 24)
   const mtl = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -112,7 +125,7 @@ function buildStars() {
   for (let i = 0; i < COUNT; i++) {
     const theta = Math.random() * Math.PI * 2
     const phi = Math.acos(Math.random() * 0.9)
-    const r = 1600
+    const r = 15000
     pos[i * 3] = r * Math.sin(phi) * Math.cos(theta)
     pos[i * 3 + 1] = r * Math.cos(phi)
     pos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta)
@@ -251,6 +264,9 @@ function resetAll() {
   camPitch = 0.038
   userDragging = false
   userHoldUntil = 0
+  clockText.value = 'T+ 00:00.0'
+  altText.value = '0.0'
+  lastHudAt = -1
   if (sky) sky.material.uniforms.uSpace.value = 0
   resetting = true
 
@@ -323,7 +339,7 @@ onMounted(() => {
   stars = buildStars()
   scene.add(sky, stars)
   scene.add(createEarth(EARTH_R))
-  scene.add(createLocalGround(EARTH_R))
+  scene.add(createLocalGround(EARTH_R, LOCAL_CAP))
   scene.add(buildApron())
 
   const pad = buildPad()
@@ -355,6 +371,9 @@ onMounted(() => {
   })
 
   camera.fov = 34
+  // 1:1 地球半径 6371，默认 far=2000 会把整个地球裁掉，这里放开到 4 万
+  camera.near = 0.15
+  camera.far = 40000
   camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
   camera.updateProjectionMatrix()
 
@@ -430,6 +449,14 @@ onMounted(() => {
 
         // 天空随高度褪向深空（100 km 附近基本全黑）
         if (sky) sky.material.uniforms.uSpace.value = clamp01((alt - 8) / 120)
+      }
+
+      // 起飞计时 + 真实高度读数：约 12Hz 刷新，不动 60fps 的渲染节奏
+      if (elapsed - lastHudAt > 0.08) {
+        lastHudAt = elapsed
+        const tFly = liftStart >= 0 ? Math.max(0, elapsed - liftStart) : 0
+        clockText.value = fmtClock(tFly)
+        altText.value = Math.max(0, rocket.position.y - ROCKET_Y0).toFixed(1)
       }
 
       // 抖动：高频小幅，不能像乱飘
@@ -567,12 +594,18 @@ onUnmounted(() => {
       <ul class="info-list">
         <li>每节独立成组：助推器 / 一级 / 二级 / 整流罩 / 逃逸塔</li>
         <li>尾焰：GPU 粒子羽流（冷青白主焰 / 蓝焰芯）+ 竖向线菱形激波串 + 焰尾偏金火星</li>
-        <li>升空：按真实量纲积分（约 100s 爬过 100km 卡门线），高度无上限，一直推进到深空</li>
+        <li>地球：1:1 真实尺度（半径 6371 km）、大气层真实厚度 100 km，球缘带散射辉光</li>
+        <li>升空：按真实量纲积分（1 单位 = 1 km），面板实时显示 T+ 计时与真实高度</li>
         <li>分离件：脱离箭体后继承上升速度，再受地心重力逐渐掉回地面</li>
-        <li>地球：真球体（程序化海陆 / 极冠 / 云层 + 大气光晕），发射场只是球面上一小块地表</li>
         <li>音效：Web Audio 现场合成，低频轰鸣 + 噪声咆哮 + 点火爆响，随推力变化</li>
       </ul>
     </aside>
+
+    <div class="flight-hud">
+      <span class="hud-clock">{{ clockText }}</span>
+      <span class="hud-divider"></span>
+      <span class="hud-alt">高度 <b>{{ altText }}</b> km</span>
+    </div>
 
     <div class="ctrl-bar">
       <button class="ctrl-btn primary" :disabled="phase !== 'ready'" @click="ignite">
@@ -667,6 +700,48 @@ onUnmounted(() => {
 
     li::marker {
       color: #5f8fd6;
+    }
+  }
+
+  .flight-hud {
+    position: absolute;
+    left: 50%;
+    bottom: 82px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 16px;
+    border-radius: 10px;
+    background: rgba(10, 16, 28, 0.62);
+    border: 1px solid rgba(120, 170, 255, 0.18);
+    backdrop-filter: blur(10px);
+    color: #cfe0ff;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+
+    .hud-clock {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 1px;
+      color: #eaf3ff;
+      text-shadow: 0 0 12px rgba(120, 180, 255, 0.45);
+    }
+
+    .hud-divider {
+      width: 1px;
+      height: 14px;
+      background: rgba(120, 170, 255, 0.28);
+    }
+
+    .hud-alt {
+      font-size: 12px;
+      color: #93a6c4;
+
+      b {
+        color: #d7e6ff;
+        font-weight: 600;
+      }
     }
   }
 

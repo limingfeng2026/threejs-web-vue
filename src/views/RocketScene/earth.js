@@ -122,13 +122,15 @@ const atmoFrag = /* glsl */ `
   }
 `
 
-/** 地球本体（含大气晕），返回的 group 已经把球心放到 y = -radius */
-export function createEarth(radius = 420) {
+/** 地球本体（含大气晕），返回的 group 已经把球心放到 y = -radius。
+ * 1:1 尺度：radius 用真实千米（6371），大气壳按真实厚度（约 100 km）叠在外面。
+ */
+export function createEarth(radius = 6371, atmoAlt = 100) {
   const g = new THREE.Group()
   g.name = 'earth'
 
   const earth = new THREE.Mesh(
-    new THREE.SphereGeometry(radius, 128, 96),
+    new THREE.SphereGeometry(radius, 160, 120),
     new THREE.ShaderMaterial({
       uniforms: { uSun: { value: SUN_DIR.clone() } },
       vertexShader: earthVert,
@@ -140,8 +142,9 @@ export function createEarth(radius = 420) {
   earth.rotation.set(0.34, 0.92, 1.15)
   g.add(earth)
 
+  // 大气层：真实厚度 100 km 的球壳
   const atmo = new THREE.Mesh(
-    new THREE.SphereGeometry(radius * 1.022, 96, 64),
+    new THREE.SphereGeometry(radius + atmoAlt, 128, 96),
     new THREE.ShaderMaterial({
       uniforms: { uSun: { value: SUN_DIR.clone() } },
       vertexShader: atmoVert,
@@ -153,6 +156,21 @@ export function createEarth(radius = 420) {
   )
   atmo.name = 'earthAtmosphere'
   g.add(atmo)
+
+  // 更外面一层很淡的散射辉光，让球缘在太空里还能看到一圈蓝边
+  const halo = new THREE.Mesh(
+    new THREE.SphereGeometry(radius + atmoAlt * 2.2, 96, 72),
+    new THREE.ShaderMaterial({
+      uniforms: { uSun: { value: SUN_DIR.clone() } },
+      vertexShader: atmoVert,
+      fragmentShader: atmoFrag,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  )
+  halo.name = 'earthHalo'
+  g.add(halo)
 
   g.position.set(0, -radius, 0)
   return g
