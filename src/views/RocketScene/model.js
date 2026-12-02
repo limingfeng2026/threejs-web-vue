@@ -95,48 +95,71 @@ const decalMat = (tex) =>
     polygonOffsetUnits: -4,
   })
 
-// 同一个字同一颜色只做一次 canvas/材质：整箭三十来块字牌，别每块都新建纹理（开页时少一次性开销，也少几十个材质）
-const charCache = new Map()
-const charMat = (ch, color = '#16325a', weight = 700) => {
-  const key = `${ch}|${color}|${weight}`
-  let m = charCache.get(key)
+// 竖排文字贴图缓存：同一个词、同一套字号只做一张 canvas
+const colCache = new Map()
+// canvas 每 1 个场景单位对应多少像素：字边缘够锐，又不至于几张图撑爆显存
+const CHAR_PX = 2400
+
+/** 整列竖排文字画进一张 canvas（透明底）。
+ *  以前是一个字一块小平面，靠近看就是一堆悬在筒面上的方片；现在整列一张图，
+ *  字距、字重、抗锯齿都是画上去的，再交给 wrapDecal 贴着筒体弯过去 */
+function columnMat(chars, opt) {
+  const { size = 0.11, gap = 0.135, color = '#16325a', weight = 800 } = opt
+  const key = `${chars.join('')}|${size}|${gap}|${color}|${weight}`
+  let m = colCache.get(key)
   if (m) return m
+  const colW = size
+  const colH = gap * chars.length
+  const cw = Math.max(64, Math.round(colW * CHAR_PX))
+  const ch = Math.max(64, Math.round(colH * CHAR_PX))
+  const cell = ch / chars.length
   m = decalMat(
-    makeTex(128, 128, (ctx) => {
-      ctx.clearRect(0, 0, 128, 128)
+    makeTex(cw, ch, (ctx) => {
+      ctx.clearRect(0, 0, cw, ch)
       ctx.fillStyle = color
-      ctx.font = `${weight} 96px "Microsoft YaHei", "PingFang SC", sans-serif`
+      // 字宽取格子宽、格高里较小的那个，gap 比 size 窄时也不会把字压变形
+      const fs = Math.round(Math.min(cw, cell) * 0.88)
+      ctx.font = `${weight} ${fs}px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      ctx.fillText(ch, 64, 68)
+      chars.forEach((ch, i) => ctx.fillText(ch, cw / 2, cell * (i + 0.5)))
     }),
   )
-  charCache.set(key, m)
+  m.userData = { w: colW, h: colH }
+  colCache.set(key, m)
   return m
 }
 
-/** 竖排文字：沿箭体贴一圈（默认两面），每字一块小平面，比弧形贴图清楚 */
+/** 把一张贴花贴到筒体上：用一小段圆柱面而不是平面切过去，
+ *  半径只多让 4 mm —— 既不穿模，也不是一片浮在半空的贴纸 */
+function wrapDecal(g, mat, opt) {
+  const { r, yTop, theta, w, h, part, seg = 24 } = opt
+  const rr = r + 0.004
+  const thetaLen = Math.min(Math.PI * 1.4, w / rr)
+  const geo = new THREE.CylinderGeometry(rr, rr, h, seg, 1, true, theta - thetaLen / 2, thetaLen)
+  const m = new THREE.Mesh(geo, mat)
+  m.position.y = yTop - h / 2
+  m.userData.part = part
+  g.add(m)
+  return m
+}
+
+/** 竖排文字：沿箭体贴一圈（默认两面） */
 function stackChars(g, text, opt) {
   const { r, yTop, size = 0.11, gap = 0.135, color = '#16325a', part = 'stage1' } = opt
   const thetas = opt.thetas || [Math.PI * 0.2, Math.PI * 1.2]
-  const geo = new THREE.PlaneGeometry(size, size)
-  // 平面贴在圆柱上会"弦切"进筒体：半径要多让出这块平面的弦高（size²/8r），否则字边会被柱面切掉、一闪一闪
-  const rr = r + (size * size) / (8 * Math.max(r, 0.05)) + 0.004
-  thetas.forEach((theta) => {
-    ;[...text].forEach((ch, i) => {
-      const m = new THREE.Mesh(geo, charMat(ch, color))
-      m.position.set(Math.sin(theta) * rr, yTop - i * gap, Math.cos(theta) * rr)
-      m.rotation.y = theta
-      m.userData.part = part
-      g.add(m)
-    })
-  })
+  const chars = [...text]
+  const mat = columnMat(chars, { size, gap, color })
+  const h = gap * chars.length
+  thetas.forEach((theta) => wrapDecal(g, mat, { r, yTop, theta, w: size, h, part }))
 }
 
-/** 国旗：红底 + 五颗黄星，贴在舱体侧面 */
+/** 国旗：红底 + 五颗黄星，画在 canvas 上（同一张材质全箭共用） */
+let flagMatCache = null
 function flagMat() {
-  return decalMat(
-    makeTex(192, 128, (ctx, w, h) => {
+  if (flagMatCache) return flagMatCache
+  flagMatCache = decalMat(
+    makeTex(384, 256, (ctx, w, h) => {
       ctx.fillStyle = '#c1121f'
       ctx.fillRect(0, 0, w, h)
       ctx.fillStyle = '#ffd400'
@@ -152,10 +175,19 @@ function flagMat() {
         ctx.closePath()
         ctx.fill()
       }
-      star(38, 38, 22)
-      ;[[76, 16], [96, 34], [96, 56], [76, 74]].forEach(([x, y]) => star(x, y, 8, -0.35))
+      // 按真实五星红旗的比例排：大星居中偏左上，四颗小星围着它成弧形
+      const s = w / 30
+      star(5 * s, 5 * s, 3 * s)
+      ;[[10, 2], [14, 5], [14, 9], [10, 12]].forEach(([x, y]) => star(x * s, y * s, 1 * s, -0.35))
     }),
   )
+  return flagMatCache
+}
+
+/** 国旗贴片：同样走 wrapDecal，贴在筒体/舱体侧面不会浮起来 */
+function placeFlag(g, opt) {
+  const { r, y, theta, w = 0.2, h = 0.13, part } = opt
+  return wrapDecal(g, flagMat(), { r, yTop: y + h / 2, theta, w, h, part })
 }
 
 /** 级间段的竖条栅格：一张循环纹理贴着圆柱走，比堆几十根细条省事 */
@@ -219,14 +251,8 @@ function buildStage1() {
   }
 
   // “CZ-2F” 与一枚小国旗
-  stackChars(g, 'CZ-2F', { r: R1 * 1.012, yTop: 3.35, size: 0.12, gap: 0.14, color: '#16325a', part: 'stage1' })
-  const flagW = 0.2
-  const flagR = R1 * 1.012 + (flagW * flagW) / (8 * R1) + 0.004
-  const flag = new THREE.Mesh(new THREE.PlaneGeometry(flagW, 0.13), flagMat())
-  flag.position.set(Math.sin(Math.PI * 0.7) * flagR, 8.15, Math.cos(Math.PI * 0.7) * flagR)
-  flag.rotation.y = Math.PI * 0.7
-  flag.userData.part = 'stage1'
-  g.add(flag)
+  stackChars(g, 'CZ-2F', { r: R1 * 1.012, yTop: 3.35, size: 0.095, gap: 0.105, color: '#16325a', part: 'stage1' })
+  placeFlag(g, { r: R1 * 1.012, y: 8.15, theta: Math.PI * 0.7, w: 0.2, h: 0.13, part: 'stage1' })
 
   return g
 }
@@ -261,9 +287,9 @@ function buildStage2() {
     g.add(v)
   }
 
-  // 红字“神舟”+ 蓝字“中国航天”
-  stackChars(g, '中国', { r: R1, yTop: 7, size: 0.3, gap: 0.25, color: '#16325a', part: 'stage2' })
-  stackChars(g, '航天', { r: R1, yTop: 6.5, size: 0.3, gap: 0.25, color: '#16325a', part: 'stage2' })
+  // 蓝字“中国航天”：真实箭体上这几个字约 0.5 m 高、只占筒径一成多，
+  // 凑近了才看得清 —— 之前那版字号放到筒径一半，像贴了张海报
+  stackChars(g, '中国航天', { r: R1, yTop: 7.06, size: 0.13, gap: 0.145, color: '#16325a', part: 'stage2' })
 
   return g
 }
@@ -312,12 +338,8 @@ function buildSpacecraft() {
   capLid.position.y = capY0 + capH + 0.02
   g.add(capLid)
   // 舱体侧面贴国旗（参考图里就在返回舱这一段）
-  const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.1), flagMat())
   const fTheta = Math.PI * 0.35
-  flag.position.set(Math.sin(fTheta) * 0.214, capY0 + capH * 0.42, Math.cos(fTheta) * 0.214)
-  flag.rotation.y = fTheta
-  flag.userData.part = 'spacecraft'
-  g.add(flag)
+  placeFlag(g, { r: 0.222, y: capY0 + capH * 0.42, theta: fTheta, w: 0.11, h: 0.074, part: 'spacecraft' })
 
   // —— 轨道舱：圆柱 + 顶端对接机构 + 两侧收拢的太阳翼 ——
   const orbH = 0.46
@@ -402,8 +424,8 @@ function buildFairing() {
     stackChars(h, '神舟', {
       r: r * 0.995,
       yTop: STAGE2_TOP + barrelH * 0.72,
-      size: 0.16,
-      gap: 0.2,
+      size: 0.12,
+      gap: 0.145,
       color: '#c1121f',
       part: 'fairing',
       thetas: [a],
