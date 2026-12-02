@@ -37,6 +37,15 @@ const VIEW_TARGET = new THREE.Vector3(0, 6.3, 0)
 // 高度与时间也用真实量纲；火箭本体同样按真实比例建（长征二号 F 全高 58 m → 0.058 单位）。
 const EARTH_R = 6371
 const EARTH_CENTER = new THREE.Vector3(0, -EARTH_R, 0)
+const D2R_GEO = Math.PI / 180
+
+/** 经纬度 → 贴图坐标系下的球面单位向量（与 earth.js 的贴图公式一致，未经地球姿态旋转） */
+function geoUnit(lng, lat) {
+  const theta = (90 - lat) * D2R_GEO
+  const phi = (lng + 180) * D2R_GEO
+  const st = Math.sin(theta)
+  return new THREE.Vector3(-Math.cos(phi) * st, Math.cos(theta), Math.sin(phi) * st)
+}
 const LOCAL_CAP = 0.0039 // 发射场局部地表 ≈ 半径 25 km 的一小块球冠（再小就会在画面里露出"地面到此为止"的硬边）
 // 展示比例：11.8 单位 = 11.8 km（模型按 11.8 单位高建 → ROCKET_S 恒为 1）
 // 即"箭高 = 11.8 km 的视觉标尺"，牺牲绝对真实换可看性，高度读数仍是真实 km。
@@ -58,7 +67,14 @@ const T_STAGE1 = 160 // 一级分离（二级点火）
 const T_FAIRING = 196 // 整流罩分离
 const T_SECO = 580 // 二级发动机关机
 const T_SEP = 583 // 船箭分离，入轨
-const ORBIT_ALT = 202 // 入轨高度 200 km 量级
+// 高度口径按真实来：长二F 打神舟，入轨是 200×330 km 左右的椭圆，飞船随后自己变轨几次，
+// 最后爬升到天宫所在高度（公开轨道根数 近地点 381.8 / 远地点 394 km）后再交会对接。
+const ORBIT_ALT_INIT = 202 // 入轨瞬时高度（近地点 200 km 量级）
+const ORBIT_ALT_APO = 330 // 入轨椭圆远地点
+const ORBIT_ALT_FINAL = 390 // 变轨后与天宫同高
+const T_TRANSFER1 = 596 // 第一次变轨：近地点抬到 330，轨道圆化
+const T_TRANSFER2 = 612 // 第二次变轨：爬升到 390，稳定在空间站轨道上
+const ORBIT_TILT = 41.5 // 轨道倾角（天宫 / 神舟都是 41.5°）
 
 // 视觉高度系数：HUD 报的 km 与画面里的单位 1:1（1 单位 = 1 km），
 // 火箭本体是刻意放大的展示比例，所以它飞到 190 km 时看着还认得出，但绝不可能是真照片里的小点。
@@ -66,6 +82,13 @@ const ALT_VIS_K = 1
 const visAlt = (a) => a * ALT_VIS_K
 const ORBIT_W = 0.0011 // 真实近地轨道角速度：90 分钟一圈
 const ORBIT_SPEEDUP = 20 // 轨道演示倍速
+
+// 轨道平面：既要在 41.5° 倾角上，又要正好经过发射点 —— 发射点纬度 40.96° 比倾角略低，
+// 所以这个平面存在且唯一。u1 取"球顶方向"（即发射点），u2 是面内与它正交的另一根轴。
+const LAUNCH_THETA = ((90 - LAUNCH_LAT) * Math.PI) / 180 // 发射点余纬 49.04°
+const ORBIT_SIN_B = -Math.cos((ORBIT_TILT * Math.PI) / 180) / Math.sin(LAUNCH_THETA)
+const ORBIT_COS_B = Math.sqrt(Math.max(0, 1 - ORBIT_SIN_B * ORBIT_SIN_B))
+const ORBIT_U2 = new THREE.Vector3(-ORBIT_SIN_B, 0, ORBIT_COS_B)
 const EARTH_SPIN = 0.0044 // 地球自转（比真实 15°/h 快约 60 倍，否则肉眼看不出来）
 
 // 竖直方向的高度-时间曲线：[秒, 高度 km]。起飞先猛后缓、越往上越接近停泊高度。
@@ -88,7 +111,11 @@ const ALT_PROFILE = [
   [196, 186],
   [240, 194],
   [300, 198],
-  [583, ORBIT_ALT],
+  [583, ORBIT_ALT_INIT], // 船箭分离：202 km 入轨
+  [590, ORBIT_ALT_INIT], // 先无动力滑行一段
+  [T_TRANSFER1, ORBIT_ALT_APO], // 第一次变轨，抬到 330
+  [T_TRANSFER2, ORBIT_ALT_FINAL], // 第二次变轨，爬到天宫高度 390
+  [900, ORBIT_ALT_FINAL],
 ]
 
 function altAt(t) {
@@ -102,6 +129,14 @@ function altAt(t) {
     }
   }
   return P[P.length - 1][1]
+}
+
+/** 卫星轨道位置：φ=0 时正好压在发射点正上方，之后沿 41.5° 倾角的面走；
+ *  高度从 202 起步、两次变轨爬到 390，全由 altAt 决定 */
+function orbitPos(phi, altKm) {
+  const r = EARTH_R + visAlt(altKm)
+  const s = Math.sin(phi)
+  return new THREE.Vector3(ORBIT_U2.x * s * r, -EARTH_R + Math.cos(phi) * r, ORBIT_U2.z * s * r)
 }
 
 const errText = ref('')
@@ -381,11 +416,11 @@ function sepTower(parts) {
   launchPart(parts.escapeTower, [-1.4, 4.2, 0], [0, 0, -0.5])
 }
 
-/** 船箭分离：二级关机后放出卫星，转入近地圆轨道 */
+/** 船箭分离：二级关机后放出卫星，转入近地轨道（先 202 km，随后自行变轨爬升） */
 function startOrbit(alt) {
   if (payload || !scene) return
   payload = createSatellite()
-  payload.position.set(0, visAlt(ORBIT_ALT), 0)
+  payload.position.copy(orbitPos(0, ORBIT_ALT_INIT))
   payload.scale.setScalar(0.55 * ROCKET_S)
   payload.userData.deploy(0)
   scene.add(payload)
@@ -395,7 +430,7 @@ function startOrbit(alt) {
   if (rocket) rocket.visible = false
   setFlamePower(0)
   audio.stop()
-  stageText.value = `船箭分离 · 入轨 ${ORBIT_ALT} km`
+  stageText.value = `船箭分离 · 入轨 ${ORBIT_ALT_INIT} km（随后变轨爬升到 ${ORBIT_ALT_FINAL} km）`
 }
 
 /** 把箭体所有分段挂回原位、显形（拖时间轴前先清场） */
@@ -473,9 +508,8 @@ function seekTo(t) {
     if (payload) {
       // 跳到入轨：卫星落到对应轨道相位，太阳翼从头开始展开（8s 动画，看得见）
       sepAt = elapsed
-      const r = EARTH_R + visAlt(ORBIT_ALT)
-      payload.position.set(Math.sin(orbitPhi) * r, -EARTH_R + Math.cos(orbitPhi) * r, 0)
-      const radial = new THREE.Vector3(payload.position.x, payload.position.y + EARTH_R, 0).normalize()
+      payload.position.copy(orbitPos(orbitPhi, altAt(t)))
+      const radial = payload.position.clone().setY(payload.position.y + EARTH_R).normalize()
       payload.quaternion.setFromUnitVectors(UP, radial)
       payload.scale.setScalar(0.55 * ROCKET_S)
       payload.userData.deploy(0)
@@ -507,8 +541,53 @@ const posToProgress = (clientX) => {
 // ==================== 飞行轨迹 + 跟随相机 ====================
 const followMode = ref(false)
 const overviewMode = ref(false)
-// 全景机位：高到能看见地球弧面，又能把发射场和整条 200 km 弹道一起收进画面
-const OVERVIEW_CAM = { x: 0, y: 4600, z: 9800 } // 全景再退一档，整个地球进画面
+// 全景机位不再写死坐标，而是"从地心沿中国中心方向退出去"：
+// 这样画面正中心永远压在中国版图中心，地球弧面也完整入画（不随地球姿态变化而偏）
+const CHINA_LNG = 104.113164 // china.json 里的 centroid
+const CHINA_LAT = 37.570667
+const OVERVIEW_DIST = 26000 // 距地心距离：地球盘约占画面高度八成
+const OVERVIEW_TILT_DEG = 0 // 只在需要侧一点角度时用，默认正对
+let overviewDir = new THREE.Vector3(0, 1, 0) // 中国中心方向，挂载后按地球姿态算
+let earthAxisVec = new THREE.Vector3(0, 1, 0) // 地球自转轴（南北极连线），全景时当"上方向"
+
+// 全景自己的一套镜头：只允许绕极轴转（azimuth）+ 推拉（dist），俯仰角固定不动
+const OV_MIN_DIST = 12000 // 再近地球就切边了
+const OV_MAX_DIST = 36000
+const ovView = { az: 0, dist: OVERVIEW_DIST, dragging: false, x: 0 }
+
+/** 按"地心 + 绕极轴旋转后的中国中心方向 + 距离"重新摆机位，北永远朝上 */
+function ovApply() {
+  if (!camera || !controls) return
+  const dir = overviewDir.clone().applyAxisAngle(earthAxisVec, ovView.az)
+  camera.up.copy(earthAxisVec)
+  controls.target.copy(EARTH_CENTER)
+  camera.position.copy(EARTH_CENTER).addScaledVector(dir, ovView.dist)
+  camera.lookAt(EARTH_CENTER)
+}
+
+const ovDown = (e) => {
+  if (!overviewMode.value) return
+  ovView.dragging = true
+  ovView.x = e.clientX
+}
+const ovMove = (e) => {
+  if (!overviewMode.value || !ovView.dragging) return
+  const dx = e.clientX - ovView.x
+  ovView.x = e.clientX
+  // 只能左右转：横向拖动 → 绕极轴改方位角；上下拖动一律不理
+  ovView.az -= dx * 0.0042
+  ovApply()
+}
+const ovUp = () => {
+  ovView.dragging = false
+}
+const ovWheel = (e) => {
+  if (!overviewMode.value) return
+  e.preventDefault()
+  const step = e.deltaY > 0 ? 1.08 : 1 / 1.08
+  ovView.dist = Math.min(OV_MAX_DIST, Math.max(OV_MIN_DIST, ovView.dist * step))
+  ovApply()
+}
 const TRAIL_MAX = 4000
 let trailLine = null
 let trailDots = null
@@ -636,15 +715,21 @@ const toggleFollow = () => {
   }
 }
 
-/** 全景：一键升到高空俯瞰发射场 + 弹道，准星压到地心，控制器交还用户自己转 */
+/** 全景：退到高空、画面正中心压在中国版图中心，准星压到地心。
+ *  鼠标自己接管：只能绕南北极轴左右转（像转地球仪），不能上下翻；滚轮缩放。 */
 const toggleOverview = () => {
   overviewMode.value = !overviewMode.value
   if (overviewMode.value) {
     followMode.value = false
-    if (controls) controls.enabled = true
-    camera.position.set(OVERVIEW_CAM.x, OVERVIEW_CAM.y, OVERVIEW_CAM.z)
-    aimAtEarth()
+    // OrbitControls 的球坐标是绕场景 y 轴算的，而地球极轴是斜的，
+    // 交给它就会被拽回 y 轴方向（中国直接被甩到画面边上去），所以全景这一档干脆自己算
+    if (controls) controls.enabled = false
+    ovView.az = 0
+    ovView.dist = OVERVIEW_DIST
+    ovApply()
   } else {
+    if (controls) controls.enabled = true
+    camera.up.set(0, 1, 0)
     camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
     aimAtRocket()
   }
@@ -839,6 +924,9 @@ onMounted(() => {
   chinaOutline = createChinaOutline(EARTH_R)
   chinaOutline.visible = false
   earth.add(chinaOutline)
+  // 全景要对着"中国版图中心"：把贴图坐标下的中国中心转到场景里，机位就顺着这根轴往外退
+  overviewDir = geoUnit(CHINA_LNG, CHINA_LAT).applyQuaternion(earth.quaternion).normalize()
+  earthAxisVec = new THREE.Vector3(0, 1, 0).applyQuaternion(earth.quaternion).normalize()
   scene.add(earth)
   scene.add(createLocalGround(EARTH_R, LOCAL_CAP))
   const apronG = buildApron()
@@ -898,7 +986,7 @@ onMounted(() => {
   controls.enablePan = false
   // 准星一直在火箭身上，距离按"离火箭"算：最近贴到箭体表面，最远拉到 2000 看整条轨迹
   controls.minDistance = 0.6
-  controls.maxDistance = 25000 // 准星在地心，最远得能退到看整颗地球
+  controls.maxDistance = 34000 // 准星在地心，最远得能退到看整颗地球
   aimAtRocket()
 
   // ==================== 每帧推进 ====================
@@ -1011,11 +1099,10 @@ onMounted(() => {
       // 入轨后：卫星沿近地圆轨道飞，太阳翼展开
       if (payload) {
         orbitPhi += step * ORBIT_W * ORBIT_SPEEDUP
-        const r = EARTH_R + visAlt(ORBIT_ALT)
-        const px = Math.sin(orbitPhi) * r
-        const py = -EARTH_R + Math.cos(orbitPhi) * r
-        payload.position.set(px, py, 0)
-        const radial = new THREE.Vector3(px, py + EARTH_R, 0).normalize()
+        const altNow = Math.max(altAt(elapsed), ORBIT_ALT_INIT)
+        const pos = orbitPos(orbitPhi, altNow)
+        payload.position.copy(pos)
+        const radial = pos.clone().setY(pos.y + EARTH_R).normalize()
         payload.quaternion.setFromUnitVectors(UP, radial)
         const k = sepAt >= 0 ? (elapsed - sepAt) / 8 : 0
         payload.userData.deploy(k)
@@ -1043,7 +1130,7 @@ onMounted(() => {
         lastHudAt = elapsed
         const tFly = flying ? Math.max(0, elapsed - liftStart) : 0
         clockText.value = fmtClock(tFly)
-        altText.value = payload ? ORBIT_ALT.toFixed(1) : altAt(tFly).toFixed(1)
+        altText.value = payload ? Math.max(altAt(tFly), ORBIT_ALT_INIT).toFixed(1) : altAt(tFly).toFixed(1)
         if (!dragging.value) progress.value = progressAtTime(tFly)
       }
 
@@ -1147,9 +1234,9 @@ onMounted(() => {
           camera.lookAt(focus)
           controls.update()
         } else if (overviewMode.value) {
-          // 全景：高空机位不看火箭，只看地球这一个球，弹道和发射场都在球面上
-          controls.target.copy(EARTH_CENTER)
-          controls.update()
+          // 全景：机位由自己接管（见 ovApply），这里每帧刷一次，
+          // 保证地球转/用户拖动之后相机依然严格贴在"地心 + 绕极轴转出来的方向"上
+          ovApply()
         } else {
           // 默认档：准星盯住火箭，但相机一步都不许挪。
           // OrbitControls 是按 "position - target" 算球坐标的，target 一变相机就会被拖着平移，
@@ -1177,9 +1264,25 @@ onMounted(() => {
   }
 
   sceneView.start()
+
+  // 全景的手动镜头：在画布上拖动 = 绕极轴转，滚轮 = 推拉
+  const el = container.value
+  if (el) {
+    el.addEventListener('pointerdown', ovDown)
+    el.addEventListener('wheel', ovWheel, { passive: false })
+    window.addEventListener('pointermove', ovMove)
+    window.addEventListener('pointerup', ovUp)
+  }
 })
 
 onUnmounted(() => {
+  const el = container.value
+  if (el) {
+    el.removeEventListener('pointerdown', ovDown)
+    el.removeEventListener('wheel', ovWheel)
+  }
+  window.removeEventListener('pointermove', ovMove)
+  window.removeEventListener('pointerup', ovUp)
   if (sceneView) {
     sceneView.clear()
     sceneView = null
@@ -1207,7 +1310,7 @@ onUnmounted(() => {
         <li>尾焰：GPU 粒子羽流（冷青白主焰 / 蓝焰芯）+ 竖向菱形激波串 + 焰尾偏金火星</li>
         <li>真实时序：T+128 逃逸塔 / 130 助推 / 160 一级 / 196 整流罩 / 580 二级关机 / 583 船箭分离</li>
         <li>高度：按公开弹道的近似曲线爬升，低空猛抬、过卡门线后转平，HUD 实时读 T+ 与高度</li>
-        <li>入轨：船箭分离后太阳翼展开，沿 202 km 近地圆轨道飞行；地球按 60 倍速自转演示</li>
+        <li>入轨：船箭分离后先入 202 km 初始轨道，两次变轨爬到约 390 km（天宫高度），倾角 41.5°</li>
         <li>地球：1:1 真实尺度（半径 6371 km）、大气层真实厚度 100 km，球缘带散射辉光</li>
         <li>分离件：脱离箭体后继承上升速度，再受地心重力逐渐掉回地面</li>
         <li>相机：默认机位钉在发射场自己不动，准星跟着火箭抬头目送；按「跟随」切第三人称尾随</li>

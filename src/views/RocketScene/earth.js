@@ -111,7 +111,9 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
 
   // 让贴图上的酒泉（100.2954E, 40.9606N）正好落在球顶 = 场景原点，
   // 这样发射场就真的站在它自己的经纬度上（赤道仍然保持水平，不歪球）。
-  // 做法：先把经度转到位（绕 Y），再把纬度抬到正上方（绕 X）
+  // 做法：先把经度转到位（绕 Y），再把纬度抬到正上方（绕 X）。
+  // 注意绕 X 要转的就是 theta（该点与球顶的夹角 = 余纬），
+  // 之前写成 -(π/2 - theta) 只转了 40.96°，酒泉就被甩到外蒙古以北去了。
   const LAT = 40.9606
   const LNG = 100.2954
   const theta = ((90 - LAT) * Math.PI) / 180
@@ -124,7 +126,7 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   const beta = Math.atan2(p0.z, p0.x)
   const alpha = beta - Math.PI / 2
   const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), alpha)
-  const qx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -(Math.PI / 2 - theta))
+  const qx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -theta)
   g.quaternion.copy(qx).multiply(qy)
   g.add(earth)
 
@@ -151,7 +153,7 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   // 外层大气辉光：参考 EarthScene 的做法 —— 壳用 BackSide，只渲染"远侧那半边"，
   // 被地球本体挡住，于是只在球轮廓外侧露出一圈从球缘往外淡出的冷蓝光，不会糊在球面上
   const halo = new THREE.Mesh(
-    new THREE.SphereGeometry(radius + atmoAlt * 6, 96, 72),
+    new THREE.SphereGeometry(radius + atmoAlt * 2, 96, 72),
     new THREE.ShaderMaterial({
       uniforms: {
         uSun: { value: SUN_DIR.clone() },
