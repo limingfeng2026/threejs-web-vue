@@ -470,24 +470,24 @@ const plumeFragmentShader = /* glsl */ `
     float soft = exp(-d * d * 2.4) - 0.0907;
     if (soft <= 0.001) discard;
 
-    // 冷青白科幻配色：高通透、低饱和，亮度靠加色叠，不靠堆颜色
-    vec3 whiteHot = vec3(0.66, 0.84, 0.94);   // 白炽芯，克制的冷白，不再死白
-    vec3 cyanPale = vec3(0.34, 0.74, 0.96);   // 冷青
-    vec3 steel    = vec3(0.26, 0.44, 0.68);   // 钢蓝外缘，压深一点，别让菱形太跳
-    vec3 lilac    = vec3(0.58, 0.66, 0.88);   // 尾部淡紫烟
-    vec3 ember    = vec3(1.00, 0.74, 0.36);   // 尾部余烬的暖金
+    // 焰芯白炽 → 钢蓝 → 火金 → 边缘淡紫金：整体不艳不脏，亮度靠加色叠
+    vec3 whiteHot  = vec3(0.68, 0.83, 0.94);  // 焰芯近白炽（冷白，靠 bloom 提亮，不死白）
+    vec3 steel     = vec3(0.26, 0.44, 0.68);  // 中段钢蓝
+    vec3 fireGold  = vec3(0.96, 0.70, 0.34);  // 外圈火金
+    vec3 violetGold = vec3(0.70, 0.62, 0.82); // 边缘淡紫金
+    vec3 ember     = vec3(1.00, 0.74, 0.36);  // 尾部余烬的暖金
 
-    // 径向分层：轴心白炽，往外依次冷青、钢蓝
+    // 径向四段过渡：轴心白炽 → 钢蓝 → 火金 → 边缘淡紫金
     float rNorm = clamp(vRad, 0.0, 1.0);
-    float coreK = 1.0 - smoothstep(0.08, 0.42, rNorm);
-    float edgeK = smoothstep(0.52, 1.0, rNorm);
 
-    // 轴向：喷口附近最热，尾部转淡紫
+    // 轴向：喷口附近最热
     float heat = 1.0 - smoothstep(0.0, 0.72, vLife);
 
-    vec3 col = mix(steel, cyanPale, coreK);
-    col = mix(col, whiteHot, pow(coreK, 2.4) * heat);
-    col = mix(col, lilac, smoothstep(0.50, 1.0, vLife) * 0.70 * edgeK);
+    vec3 col = mix(fireGold, violetGold, smoothstep(0.70, 1.0, rNorm));
+    col = mix(steel, col, smoothstep(0.30, 0.70, rNorm));
+    col = mix(whiteHot, col, smoothstep(0.10, 0.34, rNorm));
+    // 喷口段再往里压白一点，但别压满，否则加色叠起来整根焰都变死白
+    col = mix(col, whiteHot, (1.0 - smoothstep(0.06, 0.40, rNorm)) * heat * 0.62);
     // 焰尾转暖：尾部拉更长的一段金色
     col = mix(col, ember, smoothstep(0.55, 0.95, vLife) * 1.00);
 
@@ -507,12 +507,13 @@ const plumeFragmentShader = /* glsl */ `
 
     // 首尾淡出：喷口不硬切、焰尾不突然断
     float fade = smoothstep(0.0, 0.10, vLife) * (1.0 - smoothstep(0.75, 1.0, vLife));
-    float a = soft * fade * (0.0152 + 0.0132 * vSeed) * uPower;
+    float a = soft * fade * (0.0138 + 0.0118 * vSeed) * uPower;
     // 激波节点更实、腰更透，整体保持高通透
     a *= 1.0 + shock * 2.0;
 
     if (uCore > 0.5) {
-      a *= 0.98;
+      // 蓝芯层粒子密，alpha 压得很低，否则叠成一根死白灯管
+      a *= 0.70;
     } else {
       a *= 0.30 + 0.70 * smoothstep(0.10, 0.52, vRad);
     }
@@ -540,7 +541,7 @@ const sparkVertexShader = /* glsl */ `
 
   void main() {
     // 渣子掉得比焰流快得多，冲到尾部就烧没了
-    float life = fract(uTime * 1.15 * aSpeed + aPhase);
+    float life = fract(uTime * 1.55 * aSpeed + aPhase);
 
     // 和主焰同步的伸长脉动，尾巴长短切换时渣子也跟着甩远甩近
     float pulse = 1.0 + 0.055 * sin(uTime * 2.15 + 0.4) + 0.035 * sin(uTime * 4.30 + 1.7);
@@ -559,7 +560,7 @@ const sparkVertexShader = /* glsl */ `
 
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     float grow = 1.0 - 0.55 * life;
-    gl_PointSize = (0.11 * aSize * grow) * (900.0 / -mv.z) * (0.35 + 0.65 * uPower);
+    gl_PointSize = (0.085 * aSize * grow) * (900.0 / -mv.z) * (0.35 + 0.65 * uPower);
     gl_Position = projectionMatrix * mv;
   }
 `
@@ -582,11 +583,122 @@ const sparkFragmentShader = /* glsl */ `
     float flick = 0.72 + 0.28 * sin(uTime * 26.0 + vSeed * 61.0);
 
     float fade = smoothstep(0.52, 0.72, vLife) * (1.0 - smoothstep(0.90, 0.98, vLife));
-    float a = soft * fade * flick * 0.50 * uPower;
+    float a = soft * fade * flick * 0.62 * uPower;
 
     gl_FragColor = vec4(c, a);
   }
 `
+
+// 焰尾白烟：只在最尾部飘一小股，压得很淡，用来给尾焰一个"落点"，不是烟柱
+const tailSmokeVertexShader = /* glsl */ `
+  attribute float aSeed;
+  attribute float aPhase;
+  attribute float aSpeed;
+  attribute float aRad;
+  attribute float aAng;
+  attribute float aSize;
+
+  uniform float uTime;
+  uniform float uLength;
+  uniform float uRadius;
+  uniform float uPower;
+
+  varying float vLife;
+  varying float vSeed;
+
+  void main() {
+    float life = fract(uTime * 0.42 * aSpeed + aPhase);
+
+    // 只在焰尾下方飘：从 0.90 倍焰长往下，慢慢被甩长一点
+    float r = aRad * uRadius * (0.16 + 0.70 * life);
+    float ang = aAng + life * 0.5;
+    vec3 p;
+    p.x = cos(ang) * r + sin(uTime * 1.6 + aSeed * 21.0) * 0.05 * life;
+    p.z = sin(ang) * r + cos(uTime * 1.4 + aSeed * 17.0) * 0.05 * life;
+    p.y = -uLength * (0.96 + 0.28 * life);
+
+    vLife = life;
+    vSeed = aSeed;
+
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    float grow = 0.75 + 1.05 * life;
+    gl_PointSize = (0.50 * aSize * grow) * (900.0 / -mv.z) * (0.35 + 0.65 * uPower);
+    gl_Position = projectionMatrix * mv;
+  }
+`
+
+const tailSmokeFragmentShader = /* glsl */ `
+  uniform float uPower;
+  varying float vLife;
+  varying float vSeed;
+
+  void main() {
+    vec2 q = gl_PointCoord - 0.5;
+    float d = length(q) * 2.0;
+    float soft = 1.0 - smoothstep(0.10, 1.0, d);
+    if (soft <= 0.002) discard;
+
+    // 极淡的冷白烟，低饱和，不抢主焰
+    vec3 c = vec3(0.86, 0.90, 0.95);
+    float fade = smoothstep(0.0, 0.22, vLife) * (1.0 - smoothstep(0.70, 1.0, vLife));
+    float a = soft * fade * 0.055 * uPower;
+
+    gl_FragColor = vec4(c, a);
+  }
+`
+
+/**
+ * 尾焰白光层：只在最尾部的一小股淡白烟，数量少、透明度低。
+ */
+function buildTailSmoke({ count = 70, length = 4.6, radius = 0.50 } = {}) {
+  const pos = new Float32Array(count * 3)
+  const seed = new Float32Array(count)
+  const phase = new Float32Array(count)
+  const speed = new Float32Array(count)
+  const rad = new Float32Array(count)
+  const ang = new Float32Array(count)
+  const size = new Float32Array(count)
+
+  for (let i = 0; i < count; i++) {
+    seed[i] = Math.random()
+    phase[i] = Math.random()
+    speed[i] = 0.7 + Math.random() * 0.6
+    rad[i] = Math.pow(Math.random(), 0.8)
+    ang[i] = Math.random() * Math.PI * 2
+    size[i] = 0.8 + Math.random() * 0.7
+  }
+
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1))
+  geo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1))
+  geo.setAttribute('aSpeed', new THREE.BufferAttribute(speed, 1))
+  geo.setAttribute('aRad', new THREE.BufferAttribute(rad, 1))
+  geo.setAttribute('aAng', new THREE.BufferAttribute(ang, 1))
+  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1))
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uPower: { value: 0 },
+      uLength: { value: length },
+      uRadius: { value: radius },
+    },
+    vertexShader: tailSmokeVertexShader,
+    fragmentShader: tailSmokeFragmentShader,
+    transparent: true,
+    blending: THREE.NormalBlending,
+    depthWrite: false,
+    depthTest: true,
+  })
+
+  const points = new THREE.Points(geo, mat)
+  points.name = 'exhaustTailSmoke'
+  points.frustumCulled = false
+  points.renderOrder = 9
+
+  return { points, mat }
+}
 
 /**
  * 单层粒子羽流。主焰和蓝焰芯各建一层，参数不同，共用同一套着色器。
@@ -648,10 +760,10 @@ const sparkFragmentShader = /* glsl */ `
  * 粒子云做不出硬边菱形，这一层专门负责"看得见的马赫环"。
  */
 function createShockCore(len = 3.6) {
-  // 一张竖菱形贴图：6 节菱形竖着串在轴线上，节点白、边缘青、外侧透
+  // 一张竖菱形贴图：6 节菱形竖着串在轴线上，节点白炽、外缘紫蓝、外侧透
   const W = 256
   const H = 1024
-  const BANDS = 5
+  const BANDS = 6
   const cv = document.createElement('canvas')
   cv.width = W
   cv.height = H
@@ -663,15 +775,17 @@ function createShockCore(len = 3.6) {
     const hh = (H / BANDS) * 0.50
     const hw = W * 0.10   // 细长的"线菱形"，不是正菱形
     // 越往下越淡，最后几节自然收掉，不要单独挂一颗在焰尾外
-    const k = 1 - 0.65 * (i / (BANDS - 1))
+    const k = 1 - 0.58 * (i / (BANDS - 1))
 
-    // 横向渐变，边界带一点模糊，让菱形别太"抠"出来
+    // 横向渐变：中心白炽最实，往外先压紫蓝再透掉，边界带一点模糊
     const g = ctx.createLinearGradient(W / 2 - hw, 0, W / 2 + hw, 0)
-    g.addColorStop(0.0, 'rgba(52,128,206,0)')
-    g.addColorStop(0.22, `rgba(96,176,232,${0.34 * k})`)
-    g.addColorStop(0.5, `rgba(206,240,254,${0.88 * k})`)
-    g.addColorStop(0.78, `rgba(96,176,232,${0.34 * k})`)
-    g.addColorStop(1.0, 'rgba(52,128,206,0)')
+    g.addColorStop(0.0, 'rgba(66,72,190,0)')
+    g.addColorStop(0.20, `rgba(78,86,205,${0.30 * k})`)
+    g.addColorStop(0.40, `rgba(150,190,240,${0.55 * k})`)
+    g.addColorStop(0.5, `rgba(244,252,255,${0.95 * k})`)
+    g.addColorStop(0.60, `rgba(150,190,240,${0.55 * k})`)
+    g.addColorStop(0.80, `rgba(78,86,205,${0.30 * k})`)
+    g.addColorStop(1.0, 'rgba(66,72,190,0)')
 
     ctx.save()
     if (ctx.filter !== undefined) ctx.filter = 'blur(2px)'
@@ -686,8 +800,8 @@ function createShockCore(len = 3.6) {
     if (ctx.filter !== undefined) ctx.filter = 'none'
     // 芯里再点一小块柔光，撑出科幻的高亮感
     const glow = ctx.createRadialGradient(W / 2, cy, 0, W / 2, cy, hw * 2.2)
-    glow.addColorStop(0, `rgba(236,250,255,${0.30 * k})`)
-    glow.addColorStop(1, 'rgba(236,250,255,0)')
+    glow.addColorStop(0, `rgba(248,253,255,${0.42 * k})`)
+    glow.addColorStop(1, 'rgba(248,253,255,0)')
     ctx.fillStyle = glow
     ctx.fillRect(0, 0, W, H)
     ctx.restore()
@@ -753,28 +867,32 @@ export function createFlame(scale = 1) {
     core: 1,
   })
 
-  // 火星渣子：跑得快、甩得开、颗颗往下掉
+  // 火星渣子：数量稀疏、跑得快、颗颗往下掉
   const sparks = buildPlumeLayer({
-    count: 290,
+    count: 200,
     length: 4.3,
     radius: 0.30,
     turb: 1.0,
     spark: true,
   })
 
+  // 焰尾最下方一小股淡白烟
+  const tailSmoke = buildTailSmoke({ count: 90, length: 4.6, radius: 0.42 })
+
   g.add(warm.points)
   g.add(core.points)
   g.add(sparks.points)
+  g.add(tailSmoke.points)
 
   const shock = createShockCore(3.2)
   g.add(shock.group)
 
-  const mats = [warm.mat, core.mat, sparks.mat, shock.mat]
+  const mats = [warm.mat, core.mat, sparks.mat, tailSmoke.mat, shock.mat]
   g.userData.materials = mats
   g.userData.setPower = (p) => {
     mats.forEach((m) => {
       if (m.uniforms && m.uniforms.uPower) m.uniforms.uPower.value = p
-      else m.opacity = p * 0.65
+      else m.opacity = p * 0.78
     })
     g.visible = p > 0.01
   }
