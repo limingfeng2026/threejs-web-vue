@@ -119,10 +119,13 @@ const glowFrag = /* glsl */ `
 const cloudVert = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vNrm;
+  varying vec3 vWPos;
   void main() {
     vUv = uv;
     vNrm = normalize(mat3(modelMatrix) * normal);
-    gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `
 
@@ -130,9 +133,11 @@ const cloudFrag = /* glsl */ `
   precision highp float;
   varying vec2 vUv;
   varying vec3 vNrm;
+  varying vec3 vWPos;
   uniform sampler2D uCloud;
   uniform vec3 uSun;
   uniform float uOpacity;
+  uniform float uFresPow;
 
   void main() {
     vec3 c = texture2D(uCloud, vUv).rgb;
@@ -140,8 +145,18 @@ const cloudFrag = /* glsl */ `
     // 0.30 以下当晴空、0.92 以上当厚云：中间给一段柔坡，云的边缘才不硬
     float a = smoothstep(0.30, 0.92, dens);
     float lit = clamp(dot(normalize(vNrm), uSun) * 0.85 + 0.32, 0.0, 1.0);
-    vec3 col = vec3(0.97, 0.985, 1.0) * (0.30 + 0.70 * lit);
-    gl_FragColor = vec4(col, a * uOpacity * (0.45 + 0.55 * lit));
+
+    // 菲涅尔：视线越贴着球面走（球缘、晨昏线附近），穿过的大气越厚，
+    // 云层就越实、越偏蓝；正对着看时云薄而透，地面看得清
+    vec3 viewDir = normalize(cameraPosition - vWPos);
+    float ndv = clamp(dot(normalize(vNrm), viewDir), 0.0, 1.0);
+    float fres = pow(1.0 - ndv, uFresPow);
+    float thick = clamp(0.48 + 1.05 * fres, 0.0, 1.45);
+
+    vec3 white = vec3(0.97, 0.985, 1.0) * (0.30 + 0.70 * lit);
+    // 掠射时往冷蓝偏一点，云的厚度感才像大气而不是一张白纸
+    vec3 col = mix(white, vec3(0.56, 0.78, 1.0), 0.46 * fres);
+    gl_FragColor = vec4(col, a * uOpacity * (0.45 + 0.55 * lit) * thick);
   }
 `
 
@@ -208,6 +223,7 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
         uCloud: { value: cloudMap },
         uSun: { value: SUN_DIR.clone() },
         uOpacity: { value: 0.62 },
+        uFresPow: { value: 2.7 },
       },
       vertexShader: cloudVert,
       fragmentShader: cloudFrag,
