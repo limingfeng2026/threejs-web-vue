@@ -12,10 +12,12 @@ const earthVert = /* glsl */ `
   varying vec3 vPos;
   varying vec3 vNrm;
   varying vec3 vEye;
+  varying vec2 vUv;
 
   void main() {
     vPos = normalize(position);
     vNrm = normalize(mat3(modelMatrix) * normal);
+    vUv = uv;
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vEye = normalize(cameraPosition - wp.xyz);
     gl_Position = projectionMatrix * viewMatrix * wp;
@@ -28,70 +30,24 @@ const earthFrag = /* glsl */ `
   varying vec3 vPos;
   varying vec3 vNrm;
   varying vec3 vEye;
+  varying vec2 vUv;
 
   uniform vec3 uSun;
-
-  float hash(vec3 p) {
-    p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
-    p *= 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-  }
-
-  float vnoise(vec3 x) {
-    vec3 i = floor(x);
-    vec3 f = fract(x);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash(i);
-    float b = hash(i + vec3(1.0, 0.0, 0.0));
-    float c = hash(i + vec3(0.0, 1.0, 0.0));
-    float d = hash(i + vec3(1.0, 1.0, 0.0));
-    float e = hash(i + vec3(0.0, 0.0, 1.0));
-    float f1 = hash(i + vec3(1.0, 0.0, 1.0));
-    float g1 = hash(i + vec3(0.0, 1.0, 1.0));
-    float h1 = hash(i + vec3(1.0, 1.0, 1.0));
-    float x1 = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-    float x2 = mix(mix(e, f1, f.x), mix(g1, h1, f.x), f.y);
-    return mix(x1, x2, f.z);
-  }
-
-  float fbm(vec3 p) {
-    float s = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 5; i++) {
-      s += a * vnoise(p);
-      p *= 2.03;
-      a *= 0.5;
-    }
-    return s;
-  }
+  uniform sampler2D uMap;
 
   void main() {
-    vec3 p = normalize(vPos);
+    // 真·卫星贴图（public/3d/earth/earth-day.jpg，等距柱状投影），sRGB 先线性化
+    vec3 base = texture2D(uMap, vUv).rgb;
+    base = pow(base, vec3(2.2));
 
-    // 海陆：低频噪声过阈值当陆地
-    float h = fbm(p * 2.3 + vec3(1.7, 4.1, 2.9));
-    float land = smoothstep(0.50, 0.56, h);
-    vec3 ocean = mix(vec3(0.010, 0.036, 0.098), vec3(0.038, 0.135, 0.235), smoothstep(0.25, 0.54, h));
-    float dry = fbm(p * 6.0 + vec3(7.0, 2.0, 5.0));
-    vec3 landCol = mix(vec3(0.070, 0.115, 0.078), vec3(0.250, 0.215, 0.140), smoothstep(0.40, 0.74, dry));
-    vec3 base = mix(ocean, landCol, land);
-
-    // 两极冰盖，别做成突兀的白帽子
-    float ice = smoothstep(0.78, 0.92, abs(p.y));
-    base = mix(base, vec3(0.72, 0.79, 0.86), ice * 0.92);
-
-    // 薄云：别糊满，留出通透感
-    float cl = fbm(p * 5.2 + vec3(9.3, 1.1, 6.7));
-    float ca = smoothstep(0.53, 0.80, cl) * 0.32;
-    base = mix(base, vec3(0.78, 0.85, 0.92), ca);
-
-    // 简单漫反射：太阳方向给亮面，夜面压到很暗
-    float ndl = max(dot(normalize(vNrm), uSun), 0.0);
-    vec3 col = base * (0.045 + 0.95 * ndl);
+    // 半兰伯特 + 一点环境光：夜面保留大陆轮廓的暗蓝，不要一大片死黑
+    float ndl = dot(normalize(vNrm), uSun);
+    float lit = 0.22 + 0.78 * clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
+    vec3 col = base * (0.28 + 1.05 * lit);
 
     // 大气边缘：贴着球缘一圈冷蓝，别做成一圈发光描边
     float rim = pow(1.0 - clamp(dot(normalize(vNrm), normalize(vEye)), 0.0, 1.0), 3.0);
-    col += vec3(0.20, 0.46, 0.88) * rim * 0.70 * (0.12 + 0.88 * ndl);
+    col += vec3(0.20, 0.46, 0.88) * rim * 0.70 * lit;
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -129,17 +85,39 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   const g = new THREE.Group()
   g.name = 'earth'
 
+  // 卫星日景贴图：public 里放，路径按 BASE_URL 拼，部署到子目录也不会 404
+  const texUrl = `${import.meta.env.BASE_URL}3d/earth/earth-day.jpg`
+  const map = new THREE.TextureLoader().load(texUrl)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.anisotropy = 8
+
   const earth = new THREE.Mesh(
     new THREE.SphereGeometry(radius, 160, 120),
     new THREE.ShaderMaterial({
-      uniforms: { uSun: { value: SUN_DIR.clone() } },
+      uniforms: { uSun: { value: SUN_DIR.clone() }, uMap: { value: map } },
       vertexShader: earthVert,
       fragmentShader: earthFrag,
     }),
   )
   earth.name = 'earthBody'
-  // 把海陆纹理转个角度：发射场正下方别正好落在极冠白冰上，免得整颗球一片灰白
-  earth.rotation.set(0.34, 0.92, 1.15)
+
+  // 让贴图上的酒泉（100.2954E, 40.9606N）正好落在球顶 = 场景原点，
+  // 这样发射场就真的站在它自己的经纬度上（赤道仍然保持水平，不歪球）。
+  // 做法：先把经度转到位（绕 Y），再把纬度抬到正上方（绕 X）
+  const LAT = 40.9606
+  const LNG = 100.2954
+  const theta = ((90 - LAT) * Math.PI) / 180
+  const phi = ((LNG + 180) / 360) * Math.PI * 2
+  const p0 = new THREE.Vector3(
+    -Math.cos(phi) * Math.sin(theta),
+    Math.cos(theta),
+    Math.sin(phi) * Math.sin(theta),
+  )
+  const beta = Math.atan2(p0.z, p0.x)
+  const alpha = beta - Math.PI / 2
+  const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), alpha)
+  const qx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -(Math.PI / 2 - theta))
+  g.quaternion.copy(qx).multiply(qy)
   g.add(earth)
 
   // 大气层：真实厚度 100 km 的球壳

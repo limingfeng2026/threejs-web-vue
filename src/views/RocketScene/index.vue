@@ -23,7 +23,7 @@ let earthHalo = null
 
 let ROCKET_Y0 = 0.19
 let ROCKET_S = 1 // 模型（按 11.8 单位高建）→ 真实 58 m 的缩放比
-let CAM_START = { x: 0, y: 2900, z: 6400 } // 自由/默认：站在地球外侧看这一侧球面，准星压地心
+let CAM_START = { x: 17.5, y: 8.6, z: 23 } // 默认档：机位钉在发射场侧后方，只把准星交给火箭
 // 准星高度：取箭体中下部（原来 7.25 过半，整箭在画面里偏下，喷口和尾焰被底部面板吃掉）
 const FOCUS_Y_K = 5.2
 // 尾焰挂点：抬到一级尾段裙（0.58），不然点火时整根焰都埋在台面圆孔下，俯视根本看不见
@@ -599,7 +599,7 @@ function rebuildTrail(t) {
   pushTrail(driftX(t), ROCKET_Y0 + visAlt(altAt(t)), 0)
 }
 
-/** 准星锁地心：自由模式下镜头就是绕地球这一个点转，不再追着火箭跑 */
+/** 准星锁地心：只给全景用，镜头绕着地球这一个点转 */
 function aimAtEarth() {
   if (!controls || !camera) return
   controls.target.copy(EARTH_CENTER)
@@ -614,13 +614,21 @@ function followFocus() {
     : new THREE.Vector3(rocket.position.x, rocket.position.y + FOCUS_Y_K * ROCKET_S, 0)
 }
 
+/** 默认档的准星：盯火箭，但相机自己一步都不挪（靠原地转头目送） */
+function aimAtRocket() {
+  if (!controls || !camera || !rocket) return
+  controls.target.copy(followFocus())
+  camera.lookAt(controls.target)
+  controls.update()
+}
+
 const toggleFollow = () => {
   followMode.value = !followMode.value
   if (followMode.value) overviewMode.value = false
   if (controls) {
     controls.enabled = !followMode.value
-    // 退出跟随：机位就停在当前这儿不再动，准星交回地心
-    if (!followMode.value) aimAtEarth()
+    // 退出跟随：机位停在当前这儿不动，准星交回火箭
+    if (!followMode.value) aimAtRocket()
   }
 }
 
@@ -634,7 +642,7 @@ const toggleOverview = () => {
     aimAtEarth()
   } else {
     camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
-    aimAtEarth()
+    aimAtRocket()
   }
 }
 
@@ -746,7 +754,7 @@ function resetAll() {
   resetting = true
   // 机位也一并回家，省得用户哭诉"复位只复位了火箭"
   if (camera) camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
-  if (controls) aimAtEarth()
+  if (controls) aimAtRocket()
 
   // 尾焰回到一级底部
   if (flame && rocket) {
@@ -795,7 +803,7 @@ onMounted(() => {
       dampingFactor: 0.075,
       // 鼠标不设限：缩放范围开到几乎无限、上下俯仰全放开、平移不做盒子约束
       minDistance: 0.2,
-      maxDistance: 80000,
+      maxDistance: 600000,
       minPolarAngle: 0.001,
       maxPolarAngle: Math.PI - 0.001,
       enablePan: true,
@@ -837,7 +845,7 @@ onMounted(() => {
   rocket = createRocketModel()
   ROCKET_S = ROCKET_H / (rocket.userData.totalHeight || 11.8)
   ROCKET_Y0 = 0.19 * ROCKET_S
-  CAM_START = { x: 0, y: 2900, z: 6400 }
+  CAM_START = { x: 17.5 * ROCKET_S, y: 8.6 * ROCKET_S, z: 23 * ROCKET_S }
   // 发射场位置走 SceneView 的地理投影：传入酒泉经纬度，结果就是相对 geo.center 的场景坐标。
   // 现在 geo.center 就取发射场的经纬度，所以结果是 (0,0,0)；换了投影中心发射场会跟着挪，不用改代码。
   const launchBase = sceneView.projectToScene(LAUNCH_LNG, LAUNCH_LAT, 0)
@@ -881,7 +889,7 @@ onMounted(() => {
   // 准星一直在火箭身上，距离按"离火箭"算：最近贴到箭体表面，最远拉到 2000 看整条轨迹
   controls.minDistance = 0.6
   controls.maxDistance = 16000 // 准星在地心，最远得能退到看整颗地球
-  aimAtEarth()
+  aimAtRocket()
 
   // ==================== 每帧推进 ====================
   sceneView.animateCallback = (dt) => {
@@ -1009,7 +1017,9 @@ onMounted(() => {
       }
 
       // 地球自转（加速演示，否则真实 15°/h 肉眼看不出来）
-      if (earthBody) earthBody.rotation.y += step * EARTH_SPIN
+      // 地球不再自转：火箭、发射平台、地表球冠都钉死在酒泉这个经纬度上，
+      // 一转贴图就跟场景里的发射场错开（看着像发射场漂洋过海）
+
 
       // 起飞计时 + 真实高度读数：约 12Hz 刷新，不动 60fps 的渲染节奏
       if (elapsed - lastHudAt > 0.08) {
@@ -1124,9 +1134,16 @@ onMounted(() => {
           controls.target.copy(EARTH_CENTER)
           controls.update()
         } else {
-          // 自由：机位钉死原地，准星压到地球中心
-          controls.target.copy(EARTH_CENTER)
+          // 默认档：准星盯住火箭，但相机一步都不许挪。
+          // OrbitControls 是按 "position - target" 算球坐标的，target 一变相机就会被拖着平移，
+          // 所以这里先记下 target 的位移量，update 完再把这段位移从相机位置上扣掉 ——
+          // 结果就是"准星跟着火箭走、机位原地转头目送"，用户自己拖动/缩放依旧正常
+          const prevTarget = controls.target.clone()
+          controls.target.copy(followFocus())
+          const tDelta = controls.target.clone().sub(prevTarget)
           controls.update()
+          camera.position.sub(tDelta)
+          camera.lookAt(controls.target)
         }
 
         // 天空色按"相机自身高度"算，镜头被拉得很高时天才该发黑
