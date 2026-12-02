@@ -91,6 +91,50 @@ let orbitPhi = 0
 let sepAt = -1
 const UP = new THREE.Vector3(0, 1, 0)
 
+// ==================== 时间轴：节点分段 + 可拖动指针 ====================
+const MILESTONES = [
+  { t: 0, label: '起飞' },
+  { t: T_TOWER, label: '逃逸塔' },
+  { t: T_BOOSTER, label: '助推器' },
+  { t: T_STAGE1, label: '一级' },
+  { t: T_FAIRING, label: '整流罩' },
+  { t: T_SECO, label: '关机' },
+  { t: T_SEP, label: '入轨' },
+]
+
+const SEGMENTS = [
+  { label: '点火起飞' },
+  { label: '逃逸塔分离' },
+  { label: '助推器分离' },
+  { label: '一级分离' },
+  { label: '整流罩 / 二级飞行' },
+  { label: '关机 · 船箭分离' },
+]
+
+const N_SEG = SEGMENTS.length
+const trackRef = ref(null)
+const progress = ref(0) // 0~1，播放头 / 拖动指针位置
+const dragging = ref(false)
+
+const timeAtProgress = (p) => {
+  const x = clamp01(p) * N_SEG
+  const i = Math.min(N_SEG - 1, Math.floor(x))
+  const u = x - i
+  const a = MILESTONES[i].t
+  const b = MILESTONES[i + 1].t
+  return a + (b - a) * u
+}
+
+const progressAtTime = (t) => {
+  if (t <= 0) return 0
+  for (let i = 0; i < N_SEG; i++) {
+    const a = MILESTONES[i].t
+    const b = MILESTONES[i + 1].t
+    if (t <= b) return (i + (t - a) / (b - a || 1)) / N_SEG
+  }
+  return 1
+}
+
 const fmtClock = (t) => {
   const m = Math.floor(t / 60)
   const s = t - m * 60
@@ -323,6 +367,131 @@ function startOrbit(alt) {
   stageText.value = `船箭分离 · 入轨 ${ORBIT_ALT} km`
 }
 
+/** 把箭体所有分段挂回原位、显形（拖时间轴前先清场） */
+function restoreStack() {
+  originals.forEach((d, o) => {
+    if (o.parent !== d.parent) d.parent.attach(o)
+    o.position.copy(d.pos)
+    o.rotation.copy(d.rot)
+    o.visible = true
+    o.userData.fly = null
+  })
+  Object.keys(separated).forEach((k) => (separated[k] = false))
+  boosterFlames.forEach((f) => f.userData.setPower(0))
+}
+
+function hideNode(o, key) {
+  if (!o) return
+  o.visible = false
+  o.userData.fly = null
+  if (key) separated[key] = true
+}
+
+/** 拖到什么进度，就把整枚火箭的全部状态切到那一刻 */
+function seekTo(t) {
+  if (!rocket) return
+  const parts = rocket.userData.parts
+
+  restoreStack()
+  if (payload) {
+    scene.remove(payload)
+    payload = null
+  }
+  orbitPhi = 0
+  sepAt = -1
+  resetting = false
+
+  phase.value = t <= 0.05 ? 'ready' : 'flight'
+  liftStart = t <= 0.05 ? -1 : elapsed - t
+  ignStart = -1
+  ascentVel = (altAt(t + 0.4) - altAt(t)) / 0.4
+
+  const alt = altAt(t)
+  rocket.position.y = ROCKET_Y0 + alt
+  rocket.rotation.set(0, 0, 0)
+  rocket.visible = true
+  if (sky) sky.material.uniforms.uSpace.value = clamp01((alt - 8) / 120)
+
+  // 尾焰跟着级别走：一级在芯级底部，一级抛掉后挂到二级底部
+  if (flame) {
+    if (t >= T_STAGE1 && parts.stage2) {
+      parts.stage2.add(flame)
+      flame.position.set(0, 4.95, 0)
+    } else {
+      rocket.add(flame)
+      flame.position.set(0, rocket.userData.nozzleY.stage1 + 0.05, 0)
+    }
+    flame.scale.set(1, 1, 1)
+  }
+  setFlamePower(t > 0.05 && t < T_SECO ? 0.95 : 0)
+
+  // 已经过掉的节点：直接从箭体上摘掉，当作早抛了
+  if (t >= T_TOWER) hideNode(parts.escapeTower, 'escapeTower')
+  if (t >= T_BOOSTER) boosterGroups.forEach((b) => hideNode(b, 'boosters'))
+  if (t >= T_STAGE1) hideNode(parts.stage1, 'stage1')
+  if (t >= T_FAIRING) hideNode(parts.fairing, 'fairing')
+
+  if (t >= T_SEP) {
+    startOrbit(alt)
+    orbitPhi = (t - T_SEP) * ORBIT_W * ORBIT_SPEEDUP
+    if (payload) {
+      // 跳到入轨后：太阳翼按"已经展开完"处理，卫星直接落在对应轨道相位
+      sepAt = elapsed - 8.5
+      const r = EARTH_R + ORBIT_ALT
+      payload.position.set(Math.sin(orbitPhi) * r, -EARTH_R + Math.cos(orbitPhi) * r, 0)
+      const radial = new THREE.Vector3(payload.position.x, payload.position.y + EARTH_R, 0).normalize()
+      payload.quaternion.setFromUnitVectors(UP, radial)
+      payload.userData.deploy(1)
+    }
+  }
+
+  stageText.value =
+    t >= T_SEP
+      ? '在轨飞行'
+      : t >= T_SECO
+        ? '二级关机'
+        : t >= T_FAIRING
+          ? '整流罩已分离 · 二级飞行'
+          : t >= T_STAGE1
+            ? '一级已分离 · 二级点火'
+            : t >= T_BOOSTER
+              ? '助推器已分离'
+              : t >= T_TOWER
+                ? '逃逸塔已分离'
+                : t > 0.05
+                  ? '一级飞行'
+                  : '待发射'
+
+  clockText.value = fmtClock(t)
+  altText.value = alt.toFixed(1)
+  progress.value = progressAtTime(t)
+}
+
+// —— 指针拖动 ——
+const posToProgress = (clientX) => {
+  const r = trackRef.value.getBoundingClientRect()
+  return clamp01((clientX - r.left) / r.width)
+}
+
+const onDown = (e) => {
+  if (!trackRef.value) return
+  dragging.value = true
+  trackRef.value.setPointerCapture?.(e.pointerId)
+  progress.value = posToProgress(e.clientX)
+}
+
+const onMove = (e) => {
+  if (!dragging.value) return
+  progress.value = posToProgress(e.clientX)
+}
+
+const onUp = (e) => {
+  if (!dragging.value) return
+  dragging.value = false
+  trackRef.value?.releasePointerCapture?.(e.pointerId)
+  seekTo(timeAtProgress(progress.value))
+}
+
 function resetAll() {
   phase.value = 'ready'
   Object.keys(separated).forEach((k) => (separated[k] = false))
@@ -339,6 +508,8 @@ function resetAll() {
   clockText.value = 'T+ 00:00.0'
   altText.value = '0.0'
   stageText.value = '待发射'
+  progress.value = 0
+  dragging.value = false
   lastHudAt = -1
   // 卫星复位
   if (payload) {
@@ -581,6 +752,7 @@ onMounted(() => {
         const tFly = liftStart >= 0 ? Math.max(0, elapsed - liftStart) : 0
         clockText.value = fmtClock(tFly)
         altText.value = payload ? ORBIT_ALT.toFixed(1) : Math.max(0, rocket.position.y - ROCKET_Y0).toFixed(1)
+        if (!dragging.value) progress.value = progressAtTime(tFly)
       }
 
       // 抖动：高频小幅，不能像乱飘
@@ -628,6 +800,8 @@ onMounted(() => {
         if (Math.abs(rocket.position.y - ROCKET_Y0) > 0.02) done = false
 
         originals.forEach((d, o) => {
+          o.visible = true
+          o.userData.fly = null
           // 分离件已换成世界坐标，直接挂回原父节点再写回本地位姿
           if (o.parent !== d.parent) {
             d.parent.attach(o)
@@ -735,24 +909,25 @@ onUnmounted(() => {
       <span class="hud-stage">{{ stageText }}</span>
     </div>
 
-    <div class="ctrl-bar">
-      <button class="ctrl-btn primary" :disabled="phase !== 'ready'" @click="ignite">
-        {{ phase === 'ready' ? '点火升空' : phase === 'ignition' ? '点火中…' : '飞行中' }}
-      </button>
-      <button class="ctrl-btn" :disabled="phase === 'ready' || separated.boosters" @click="sepBoosters">
-        助推器分离
-      </button>
-      <button class="ctrl-btn" :disabled="phase === 'ready' || separated.stage1" @click="sepStage1(rocket && rocket.userData.parts)">
-        一级分离
-      </button>
-      <button class="ctrl-btn" :disabled="phase === 'ready' || separated.fairing" @click="sepFairing(rocket && rocket.userData.parts)">
-        整流罩分离
-      </button>
-      <button class="ctrl-btn" :disabled="phase === 'ready' || separated.escapeTower" @click="sepTower(rocket && rocket.userData.parts)">
-        逃逸塔分离
-      </button>
-      <button class="ctrl-btn ghost" @click="resetAll">复位</button>
-      <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? '🔇 已静音' : '🔊 音效开' }}</button>
+    <div class="timeline">
+      <div class="tl-labels">
+        <span v-for="(s, i) in SEGMENTS" :key="i" class="tl-label">{{ s.label }}</span>
+      </div>
+      <div
+        ref="trackRef"
+        class="tl-track"
+        @pointerdown.stop="onDown"
+        @pointermove="onMove"
+        @pointerup="onUp"
+        @pointercancel="onUp"
+      >
+        <div class="tl-fill" :style="{ width: progress * 100 + '%' }"></div>
+        <div class="tl-pointer" :style="{ left: progress * 100 + '%' }"></div>
+      </div>
+      <div class="tl-tools">
+        <button class="ctrl-btn ghost" @click="resetAll">复位</button>
+        <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? '🔇 已静音' : '🔊 音效开' }}</button>
+      </div>
     </div>
 
     <div class="hint">左键旋转 · 右键平移 · 滚轮缩放</div>
@@ -834,7 +1009,7 @@ onUnmounted(() => {
   .flight-hud {
     position: absolute;
     left: 50%;
-    bottom: 82px;
+    bottom: 132px;
     transform: translateX(-50%);
     display: flex;
     align-items: center;
@@ -879,18 +1054,98 @@ onUnmounted(() => {
     }
   }
 
-  .ctrl-bar {
+  .timeline {
     position: absolute;
     left: 50%;
-    bottom: 24px;
+    bottom: 22px;
     transform: translateX(-50%);
-    display: flex;
-    gap: 8px;
-    padding: 8px;
+    width: min(780px, calc(100% - 40px));
+    padding: 10px 16px 12px;
     border-radius: 12px;
     background: rgba(10, 16, 28, 0.68);
     border: 1px solid rgba(120, 170, 255, 0.18);
     backdrop-filter: blur(10px);
+    user-select: none;
+  }
+
+  .tl-labels {
+    display: flex;
+    margin-bottom: 7px;
+
+    span {
+      flex: 1;
+      min-width: 0;
+      padding: 0 2px;
+      font-size: 10.5px;
+      color: #7d90ad;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      border-left: 1px solid rgba(120, 170, 255, 0.16);
+
+      &:first-child {
+        border-left: none;
+      }
+    }
+  }
+
+  .tl-track {
+    position: relative;
+    height: 7px;
+    margin: 0 0 15px;
+    border-radius: 4px;
+    cursor: pointer;
+    touch-action: none;
+    background:
+      linear-gradient(90deg, rgba(120, 170, 255, 0.22) 0 1px, transparent 1px) 0 0 / calc(100% / 6) 100%,
+      rgba(38, 55, 86, 0.9);
+
+    // 视觉只有 7px，但上下各扩 10px 的命中区，好抓指针
+    &::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: -10px;
+      bottom: -10px;
+    }
+  }
+
+  .tl-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #ffcf7a, #6fb6ff);
+    box-shadow: 0 0 12px rgba(120, 180, 255, 0.45);
+    pointer-events: none;
+  }
+
+  .tl-pointer {
+    position: absolute;
+    bottom: -12px;
+    width: 0;
+    height: 0;
+    transform: translateX(-50%);
+    border-left: 6px solid transparent;
+    border-right: 6px solid transparent;
+    border-bottom: 9px solid #a9d6ff;
+    filter: drop-shadow(0 0 6px rgba(120, 180, 255, 0.75));
+    pointer-events: none;
+  }
+
+  .tl-tools {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+
+    .ctrl-btn {
+      height: 26px;
+      padding: 0 10px;
+      font-size: 11.5px;
+    }
   }
 
   .ctrl-btn {
@@ -969,11 +1224,18 @@ onUnmounted(() => {
       display: none;
     }
 
-    .ctrl-bar {
-      bottom: 14px;
-      flex-wrap: wrap;
-      justify-content: center;
+    .timeline {
+      bottom: 12px;
       width: calc(100% - 24px);
+      padding: 8px 10px 10px;
+    }
+
+    .tl-labels span {
+      font-size: 9px;
+    }
+
+    .flight-hud {
+      bottom: 120px;
     }
 
     .hint {
