@@ -1649,6 +1649,15 @@ onUnmounted(() => {
       <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? '🔇 静音' : '🔊 音效' }}</button>
     </div>
 
+    <div class="scale-card">
+      <div class="sc-title">比例尺度</div>
+      <div class="sc-row"><span>地球直径</span><b>12 742 km</b></div>
+      <div class="sc-row"><span>场景单位</span><b>1 = 1 km</b></div>
+      <div class="sc-row"><span>火箭全长</span><b>58.3 m</b></div>
+      <div class="sc-row"><span>尺度比</span><b>≈ 21.9 万倍</b></div>
+      <div class="sc-note">地球按 1:1 真实尺寸，箭体放大以便观看</div>
+    </div>
+
     <div class="hint">{{ hintText }}</div>
 
     <div v-if="errText" class="err-bar">{{ errText }}</div>
@@ -1908,8 +1917,8 @@ onUnmounted(() => {
       transform: translateX(-50%);
       padding: 2px 8px;
       border-radius: 6px;
-      font-size: 10.5px;
-      line-height: 15px;
+      font-size: 11px;
+      line-height: 17px;
       color: #dbe9ff;
       white-space: nowrap;
       background: rgba(18, 30, 52, 0.92);
@@ -1979,6 +1988,58 @@ onUnmounted(() => {
     }
   }
 
+  // 右下角比例尺：告诉观众这颗球和这根箭到底各有多大
+  .scale-card {
+    position: absolute;
+    right: 18px;
+    bottom: 58px;
+    min-width: 174px;
+    padding: 9px 12px 8px;
+    border-radius: 10px;
+    background: rgba(10, 16, 28, 0.62);
+    border: 1px solid rgba(120, 170, 255, 0.18);
+    backdrop-filter: blur(10px);
+    color: #93a6c4;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    pointer-events: none;
+
+    .sc-title {
+      font-size: 10px;
+      letter-spacing: 1.4px;
+      color: #6f86a8;
+      margin-bottom: 4px;
+    }
+
+    .sc-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 11px;
+      line-height: 17px;
+
+      span {
+        color: #7f93b1;
+      }
+
+      b {
+        color: #d9e8ff;
+        font-weight: 600;
+        font-size: 11px;
+      }
+    }
+
+    .sc-note {
+      margin-top: 5px;
+      padding-top: 4px;
+      border-top: 1px solid rgba(120, 170, 255, 0.14);
+      font-size: 9.5px;
+      line-height: 13px;
+      color: #6a7d9c;
+    }
+  }
+
   .hint {
     position: absolute;
     left: 20px;
@@ -2033,6 +2094,10 @@ onUnmounted(() => {
     }
 
     .hint {
+      display: none;
+    }
+
+    .scale-card {
       display: none;
     }
   }
