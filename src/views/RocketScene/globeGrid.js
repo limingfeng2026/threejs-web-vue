@@ -90,19 +90,23 @@ function makeRing(points, color, opacity) {
 export function createGlobeGrid(radius = 6371) {
   const g = new THREE.Group()
   g.name = 'globeGrid'
-  const rInk = radius * 1.006
+  // 网格整体抬到球外 190 km：离地表太近会跟贴图抢深度，全景下拉近时整片抖（叠面闪烁）
+  const rInk = radius * 1.012
+  // 标签再外一层，避免 Sprite 这个"面向相机的大平面"四角插进球体
+  const rLabel = radius * 1.062
 
   // ---------- 经线：每 30° 一条 ----------
   for (let lng = -180; lng < 180; lng += 30) {
     if (lng === 0) continue // 0° 经线单独加粗
     const pts = []
-    for (let lat = -90; lat <= 90; lat += 3) pts.push(toVec(lng, lat, rInk))
+    // 采样止于 ±87°：所有经线都汇到极点一个点上，加色混合会在两极堆成亮斑
+    for (let lat = -87; lat <= 87; lat += 3) pts.push(toVec(lng, lat, rInk))
     g.add(makeRing(pts, C_LNG, lng % 90 === 0 ? 0.5 : 0.26))
   }
   // 0° / 180° 经线（本初子午线 + 国际日期变更线）给亮一点
   ;[0, 180].forEach((lng) => {
     const pts = []
-    for (let lat = -90; lat <= 90; lat += 3) pts.push(toVec(lng, lat, rInk))
+    for (let lat = -87; lat <= 87; lat += 3) pts.push(toVec(lng, lat, rInk))
     g.add(makeRing(pts, C_LNG, 0.62))
   })
 
@@ -126,7 +130,7 @@ export function createGlobeGrid(radius = 6371) {
     for (let lng = -180; lng <= 180; lng += 2) pts.push(toVec(lng, 0, rInk))
     const curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.0)
     const tube = new THREE.Mesh(
-      new THREE.TubeGeometry(curve, 360, radius * 0.0045, 6, true),
+      new THREE.TubeGeometry(curve, 360, radius * 0.0034, 6, true),
       new THREE.MeshBasicMaterial({
         color: C_EQ,
         transparent: true,
@@ -144,7 +148,7 @@ export function createGlobeGrid(radius = 6371) {
     const H = radius * 2.55
     const axis = new THREE.Group()
     const rod = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.0045, radius * 0.0045, H, 10, 1, true),
+      new THREE.CylinderGeometry(radius * 0.0034, radius * 0.0034, H, 10, 1, true),
       new THREE.MeshBasicMaterial({
         color: C_POLE,
         transparent: true,
@@ -168,24 +172,24 @@ export function createGlobeGrid(radius = 6371) {
 
   // ---------- 文字标签 ----------
   const labelH = radius * 0.072
-  const at = (lng, lat, r) => toVec(lng, lat, r)
+  const at = (lng, lat) => toVec(lng, lat, rLabel)
   const LABELS = [
     // 南北极：柱子的两端
-    { text: '北极 N', color: COLORS.pole, pos: toVec(0, 90, rInk).setLength(radius * 1.30) },
-    { text: '南极 S', color: COLORS.pole, pos: toVec(0, -90, rInk).setLength(radius * 1.30) },
+    { text: '北极 N', color: COLORS.pole, pos: toVec(0, 90, radius * 1.30) },
+    { text: '南极 S', color: COLORS.pole, pos: toVec(0, -90, radius * 1.30) },
     // 赤道：压在赤道线北侧一点，免得被底部时间轴挡住
-    { text: '赤道 0°', color: COLORS.eq, pos: at(0, 6, radius * 1.035) },
-    { text: '赤道 90°E', color: COLORS.eq, pos: at(90, 6, radius * 1.035) },
-    { text: '赤道 90°W', color: COLORS.eq, pos: at(-90, 6, radius * 1.035) },
+    { text: '赤道 0°', color: COLORS.eq, pos: at(0, 6) },
+    { text: '赤道 90°E', color: COLORS.eq, pos: at(90, 6) },
+    { text: '赤道 90°W', color: COLORS.eq, pos: at(-90, 6) },
     // 纬线标签
-    { text: '北纬 30°', color: COLORS.lat, pos: at(0, 30, radius * 1.03) },
-    { text: '北纬 60°', color: COLORS.lat, pos: at(0, 60, radius * 1.03) },
-    { text: '南纬 30°', color: COLORS.lat, pos: at(0, -30, radius * 1.03) },
-    { text: '南纬 60°', color: COLORS.lat, pos: at(0, -60, radius * 1.03) },
+    { text: '北纬 30°', color: COLORS.lat, pos: at(0, 30) },
+    { text: '北纬 60°', color: COLORS.lat, pos: at(0, 60) },
+    { text: '南纬 30°', color: COLORS.lat, pos: at(0, -30) },
+    { text: '南纬 60°', color: COLORS.lat, pos: at(0, -60) },
     // 经线标签
-    { text: '东经 90°', color: COLORS.lng, pos: at(90, 18, radius * 1.03) },
-    { text: '西经 90°', color: COLORS.lng, pos: at(-90, 18, radius * 1.03) },
-    { text: '180°', color: COLORS.lng, pos: at(180, 18, radius * 1.03) },
+    { text: '东经 90°', color: COLORS.lng, pos: at(90, 18) },
+    { text: '西经 90°', color: COLORS.lng, pos: at(-90, 18) },
+    { text: '180°', color: COLORS.lng, pos: at(180, 18) },
   ]
   LABELS.forEach(({ text, color, pos }) => {
     const sp = makeTextSprite(text, color, labelH)

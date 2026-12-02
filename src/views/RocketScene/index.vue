@@ -693,6 +693,17 @@ function stepCameraTween(step) {
   }
 }
 
+/** 相机近远裁面按档切换：这是修"叠面闪烁"的关键一招。
+ *  深度缓冲精度大致按 Δz ≈ 2^-24 · (far−near) z² / (2·far·near) 走，near 越小越糊；
+ *  原来 near 0.05 全场景通用，在 26000 距离处精度只有几百千米，网格和贴图必然互相抢占像素。
+ *  全景档 near 提到 2000（最近物体也在 4800 开外，不会切到东西），精度立刻到十公里级。 */
+function setCameraClip(near, far) {
+  if (!camera) return
+  camera.near = near
+  camera.far = far
+  camera.updateProjectionMatrix()
+}
+
 /** 进全景：从当前机位飞过去，落到中国正上方，露出经纬网 */
 function enterOverview(instant = false) {
   overviewMode.value = true
@@ -708,6 +719,9 @@ function enterOverview(instant = false) {
   ovView.dist = OVERVIEW_DIST
   if (chinaOutline) chinaOutline.visible = true
   if (gridGroup) gridGroup.visible = true
+  // 全景：near 拉远换深度精度；星空壳（半径 380~660）会被裁掉，整体放大 4 倍留在画面里
+  setCameraClip(2000, 60000)
+  if (stars) stars.scale.setScalar(5)
   if (!camera) return
   if (instant) {
     ovApply()
@@ -722,6 +736,9 @@ function enterCenter(instant = false) {
   overviewMode.value = false
   if (chinaOutline) chinaOutline.visible = false
   if (gridGroup) gridGroup.visible = false
+  // 回近景：near 恢复贴地精度，星空壳也恢复原尺寸
+  setCameraClip(0.05, 40000)
+  if (stars) stars.scale.setScalar(1)
   const to = new THREE.Vector3(CAM_START.x, CAM_START.y, CAM_START.z)
   if (instant || !camera) {
     camera.position.copy(to)
