@@ -36,17 +36,18 @@ const earthFrag = /* glsl */ `
   uniform sampler2D uMap;
 
   void main() {
-    // 真·卫星贴图（public/3d/earth/earth-day.jpg，等距柱状投影），sRGB 先线性化
+    // 真·卫星贴图（public/3d/earth/earth-day.jpg，等距柱状投影）。
+    // 这里直接按贴图的 sRGB 值参与光照：ShaderMaterial 不走 three 的颜色管理，
+    // 若再 pow(2.2) 线性化又没做输出编码，整颗球会发灰、糊成一片蓝。
     vec3 base = texture2D(uMap, vUv).rgb;
-    base = pow(base, vec3(2.2));
 
-    // 纯物理光照：没有自发光，日光按法线夹角给，环境光只给一点点（夜面暗下去但不全黑）
+    // 纯物理光照：没有自发光，日光按法线夹角给，环境光给一点点（夜面保留陆地轮廓）
     float ndl = max(dot(normalize(vNrm), uSun), 0.0);
-    vec3 col = base * (0.05 + 1.0 * ndl);
+    vec3 col = base * (0.16 + 1.06 * ndl);
 
     // 大气边缘：贴着球缘一圈冷蓝，别做成一圈发光描边
     float rim = pow(1.0 - clamp(dot(normalize(vNrm), normalize(vEye)), 0.0, 1.0), 3.0);
-    col += vec3(0.20, 0.46, 0.88) * rim * 0.45 * ndl;
+    col += vec3(0.20, 0.46, 0.88) * rim * 0.30 * ndl;
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -68,12 +69,16 @@ const atmoFrag = /* glsl */ `
   varying vec3 vNrm;
   varying vec3 vEye;
   uniform vec3 uSun;
+  uniform float uPow;      // 光晕收束：值小 = 宽而柔的渐隐，值大 = 贴边细线
+  uniform float uStrength; // 光晕强度
+  uniform vec3 uTint;      // 光晕颜色
 
   void main() {
-    float rim = pow(1.0 - abs(dot(normalize(vNrm), normalize(vEye))), 4.2);
-    float ndl = max(dot(normalize(vNrm), uSun), 0.0);
-    vec3 c = vec3(0.26, 0.56, 1.0);
-    gl_FragColor = vec4(c, rim * 0.30 * (0.18 + 0.82 * ndl));
+    float cosv = clamp(dot(normalize(vNrm), normalize(vEye)), 0.0, 1.0);
+    float rim = pow(1.0 - cosv, uPow);
+    // 向阳侧更亮，背阳侧留一点余光（参考实拍：晨昏线附近仍有一圈淡蓝）
+    float lit = clamp(dot(normalize(vNrm), uSun) * 0.5 + 0.5, 0.0, 1.0);
+    gl_FragColor = vec4(uTint, rim * uStrength * (0.32 + 0.68 * lit));
   }
 `
 
@@ -88,7 +93,11 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   const texUrl = `${import.meta.env.BASE_URL}3d/earth/earth-day.jpg`
   const map = new THREE.TextureLoader().load(texUrl)
   map.colorSpace = THREE.SRGBColorSpace
-  map.anisotropy = 8
+  map.anisotropy = 16
+  // 保留 mipmap（关掉会在整球全景时出现随机黑块走样），靠三线性 + 16x 各向异性把清晰度捞回来
+  map.minFilter = THREE.LinearMipmapLinearFilter
+  map.magFilter = THREE.LinearFilter
+  map.generateMipmaps = true
 
   const earth = new THREE.Mesh(
     new THREE.SphereGeometry(radius, 160, 120),
@@ -119,11 +128,16 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   g.quaternion.copy(qx).multiply(qy)
   g.add(earth)
 
-  // 大气层：真实厚度 100 km 的球壳
+  // 大气层：真实厚度 100 km 的球壳，负责紧贴球缘那一圈锐利的蓝白光
   const atmo = new THREE.Mesh(
     new THREE.SphereGeometry(radius + atmoAlt, 128, 96),
     new THREE.ShaderMaterial({
-      uniforms: { uSun: { value: SUN_DIR.clone() } },
+      uniforms: {
+        uSun: { value: SUN_DIR.clone() },
+        uPow: { value: 3.1 },
+        uStrength: { value: 1.30 },
+        uTint: { value: new THREE.Color(0.32, 0.62, 1.0) },
+      },
       vertexShader: atmoVert,
       fragmentShader: atmoFrag,
       transparent: true,
@@ -134,11 +148,16 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   atmo.name = 'earthAtmosphere'
   g.add(atmo)
 
-  // 更外面一层很淡的散射辉光，让球缘在太空里还能看到一圈蓝边
+  // 更外面一层：宽而柔的散射辉光，一直往外渐隐到黑，地球才像"悬在太空里"而不是一颗贴纸
   const halo = new THREE.Mesh(
-    new THREE.SphereGeometry(radius + atmoAlt * 2.2, 96, 72),
+    new THREE.SphereGeometry(radius + atmoAlt * 6, 96, 72),
     new THREE.ShaderMaterial({
-      uniforms: { uSun: { value: SUN_DIR.clone() } },
+      uniforms: {
+        uSun: { value: SUN_DIR.clone() },
+        uPow: { value: 1.7 },
+        uStrength: { value: 0.22 },
+        uTint: { value: new THREE.Color(0.20, 0.46, 0.95) },
+      },
       vertexShader: atmoVert,
       fragmentShader: atmoFrag,
       transparent: true,
