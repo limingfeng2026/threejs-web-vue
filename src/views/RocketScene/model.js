@@ -61,65 +61,115 @@ function nozzleGeo(rThroat = 0.13, rExit = 0.26, h = 0.4) {
 }
 
 // ==================== 各级 ====================
+// 尺寸按长征二号 F 真实比例折算：全箭 62 m ≈ 11.8 单位，芯级直径 3.35 m、助推器 2.25 m。
+const R1 = 0.32 // 芯级半径
+const BASE_Y = 0.36 // 一级壳体底面（下面留发动机喷管的空间）
+const STAGE1_TOP = 5.05
+const INTER_TOP = 5.42 // 级间段顶 = 二级底
+const STAGE2_TOP = 8.1
+const FAIRING_TOP = 10.5
+const TOWER_TOP = 11.8
+const R_B = R1 * 0.67 // 助推器半径
 
-const R1 = 0.42 // 芯级半径
-const STAGE1_BOTTOM = 1.0
-const STAGE1_TOP = 4.95
-const STAGE2_TOP = 7.5
-const FAIRING_TOP = 10.0
+// —— 贴花（文字 / 国旗 / 网格）全部走 CanvasTexture，不额外加载资源 ——
+function makeTex(w, h, draw) {
+  const cv = document.createElement('canvas')
+  cv.width = w
+  cv.height = h
+  const ctx = cv.getContext('2d')
+  draw(ctx, w, h)
+  const tex = new THREE.CanvasTexture(cv)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
+  return tex
+}
 
-/**
- * 箭体标识：竖向“中国航天”每字一块小平面，直接贴在箭体表面。
- * 弧形贴图在细圆柱上只有十几个像素、还容易被箭体深度遮住，改成平面后稳定可见。
- */
-function buildBodyLabel() {
-  const g = new THREE.Group()
-  const chars = '中国航天'
-  const R = R1 * 1.012
-  const size = 0.19
-  const stepY = 0.23
-  const baseY = 3.05
+const decalMat = (tex) =>
+  new THREE.MeshStandardMaterial({
+    map: tex,
+    transparent: true,
+    roughness: 0.55,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  })
 
-  const charTex = (ch) => {
-    const cv = document.createElement('canvas')
-    cv.width = cv.height = 128
-    const ctx = cv.getContext('2d')
-    ctx.clearRect(0, 0, 128, 128)
-    ctx.fillStyle = '#16325a'
-    ctx.font = '600 96px "Microsoft YaHei", "PingFang SC", sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(ch, 64, 68)
-    const tex = new THREE.CanvasTexture(cv)
-    tex.colorSpace = THREE.SRGBColorSpace
-    tex.anisotropy = 4
-    return tex
-  }
+// 同一个字同一颜色只做一次 canvas/材质：整箭三十来块字牌，别每块都新建纹理（开页时少一次性开销，也少几十个材质）
+const charCache = new Map()
+const charMat = (ch, color = '#16325a', weight = 700) => {
+  const key = `${ch}|${color}|${weight}`
+  let m = charCache.get(key)
+  if (m) return m
+  m = decalMat(
+    makeTex(128, 128, (ctx) => {
+      ctx.clearRect(0, 0, 128, 128)
+      ctx.fillStyle = color
+      ctx.font = `${weight} 96px "Microsoft YaHei", "PingFang SC", sans-serif`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(ch, 64, 68)
+    }),
+  )
+  charCache.set(key, m)
+  return m
+}
 
+/** 竖排文字：沿箭体贴一圈（默认两面），每字一块小平面，比弧形贴图清楚 */
+function stackChars(g, text, opt) {
+  const { r, yTop, size = 0.11, gap = 0.135, color = '#16325a', part = 'stage1' } = opt
+  const thetas = opt.thetas || [Math.PI * 0.2, Math.PI * 1.2]
   const geo = new THREE.PlaneGeometry(size, size)
-
-  for (const theta of [Math.PI * 0.205, Math.PI * 1.205]) {
-    chars.split('').forEach((ch, i) => {
-      const m = new THREE.Mesh(
-        geo,
-        new THREE.MeshStandardMaterial({
-          map: charTex(ch),
-          transparent: true,
-          roughness: 0.6,
-          depthWrite: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
-        }),
-      )
-      m.name = 'bodyChar'
-      m.userData.part = 'stage1'
-      m.position.set(Math.sin(theta) * R, baseY - i * stepY, Math.cos(theta) * R)
+  // 平面贴在圆柱上会"弦切"进筒体：半径要多让出这块平面的弦高（size²/8r），否则字边会被柱面切掉、一闪一闪
+  const rr = r + (size * size) / (8 * Math.max(r, 0.05)) + 0.004
+  thetas.forEach((theta) => {
+    ;[...text].forEach((ch, i) => {
+      const m = new THREE.Mesh(geo, charMat(ch, color))
+      m.position.set(Math.sin(theta) * rr, yTop - i * gap, Math.cos(theta) * rr)
       m.rotation.y = theta
+      m.userData.part = part
       g.add(m)
     })
-  }
-  return g
+  })
+}
+
+/** 国旗：红底 + 五颗黄星，贴在舱体侧面 */
+function flagMat() {
+  return decalMat(
+    makeTex(192, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#c1121f'
+      ctx.fillRect(0, 0, w, h)
+      ctx.fillStyle = '#ffd400'
+      const star = (cx, cy, rr, rot = 0) => {
+        ctx.beginPath()
+        for (let k = 0; k < 10; k++) {
+          const ang = rot + (Math.PI / 5) * k
+          const rad = k % 2 === 0 ? rr : rr * 0.42
+          const x = cx + Math.sin(ang) * rad
+          const y = cy - Math.cos(ang) * rad
+          k === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
+        }
+        ctx.closePath()
+        ctx.fill()
+      }
+      star(38, 38, 22)
+      ;[[76, 16], [96, 34], [96, 56], [76, 74]].forEach(([x, y]) => star(x, y, 8, -0.35))
+    }),
+  )
+}
+
+/** 级间段的竖条栅格：一张循环纹理贴着圆柱走，比堆几十根细条省事 */
+function hatchMat() {
+  const tex = makeTex(64, 64, (ctx) => {
+    ctx.fillStyle = '#8d939c'
+    ctx.fillRect(0, 0, 64, 64)
+    ctx.fillStyle = '#5b6169'
+    for (let i = 0; i < 8; i++) ctx.fillRect(i * 8 + 2, 0, 4, 64)
+  })
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.repeat.set(40, 1)
+  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, metalness: 0.35 })
 }
 
 function buildStage1() {
@@ -127,37 +177,56 @@ function buildStage1() {
   g.name = 'stage1'
   g.userData.part = 'stage1'
 
-  const h = STAGE1_TOP - STAGE1_BOTTOM
-  g.add(mesh(cyl(R1, R1, h, 40), M.white, 'stage1Body', 'stage1'))
-  g.children[0].position.y = (STAGE1_BOTTOM + STAGE1_TOP) / 2
+  const h = STAGE1_TOP - BASE_Y
+  const body = mesh(cyl(R1, R1, h, 48), M.white, 'stage1Body', 'stage1')
+  body.position.y = (BASE_Y + STAGE1_TOP) / 2
+  g.add(body)
 
-  // 尾段（深灰）+ 红色标识环：照片里箭体下部有一圈红
-  const tail = mesh(cyl(R1 * 1.02, R1 * 1.02, 0.34, 40), M.whiteShade, 'stage1Tail', 'stage1')
-  tail.position.y = STAGE1_BOTTOM + 0.2
+  // 尾段裙：比箭体略粗一圈的深色带
+  const tail = mesh(cyl(R1 * 1.03, R1 * 1.03, 0.32, 48), M.dark, 'stage1Tail', 'stage1')
+  tail.position.y = BASE_Y + 0.16
   g.add(tail)
 
-  const band = mesh(cyl(R1 * 1.035, R1 * 1.035, 0.11, 40), M.red, 'stage1Band', 'stage1')
-  band.position.y = STAGE1_TOP - 0.55
-  g.add(band)
+  // 一级上部的红色细环（参考图里这一段有明显的红色标识）
+  for (const y of [STAGE1_TOP - 0.36, STAGE1_TOP - 0.12]) {
+    const band = mesh(cyl(R1 * 1.015, R1 * 1.015, 0.045, 48), M.red, 'stage1Band', 'stage1')
+    band.position.y = y
+    g.add(band)
+  }
 
-  // 主发动机喷管
-  const noz = mesh(nozzleGeo(0.12, 0.28, 0.42), M.nozzle, 'stage1Nozzle', 'stage1')
-  noz.position.y = STAGE1_BOTTOM + 0.02
-  g.add(noz)
-  const nozInner = mesh(nozzleGeo(0.09, 0.24, 0.36), M.nozzleInner, 'stage1NozzleInner', 'stage1')
-  nozInner.position.y = STAGE1_BOTTOM - 0.03
-  g.add(nozInner)
+  // 四台 YF-20B：每台一束喇叭喷管，绕轴 45° 错开 + 中心一台
+  const nozGeo = nozzleGeo(0.058, 0.125, 0.30)
+  for (let i = 0; i < 4; i++) {
+    const a = (Math.PI / 2) * i
+    const nz = mesh(nozGeo, M.nozzle, `stage1Nozzle_${i}`, 'stage1')
+    nz.position.set(Math.cos(a) * R1 * 0.56, BASE_Y, Math.sin(a) * R1 * 0.56)
+    g.add(nz)
+    const inner = mesh(nozzleGeo(0.042, 0.095, 0.26), M.nozzleInner, `stage1NozzleIn_${i}`, 'stage1')
+    inner.position.set(Math.cos(a) * R1 * 0.56, BASE_Y - 0.02, Math.sin(a) * R1 * 0.56)
+    g.add(inner)
+  }
+  const center = mesh(nozzleGeo(0.055, 0.12, 0.28), M.nozzle, 'stage1NozzleC', 'stage1')
+  center.position.y = BASE_Y
+  g.add(center)
 
-  // 四片栅格翼：长征二号 F 一级尾部的识别特征
+  // 四片栅格翼：长二 F 一级上部的识别特征
   for (let i = 0; i < 4; i++) {
     const a = (Math.PI / 2) * i + Math.PI / 4
-    const wing = mesh(new THREE.BoxGeometry(0.5, 0.42, 0.05), M.grid, `gridFin_${i}`, 'stage1')
-    wing.position.set(Math.cos(a) * (R1 + 0.22), STAGE1_BOTTOM + 0.75, Math.sin(a) * (R1 + 0.22))
+    const wing = mesh(new THREE.BoxGeometry(0.34, 0.3, 0.035), M.grid, `gridFin_${i}`, 'stage1')
+    wing.position.set(Math.cos(a) * (R1 + 0.15), STAGE1_TOP - 0.62, Math.sin(a) * (R1 + 0.15))
     wing.rotation.y = -a
     g.add(wing)
   }
 
-  g.add(buildBodyLabel())
+  // “CZ-2F” 与一枚小国旗
+  stackChars(g, 'CZ-2F', { r: R1 * 1.012, yTop: 3.35, size: 0.12, gap: 0.14, color: '#16325a', part: 'stage1' })
+  const flagW = 0.2
+  const flagR = R1 * 1.012 + (flagW * flagW) / (8 * R1) + 0.004
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(flagW, 0.13), flagMat())
+  flag.position.set(Math.sin(Math.PI * 0.7) * flagR, 4.15, Math.cos(Math.PI * 0.7) * flagR)
+  flag.rotation.y = Math.PI * 0.7
+  flag.userData.part = 'stage1'
+  g.add(flag)
 
   return g
 }
@@ -167,20 +236,35 @@ function buildStage2() {
   g.name = 'stage2'
   g.userData.part = 'stage2'
 
-  const h = STAGE2_TOP - STAGE1_TOP
-  const body = mesh(cyl(R1, R1, h, 40), M.white, 'stage2Body', 'stage2')
-  body.position.y = (STAGE1_TOP + STAGE2_TOP) / 2
-  g.add(body)
-
-  // 级间段：蜂窝状深灰环
-  const inter = mesh(cyl(R1 * 1.01, R1 * 1.01, 0.3, 40), M.dark, 'interstage', 'stage2')
-  inter.position.y = STAGE1_TOP + 0.16
+  // 级间段：栅格纹理的短筒
+  const inter = mesh(cyl(R1 * 1.01, R1 * 1.01, INTER_TOP - STAGE1_TOP, 48), hatchMat(), 'interstage', 'stage2')
+  inter.position.y = (STAGE1_TOP + INTER_TOP) / 2
   g.add(inter)
 
-  // 蓝色标识条
-  const band = mesh(cyl(R1 * 1.03, R1 * 1.03, 0.12, 40), M.blue, 'stage2Band', 'stage2')
-  band.position.y = STAGE2_TOP - 1.1
-  g.add(band)
+  const h = STAGE2_TOP - INTER_TOP
+  const body = mesh(cyl(R1, R1, h, 48), M.white, 'stage2Body', 'stage2')
+  body.position.y = (INTER_TOP + STAGE2_TOP) / 2
+  g.add(body)
+
+  // 顶部红环
+  for (const y of [STAGE2_TOP - 0.42, STAGE2_TOP - 0.16]) {
+    const band = mesh(cyl(R1 * 1.015, R1 * 1.015, 0.05, 48), M.red, 'stage2Band', 'stage2')
+    band.position.y = y
+    g.add(band)
+  }
+
+  // 二级游机：四台小喷管，分离后才露出来
+  for (let i = 0; i < 4; i++) {
+    const a = (Math.PI / 2) * i + Math.PI / 4
+    const v = mesh(nozzleGeo(0.038, 0.075, 0.16), M.nozzle, `vernier_${i}`, 'stage2')
+    v.position.set(Math.cos(a) * R1 * 0.42, INTER_TOP, Math.sin(a) * R1 * 0.42)
+    g.add(v)
+  }
+
+  // 红字“神舟”+ 蓝字“中国航天”
+  stackChars(g, '神舟', { r: R1 * 1.014, yTop: STAGE2_TOP - 0.62, size: 0.15, gap: 0.19, color: '#c1121f', part: 'stage2' })
+  stackChars(g, '中国', { r: R1 * 1.014, yTop: 7.0 - 0.2, size: 0.12, gap: 0.15, color: '#16325a', part: 'stage2' })
+  stackChars(g, '航天', { r: R1 * 1.014, yTop: 5.86, size: 0.1, gap: 0.12, color: '#e9ecf2', part: 'stage2' })
 
   return g
 }
@@ -190,31 +274,38 @@ function buildFairing() {
   g.name = 'fairing'
   g.userData.part = 'fairing'
 
-  const r = R1 * 1.16
-  // 圆柱段 + 圆头段：整流罩不是纯锥，顶端是饱满的钝头
-  const barrel = mesh(cyl(r, r, 1.78, 40), M.white, 'fairingBarrel', 'fairing')
-  barrel.position.y = STAGE2_TOP + 0.89
+  const r = R1 * 1.14
+  const barrelH = 1.35
+  const noseH = FAIRING_TOP - STAGE2_TOP - barrelH
+
+  // 参考图：整流罩是一段直筒 + 一条很长的收口曲线，顶端接近尖头而不是钝头
+  const barrel = mesh(cyl(r, r, barrelH, 48), M.white, 'fairingBarrel', 'fairing')
+  barrel.position.y = STAGE2_TOP + barrelH / 2
   g.add(barrel)
 
-  // 头段收得慢一点，末端才收圆：照片里整流罩是钝头不是子弹头
   const pts = []
-  for (let i = 0; i <= 12; i++) {
-    const t = i / 12
-    const rr = r * (1 - 0.94 * Math.pow(t, 1.85))
-    pts.push(new THREE.Vector2(Math.max(0.035, rr), STAGE2_TOP + 1.78 + t * 0.72))
+  for (let i = 0; i <= 18; i++) {
+    const t = i / 18
+    const rr = r * Math.pow(Math.cos(t * Math.PI * 0.5), 0.85)
+    pts.push(new THREE.Vector2(Math.max(0.02, rr), STAGE2_TOP + barrelH + t * noseH))
   }
-  const nose = mesh(new THREE.LatheGeometry(pts, 40), M.white, 'fairingNose', 'fairing')
+  const nose = mesh(new THREE.LatheGeometry(pts, 48), M.white, 'fairingNose', 'fairing')
   g.add(nose)
 
-  // 罩体上的红色标识（照片里整流罩中部有红色块）
-  const mark = mesh(cyl(r * 1.005, r * 1.005, 0.28, 40), M.red, 'fairingMark', 'fairing')
-  mark.position.y = STAGE2_TOP + 0.55
-  g.add(mark)
+  // 罩体红条 + “神舟”红字 + 国旗（参考图里全在这个直筒段上）
+  // 薄片中心压在 r+半厚 上：写在 r*0.99 会整根埋进筒体，只剩一条边在深度上打架、开页就闪
+  for (const th of [Math.PI * 0.12, Math.PI * 0.38]) {
+    const st = mesh(new THREE.BoxGeometry(0.05, barrelH * 0.92, 0.02), M.red, 'fairingStripe', 'fairing')
+    st.position.set(Math.sin(th) * (r + 0.012), STAGE2_TOP + barrelH / 2, Math.cos(th) * (r + 0.012))
+    st.rotation.y = th
+    g.add(st)
+  }
+  stackChars(g, '神舟', { r: r * 0.995, yTop: STAGE2_TOP + barrelH * 0.72, size: 0.16, gap: 0.2, color: '#c1121f', part: 'fairing', thetas: [Math.PI * 0.75] })
 
-  // 分半接缝：两条竖向细条，暗示整流罩是两瓣
+  // 分半接缝
   for (const side of [-1, 1]) {
-    const seam = mesh(new THREE.BoxGeometry(0.02, 2.2, 0.03), M.whiteShade, 'fairingSeam', 'fairing')
-    seam.position.set(side * 0.02, STAGE2_TOP + 1.1, side * r * 0.98)
+    const seam = mesh(new THREE.BoxGeometry(0.012, barrelH, 0.014), M.whiteShade, 'fairingSeam', 'fairing')
+    seam.position.set(side * 0.004, STAGE2_TOP + barrelH / 2, side * (r + 0.01))
     g.add(seam)
   }
 
@@ -226,31 +317,45 @@ function buildEscapeTower() {
   g.name = 'escapeTower'
   g.userData.part = 'escapeTower'
 
-  // 逃逸塔：细杆 + 锥头 + 四片栅格，锥头最尖
-  const stem = mesh(cyl(0.11, 0.15, 0.9, 20), M.white, 'towerStem', 'escapeTower')
-  stem.position.y = FAIRING_TOP + 0.45
+  // 参考图：细杆 + 四片栅格翼 + 顶端整流锥 + 底部一圈喷管
+  const skirt = mesh(cyl(0.1, 0.15, 0.22, 20), M.white, 'towerSkirt', 'escapeTower')
+  skirt.position.y = FAIRING_TOP + 0.11
+  g.add(skirt)
+
+  const stem = mesh(cyl(0.045, 0.06, 0.62, 16), M.white, 'towerStem', 'escapeTower')
+  stem.position.y = FAIRING_TOP + 0.56
   g.add(stem)
 
-  const cone = mesh(cyl(0.035, 0.13, 0.65, 20), M.white, 'towerCone', 'escapeTower')
-  cone.position.y = FAIRING_TOP + 1.25
+  const cone = mesh(cyl(0.018, 0.11, 0.4, 18), M.white, 'towerCone', 'escapeTower')
+  cone.position.y = FAIRING_TOP + 1.07
   g.add(cone)
 
-  const tip = mesh(new THREE.ConeGeometry(0.035, 0.34, 14), M.dark, 'towerTip', 'escapeTower')
-  tip.position.y = FAIRING_TOP + 1.72
+  const tip = mesh(new THREE.ConeGeometry(0.038, 0.18, 12), M.dark, 'towerTip', 'escapeTower')
+  tip.position.y = TOWER_TOP + 0.03
   g.add(tip)
 
-  // 栅格小翼
+  // 四片栅格小翼
   for (let i = 0; i < 4; i++) {
-    const a = (Math.PI / 2) * i
-    const fin = mesh(new THREE.BoxGeometry(0.22, 0.26, 0.02), M.grid, `towerFin_${i}`, 'escapeTower')
-    fin.position.set(Math.cos(a) * 0.19, FAIRING_TOP + 0.5, Math.sin(a) * 0.19)
+    const a = (Math.PI / 2) * i + Math.PI / 4
+    const fin = mesh(new THREE.BoxGeometry(0.24, 0.3, 0.015), M.grid, `towerFin_${i}`, 'escapeTower')
+    fin.position.set(Math.cos(a) * 0.06, FAIRING_TOP + 0.42, Math.sin(a) * 0.06)
     fin.rotation.y = -a
     g.add(fin)
   }
 
-  // 红色逃逸塔标识
-  const ring = mesh(cyl(0.16, 0.16, 0.06, 20), M.red, 'towerRing', 'escapeTower')
-  ring.position.y = FAIRING_TOP + 0.18
+  // 底部四台逃逸发动机喷管（斜向外下方）
+  for (let i = 0; i < 4; i++) {
+    const a = (Math.PI / 2) * i + Math.PI / 4
+    const nz = mesh(nozzleGeo(0.026, 0.055, 0.13), M.nozzle, `towerNoz_${i}`, 'escapeTower')
+    nz.position.set(Math.cos(a) * 0.1, FAIRING_TOP + 0.02, Math.sin(a) * 0.1)
+    nz.rotation.z = Math.cos(a) * 0.35
+    nz.rotation.x = -Math.sin(a) * 0.35
+    g.add(nz)
+  }
+
+  // 塔身上的红环
+  const ring = mesh(cyl(0.075, 0.075, 0.05, 16), M.red, 'towerRing', 'escapeTower')
+  ring.position.y = FAIRING_TOP + 0.86
   g.add(ring)
 
   return g
@@ -264,10 +369,9 @@ function buildBoosters() {
   g.userData.part = 'boosters'
   boosterFlames.length = 0
 
-  const r = R1 * 0.62
-  const bottom = STAGE1_BOTTOM + 0.1
-  const top = STAGE1_TOP - 0.55
-  const dist = R1 + r * 0.95
+  const bottom = BASE_Y
+  const top = bottom + 2.62
+  const dist = R1 + R_B * 0.92
 
   for (let i = 0; i < 4; i++) {
     const a = (Math.PI / 2) * i + Math.PI / 4
@@ -280,35 +384,42 @@ function buildBoosters() {
     b.userData.index = i
     b.position.set(cx, 0, cz)
 
-    const body = mesh(cyl(r, r, top - bottom, 28), M.white, `boosterBody_${i}`, 'booster')
+    const body = mesh(cyl(R_B, R_B, top - bottom, 32), M.white, `boosterBody_${i}`, 'booster')
     body.position.y = (bottom + top) / 2
     b.add(body)
 
-    // 头锥
-    const head = mesh(new THREE.ConeGeometry(r, 0.38, 28), M.whiteShade, `boosterHead_${i}`, 'booster')
-    head.position.y = top + 0.19
-    b.add(head)
+    // 头锥：略微收圆，别做成一个尖三角
+    const hp = []
+    for (let k = 0; k <= 10; k++) {
+      const t = k / 10
+      hp.push(new THREE.Vector2(Math.max(0.012, R_B * Math.cos(t * Math.PI * 0.5)), top + t * 0.34))
+    }
+    b.add(mesh(new THREE.LatheGeometry(hp, 32), M.white, `boosterHead_${i}`, 'booster'))
 
-    // 红色环
-    const band = mesh(cyl(r * 1.02, r * 1.02, 0.09, 28), M.red, `boosterBand_${i}`, 'booster')
-    band.position.y = top - 0.55
-    b.add(band)
+    // 参考图里助推器上是红白相间的竖条，用两道细红条示意
+    for (const th of [a + 0.5, a - 0.5]) {
+      const st = mesh(new THREE.BoxGeometry(0.035, 1.9, 0.018), M.red, `boosterStripe_${i}`, 'booster')
+      const lx = Math.sin(th - a) * (R_B + 0.011)
+      const lz = Math.cos(th - a) * (R_B + 0.011)
+      st.position.set(lx, bottom + 1.35, lz)
+      st.rotation.y = th - a
+      b.add(st)
+    }
 
-    // 尾部斜切收口 + 喷管
-    const tail = mesh(nozzleGeo(r * 0.42, r * 0.62, 0.34), M.nozzle, `boosterNozzle_${i}`, 'booster')
+    // 尾喷管
+    const tail = mesh(nozzleGeo(R_B * 0.34, R_B * 0.56, 0.28), M.nozzle, `boosterNozzle_${i}`, 'booster')
     tail.position.y = bottom
     b.add(tail)
 
     // 与芯级的连接梁
-    const strut = mesh(new THREE.BoxGeometry(0.34, 0.1, 0.1), M.dark, `boosterStrut_${i}`, 'booster')
-    strut.position.set(-cx * 0.45, STAGE1_BOTTOM + 1.4, -cz * 0.45)
+    const strut = mesh(new THREE.BoxGeometry(0.3, 0.06, 0.06), M.dark, `boosterStrut_${i}`, 'booster')
+    strut.position.set(-cx * 0.42, bottom + 1.05, -cz * 0.42)
     strut.rotation.y = -a
     b.add(strut)
 
-    // 每台助推器自己的尾焰：点火时必须四台一起喷，不能只有芯级中间一束
-    const bFlame = createFlame(0.5)
+    const bFlame = createFlame(0.5, true)
     bFlame.name = `boosterFlame_${i}`
-    bFlame.position.set(0, bottom - 0.06, 0)
+    bFlame.position.set(0, bottom - 0.04, 0)
     b.add(bFlame)
     boosterFlames.push(bFlame)
 
@@ -732,15 +843,18 @@ function createShockCore(len = 3.6) {
 
 /**
  * 尾焰。scale 用来给助推器做小号版本。
+ * light=true 是给四台助推器用的轻量版：粒子砍到三分之一、不挂火星层和马赫环薄片。
+ * 五套满配尾焰一起点火时是一万五千多个加色粒子 + 十片马赫环，喷口附近叠得最狠，
+ * 集显/商务本会直接掉到十几帧；轻量版把总粒子降到六千以内。
  */
-export function createFlame(scale = 1) {
+export function createFlame(scale = 1, light = false) {
   const g = new THREE.Group()
   g.name = 'flame'
   g.scale.setScalar(scale)
 
   // 主焰：暖色羽流，出喷口后往外散，越往下越蓬
   const warm = buildPlumeLayer({
-    count: 1600,
+    count: light ? 520 : 1200,
     length: 5.8,
     radius: 0.42,
     pointScale: 1.1,
@@ -750,7 +864,7 @@ export function createFlame(scale = 1) {
 
   // 蓝焰芯：细一圈、稍短，压在焰流正中
   const core = buildPlumeLayer({
-    count: 1300,
+    count: light ? 380 : 900,
     length: 4.6,
     radius: 0.20,
     pointScale: 0.9,
@@ -758,23 +872,27 @@ export function createFlame(scale = 1) {
     core: 1,
   })
 
-  // 火星渣子：数量稀疏、跑得快、颗颗往下掉
-  const sparks = buildPlumeLayer({
-    count: 200,
-    length: 5.2,
-    radius: 0.30,
-    turb: 1.0,
-    spark: true,
-  })
-
   g.add(warm.points)
   g.add(core.points)
-  g.add(sparks.points)
 
-  const shock = createShockCore(3.4)
-  g.add(shock.group)
+  const mats = [warm.mat, core.mat]
 
-  const mats = [warm.mat, core.mat, sparks.mat, shock.mat]
+  if (!light) {
+    // 火星渣子：数量稀疏、跑得快、颗颗往下掉
+    const sparks = buildPlumeLayer({
+      count: 200,
+      length: 5.2,
+      radius: 0.30,
+      turb: 1.0,
+      spark: true,
+    })
+    g.add(sparks.points)
+    mats.push(sparks.mat)
+
+    const shock = createShockCore(3.4)
+    g.add(shock.group)
+    mats.push(shock.mat)
+  }
   g.userData.materials = mats
   g.userData.setPower = (p) => {
     mats.forEach((m) => {
@@ -1042,7 +1160,7 @@ export function createRocketModel() {
   root.add(buildBoosters())
 
   const flame = createFlame()
-  flame.position.y = STAGE1_BOTTOM + 0.05
+  flame.position.y = 0.04
   root.add(flame)
 
   root.userData.flame = flame
@@ -1055,9 +1173,17 @@ export function createRocketModel() {
     boosters: root.getObjectByName('boosters'),
   }
   root.userData.nozzleY = {
-    stage1: STAGE1_BOTTOM,
-    stage2: STAGE1_TOP,
+    stage1: 0.04,
+    stage2: INTER_TOP,
   }
+
+  // 薄片类（文字牌 / 国旗 / 红条 / 接缝 / 栅格翼）不进阴影：它们贴面而立，
+  // 投出来的是一条条细影，2048 阴影图上容易自遮挡自闪，还白搭一次 shadow pass
+  root.traverse((o) => {
+    if (!o.isMesh) return
+    if (o.material && (o.material.transparent || o.material === M.grid)) o.castShadow = false
+    if (/Stripe|Seam|Band|gridFin|towerFin/.test(o.name)) o.castShadow = false
+  })
 
   return root
 }

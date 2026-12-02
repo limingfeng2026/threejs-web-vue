@@ -31,7 +31,9 @@ const VIEW_TARGET = new THREE.Vector3(0, 6.3, 0)
 const EARTH_R = 6371
 const EARTH_CENTER = new THREE.Vector3(0, -EARTH_R, 0)
 const LOCAL_CAP = 0.0039 // 发射场局部地表 ≈ 半径 25 km 的一小块球冠（再小就会在画面里露出"地面到此为止"的硬边）
-const ROCKET_H = 0.058 // 箭体真实全高 58 m ≈ 0.058 km
+// 展示比例：11.8 单位 = 11.8 km（模型按 11.8 单位高建 → ROCKET_S 恒为 1）
+// 即"箭高 = 11.8 km 的视觉标尺"，牺牲绝对真实换可看性，高度读数仍是真实 km。
+const ROCKET_H = 11.8
 const LIFT_ACC = 0.02 // 兼容旧口径，实际高度走真实时序表
 const GRAVITY = 0.06 // 分离件朝地心的重力加速度（略夸张，让掉落后段看得见）
 
@@ -322,7 +324,7 @@ function sepStage1(parts) {
   const stage2 = parts.stage2
   if (flame && stage2) {
     stage2.add(flame)
-    flame.position.set(0, 4.95, 0) // 二级底部，继续点火
+    flame.position.set(0, rocket.userData.nozzleY.stage2, 0) // 二级底部，继续点火
   }
   launchPart(parts.stage1, [0, -2.6, 0], [0.16, 0, -0.26])
 }
@@ -408,7 +410,7 @@ function seekTo(t) {
   if (flame) {
     if (t >= T_STAGE1 && parts.stage2) {
       parts.stage2.add(flame)
-      flame.position.set(0, 4.95, 0)
+      flame.position.set(0, rocket.userData.nozzleY.stage2, 0)
     } else {
       rocket.add(flame)
       flame.position.set(0, rocket.userData.nozzleY.stage1 + 0.05, 0)
@@ -795,19 +797,18 @@ onMounted(() => {
   })
 
   camera.fov = 34
-  // 1:1 地球半径 6371，默认 far=2000 会把整个地球裁掉，这里放开到 4 万
-  // near 必须按"站在 140 m 外看 58 m 的箭"重算，0.15 会直接把箭切掉
-  camera.near = 0.01
-  camera.far = 20000
+  // far 必须大于天穹球半径（20000），否则抬头看火箭时天穹球面被远裁掉一片、露出黑色背景
+  camera.near = 0.05
+  camera.far = 40000
   camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
   camera.updateProjectionMatrix()
 
   controls.rotateSpeed = 0.55
   controls.zoomSpeed = 1.2
   controls.enablePan = false
-  // 准星一直在火箭身上，距离按"离火箭"算：最近贴到 20 m，最远拉到 200 km 看整条轨迹
-  controls.minDistance = 0.02
-  controls.maxDistance = 200
+  // 准星一直在火箭身上，距离按"离火箭"算：最近贴到箭体表面，最远拉到 2000 看整条轨迹
+  controls.minDistance = 0.6
+  controls.maxDistance = 2000
   aimAtRocket()
 
   // ==================== 每帧推进 ====================
@@ -1023,10 +1024,10 @@ onMounted(() => {
           const side = (payload ? 8 : 16) * ROCKET_S
           const up = (payload ? 10 : 22) * ROCKET_S
           controls.target.copy(focus)
-          // 第三人称：机位在后上方，别埋进地里（真尺度下 focus 只有几十米高，往后退到负 y 就是地下视角）
+          // 第三人称：机位在后上方，别埋进地里（focus 也会很低，机位 y 兜个底）
           camera.position.set(
             focus.x + side * 0.55,
-            Math.max(focus.y + up * 0.22, 0.004),
+            Math.max(focus.y + up * 0.22, 1.6 * ROCKET_S),
             focus.z + back * 1.25,
           )
           camera.lookAt(focus)
