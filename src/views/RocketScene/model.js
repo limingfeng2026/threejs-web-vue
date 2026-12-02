@@ -1340,49 +1340,82 @@ export function createGroundSmoke() {
 // ==================== 出口 ====================
 
 /**
- * 入轨后展开的卫星/飞船组合体：一个小舱体 + 两片太阳翼 + 天线。
- * 返回 group，userData.deploy(k) 用 0~1 驱动太阳翼从收拢到展开。
+ * 入轨后的载具：就是神舟飞船那三舱（太阳翼从收拢展开的版本）。
+ * 不再是一个方盒子卫星 —— 罩壳里露出来的和轨道上飞的是同一艘船。
+ * userData.deploy(k) 用 0~1 驱动太阳翼从贴壁收拢到水平展开。
  */
 export function createSatellite() {
   const g = new THREE.Group()
   g.name = 'satellite'
 
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xd8dde6, roughness: 0.55, metalness: 0.35 })
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xc9a45c, roughness: 0.35, metalness: 0.85 })
-  const panelMat = new THREE.MeshStandardMaterial({ color: 0x1b2f5e, roughness: 0.28, metalness: 0.75 })
+  // 三舱材质跟箭体上的 spacecraft 保持同一套配色（银灰 / 白 / 浅蓝灰）
+  const svcMat = new THREE.MeshStandardMaterial({ color: 0xb7bfcb, roughness: 0.5, metalness: 0.35 })
+  const capMat = new THREE.MeshStandardMaterial({ color: 0xeef1f6, roughness: 0.55, metalness: 0.1 })
+  const orbMat = new THREE.MeshStandardMaterial({ color: 0x9aa5b3, roughness: 0.45, metalness: 0.4 })
+  const seamMat = new THREE.MeshStandardMaterial({ color: 0x2a3038, roughness: 0.6, metalness: 0.3 })
+  const solarMat = new THREE.MeshStandardMaterial({ color: 0x18355c, roughness: 0.3, metalness: 0.7 })
+  const nozzleMat = new THREE.MeshStandardMaterial({ color: 0x2b323c, roughness: 0.65, metalness: 0.55 })
 
-  // 主舱：方盒 + 金色隔热层
-  const bus = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.35, 1.0), bodyMat)
-  g.add(bus)
-  const foil = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.5, 1.04), goldMat)
-  foil.position.y = -0.42
-  g.add(foil)
+  const svcH = 0.56
+  const svcR = 0.245
+  const capH = 0.44
+  const capY0 = svcH + 0.02
+  const orbH = 0.46
+  const orbR = 0.165
+  const orbY0 = capY0 + capH + 0.09
 
-  // 对接/推进段
-  const nose = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.5, 0.5, 16), bodyMat)
-  nose.position.y = 0.9
-  g.add(nose)
+  // —— 服务舱（底段）：银灰直筒 + 底端推力环 ——
+  const svc = new THREE.Mesh(new THREE.CylinderGeometry(svcR, svcR, svcH, 32), svcMat)
+  svc.position.y = svcH / 2
+  g.add(svc)
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(svcR * 1.02, svcR * 0.88, 0.07, 28), nozzleMat)
+  ring.position.y = 0.02
+  g.add(ring)
 
-  // 两片太阳翼：铰链在舱体两侧，deploy 时从贴着舱体转到水平展开
+  // —— 返回舱（中段）：上窄下宽的钟形锥台，白色 + 顶部密封环 ——
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.16, svcR, capH, 32), capMat)
+  cap.position.y = capY0 + capH / 2
+  g.add(cap)
+  const seam1 = new THREE.Mesh(new THREE.CylinderGeometry(svcR * 1.015, svcR * 1.015, 0.024, 32), seamMat)
+  seam1.position.y = capY0 + 0.012
+  g.add(seam1)
+  const capLid = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.135, 0.05, 28), capMat)
+  capLid.position.y = capY0 + capH + 0.02
+  g.add(capLid)
+
+  // —— 轨道舱（上段）：浅蓝灰圆柱 + 顶端对接口 + 对接环 ——
+  const orb = new THREE.Mesh(new THREE.CylinderGeometry(orbR, orbR, orbH, 32), orbMat)
+  orb.position.y = orbY0 + orbH / 2
+  g.add(orb)
+  const seam2 = new THREE.Mesh(new THREE.CylinderGeometry(orbR * 1.02, orbR * 1.02, 0.022, 28), seamMat)
+  seam2.position.y = orbY0 - 0.037
+  g.add(seam2)
+  const dock = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.075, 0.11, 24), svcMat)
+  dock.position.y = orbY0 + orbH + 0.05
+  g.add(dock)
+  const dockRing = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.012, 10, 28), nozzleMat)
+  dockRing.position.y = orbY0 + orbH + 0.09
+  dockRing.rotation.x = Math.PI / 2
+  g.add(dockRing)
+
+  // —— 太阳翼：服务舱、轨道舱各一对。收拢时贴着舱壁竖着，展开时转到水平 ——
   const panels = []
-  ;[-1, 1].forEach((s) => {
+  const addPanel = (s, y, r, len) => {
     const hinge = new THREE.Group()
-    hinge.position.set(s * 0.52, 0, 0)
-    const p = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.06, 0.92), panelMat)
-    p.position.x = s * 1.32
+    hinge.position.set(s * r, y, 0)
+    const p = new THREE.Mesh(new THREE.BoxGeometry(len, 0.02, 0.19), solarMat)
+    p.position.x = s * (len / 2 + 0.015)
     hinge.add(p)
-    // 铰链初始：贴着舱体竖着收拢
-    hinge.rotation.z = s * Math.PI / 2
-    hinge.rotation.y = 0
+    hinge.rotation.z = s * Math.PI / 2 // 贴着舱体竖立收起
     g.add(hinge)
     panels.push({ hinge, s })
+  }
+  const svcMid = svcH * 0.5
+  const orbMid = orbY0 + orbH * 0.5
+  ;[-1, 1].forEach((s) => {
+    addPanel(s, svcMid, svcR + 0.012, 0.5)
+    addPanel(s, orbMid, orbR + 0.012, 0.62)
   })
-
-  // 天线
-  const dish = new THREE.Mesh(new THREE.SphereGeometry(0.34, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2.4), bodyMat)
-  dish.position.y = -0.95
-  dish.rotation.x = Math.PI
-  g.add(dish)
 
   g.userData.deploy = (k) => {
     const e = 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3)
@@ -1394,6 +1427,8 @@ export function createSatellite() {
 
   return g
 }
+
+
 
 export function createRocketModel() {
   const root = new THREE.Group()

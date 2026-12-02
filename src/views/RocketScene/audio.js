@@ -28,6 +28,8 @@ export function createRocketAudio() {
   let ctx = null
   let master = null
   let bus = null // 焰流总线
+  let proxGain = null // 距离衰减
+  let prox = 1
   let rumbleGain = null
   let roarGain = null
   let crackleGain = null
@@ -49,7 +51,11 @@ export function createRocketAudio() {
 
     master = ctx.createGain()
     master.gain.value = 0
-    master.connect(ctx.destination)
+    // 距离衰减挂在 master 后面：总音量（点火/静音）和"离多远"各管一段，互不干扰
+    proxGain = ctx.createGain()
+    proxGain.gain.value = 1
+    proxGain.connect(ctx.destination)
+    master.connect(proxGain)
 
     bus = ctx.createGain()
     bus.gain.value = 1
@@ -207,6 +213,22 @@ export function createRocketAudio() {
       rumbleGain.gain.setTargetAtTime(0, t, 0.2)
       roarGain.gain.setTargetAtTime(0, t, 0.2)
       crackleGain.gain.setTargetAtTime(0, t, 0.2)
+    },
+
+    /** 观测距离（场景单位，1 单位就是地球的 1 km 尺度下的相机距离）：
+     *  近处轰鸣顶到满，越退越闷，退到听觉半径之外直接哑掉 */
+    setProximity(d) {
+      // 近景机位离箭体 20~30 单位时是"站在发射场里"，往外退到 190 单位就基本听不见了
+      const NEAR = 26
+      const FAR = 190
+      const k = d <= NEAR ? 1 : d >= FAR ? 0 : Math.pow((FAR - d) / (FAR - NEAR), 1.5)
+      prox = k
+      if (!ctx || !proxGain) return
+      proxGain.gain.setTargetAtTime(k, now(), 0.12)
+    },
+
+    getProximity() {
+      return prox
     },
 
     setMuted(m) {

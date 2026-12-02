@@ -457,7 +457,7 @@ function startOrbit(alt, skipCam) {
 
   payload = createSatellite()
   payload.position.copy(orbitPos(0, ORBIT_ALT_INIT))
-  payload.scale.setScalar(0.55 * ROCKET_S)
+  payload.scale.setScalar(ROCKET_S * 1.05) // 模型本身就是箭体那把尺子（约 1.66 单位高），按真身 9 m 再补一点
   payload.userData.deploy(0)
   scene.add(payload)
   orbitPhi = 0
@@ -471,6 +471,7 @@ function startOrbit(alt, skipCam) {
   // 入轨那一下别让镜头"嗖"地瞬移过去：沿用当前相对机位，从箭体旁边弧线飞到飞船旁边
   if (!skipCam && !overviewMode.value && camera && controls && camTween == null) {
     const off = camera.position.clone().sub(controls.target)
+    if (off.length() > 10) off.setLength(10) // 高空箭体旁那个机位离得远，收进来才看得清飞船
     const to = payload.position.clone().add(off)
     controls.target.copy(payload.position)
     flyToCamera(to, camera.up.clone(), 1.5)
@@ -561,14 +562,14 @@ function seekTo(t) {
       payload.position.copy(orbitPos(orbitPhi, altAt(t)))
       const radial = payload.position.clone().setY(payload.position.y + EARTH_R).normalize()
       payload.quaternion.setFromUnitVectors(UP, radial)
-      payload.scale.setScalar(0.55 * ROCKET_S)
+      payload.scale.setScalar(ROCKET_S * 1.05)
       payload.userData.deploy(0)
 
-      // 机位：方向沿用刚才的视角，距离收进到能看清飞船的范围（飞船只有 0.55 倍箭体大小）
+      // 机位：方向沿用刚才的视角，距离收进到能看清飞船的范围
       if (prevOff && camera && controls && !overviewMode.value) {
         camTween = null
         const off = prevOff.clone()
-        if (off.length() > 13) off.setLength(13)
+        if (off.length() > 10) off.setLength(10)
         controls.target.copy(payload.position)
         camera.position.copy(payload.position).add(off)
         camera.lookAt(controls.target)
@@ -1314,6 +1315,11 @@ onMounted(() => {
       elapsed += step
 
       if (flame) flame.userData.tick(elapsed)
+      // 音效随观测距离衰减：贴近发射台是满功率轰鸣，往外退越听越闷，超出听觉半径就彻底安静
+      if (camera) {
+        const soundAt = payload ? payload.position : rocket ? rocket.position : null
+        if (soundAt) audio.setProximity(camera.position.distanceTo(soundAt))
+      }
       boosterFlames.forEach((f) => f.userData.tick(elapsed + 0.7))
       if (stars) stars.material.uniforms.uTime.value = elapsed
       // 中国国界流光：只在全景档跑（不可见时也照样推进时间，切过去就是接上状态）
