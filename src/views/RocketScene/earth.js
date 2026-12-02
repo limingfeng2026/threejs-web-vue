@@ -79,28 +79,39 @@ const atmoFrag = /* glsl */ `
   }
 `
 
-/** 球缘亮带：FrontSide 球壳 + 视线夹角 Fresnel。
- *  N·V 在球轮廓处趋近 0、球心方向趋近 1，所以 pow(1 - N·V, uPow) 天然是一条"咬住边缘"的亮带，
- *  uPow 越大带子越窄。这层只负责发光，不透明贴图该多清楚还是多清楚。
+/** 大气辉光：沿用 EarthScene 的 earthGlow 那一套（BackSide 球壳 + Fresnel 幂函数），
+ *  intensity = pow(clamp(c - N·V, 0, 1), p) * uIntensity，只在球壳"远侧那半边"发光，
+ *  被地球本体挡住，于是露出一圈从球缘往外淡出的冷蓝。
+ *  和 EarthScene 的差别只在参数：壳收窄到 1.14 倍半径（EarthScene 是 1.48）、p 调大、
+ *  颜色更饱和 —— 要的是参考实拍那种"贴着球缘的一条亮蓝，往外迅速沉进黑"。
  */
-const rimFrag = /* glsl */ `
-  precision highp float;
-  varying vec3 vNrm;
-  varying vec3 vEye;
-  uniform vec3 uTint;
-  uniform float uPow;
-  uniform float uStrength;
-  uniform float uOpacity;
-
+const glowVertexShader = /* glsl */ `
+  varying vec3 vNormal;
+  varying vec3 vWorldPos;
   void main() {
-    float ndv = clamp(dot(normalize(vNrm), normalize(vEye)), 0.0, 1.0);
-    float rim = pow(1.0 - ndv, uPow);
-    // 颜色只给色相，亮度全交给 alpha：要是把 rim 也乘进颜色，等于 rim²，
-    // 亮带会被压成一条细缝、还发灰 —— 参考实拍那条饱和的亮蓝边就出不来
-    gl_FragColor = vec4(uTint * uStrength, rim * uOpacity);
+    vNormal = normalize(mat3(modelMatrix) * normal);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `
-const rimVert = atmoVert
+
+const glowFrag = /* glsl */ `
+  precision highp float;
+  uniform vec3 glowColor;
+  uniform float c;
+  uniform float p;
+  uniform float uIntensity;
+  uniform float uOpacity;
+  varying vec3 vNormal;
+  varying vec3 vWorldPos;
+
+  void main() {
+    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+    float intensity = pow(clamp(c - dot(normalize(vNormal), viewDir), 0.0, 1.0), p) * uIntensity;
+    gl_FragColor = vec4(glowColor * intensity, clamp(intensity, 0.0, 1.0) * uOpacity);
+  }
+`
 
 /** 云层：clouds.jpg 是灰白位图（白=云厚、黑=晴空，没有 alpha 通道），
  *  所以用亮度当透明度，再用 smoothstep 压掉薄雾，只留下块状云系；
@@ -228,21 +239,23 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   atmo.name = 'earthAtmosphere'
   // g.add(atmo)
 
-  // 大气辉光：照参考实拍（NASA 蓝边地球）做成"贴着球缘的一条亮蓝带 + 外侧薄雾"。
-  // 用 FrontSide 壳，fragment 里按 pow(1 - N·V) 出边：壳上越靠近球轮廓 N·V 越小，
-  // 所以亮带死死咬住球缘、往外柔柔淡出，内侧只罩一层极淡的蓝（不会把贴图糊死）
+  // 大气辉光：EarthScene earthGlow 的同一套壳与公式，参数按"贴边亮蓝带"重新配。
+  // BackSide 只画远侧那半边，被球体挡住，露出来的就是球缘外侧那一圈；
+  // 壳收窄到 1.14 倍半径（EarthScene 是 1.48），p 从 2.4 提到 3.2，
+  // 于是亮度从球缘迅速衰减到黑，不再是一大团雾
   const halo = new THREE.Mesh(
-    new THREE.SphereGeometry(radius * 1.045, 128, 96),
+    new THREE.SphereGeometry(radius * 1.14, 128, 96),
     new THREE.ShaderMaterial({
       uniforms: {
-        uTint: { value: new THREE.Color(0.16, 0.45, 0.95) },
-        uPow: { value: 2.6 },
-        uStrength: { value: 0.5 },
-        uOpacity: { value: 0.45 },
+        glowColor: { value: new THREE.Color(0.14, 0.42, 0.98) },
+        c: { value: 0.22 },
+        p: { value: 3.2 },
+        uIntensity: { value: 2.4 },
+        uOpacity: { value: 0.85 },
       },
-      vertexShader: rimVert,
-      fragmentShader: rimFrag,
-      side: THREE.FrontSide,
+      vertexShader: glowVertexShader,
+      fragmentShader: glowFrag,
+      side: THREE.BackSide,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -250,28 +263,6 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
   )
   halo.name = 'earthHalo'
   halo.renderOrder = 5
-
-  // 内芯：再贴球一层，细而亮的一条高光线 —— 边缘"发亮"的观感主要来自它
-  const haloCore = new THREE.Mesh(
-    new THREE.SphereGeometry(radius * 1.014, 128, 96),
-    new THREE.ShaderMaterial({
-      uniforms: {
-        uTint: { value: new THREE.Color(0.46, 0.78, 1.0) },
-        uPow: { value: 7.0 },
-        uStrength: { value: 1.5 },
-        uOpacity: { value: 0.9 },
-      },
-      vertexShader: rimVert,
-      fragmentShader: rimFrag,
-      side: THREE.FrontSide,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    }),
-  )
-  haloCore.name = 'earthHaloCore'
-  haloCore.renderOrder = 6
-  halo.add(haloCore)
   g.add(halo)
 
   g.position.set(0, -radius, 0)
