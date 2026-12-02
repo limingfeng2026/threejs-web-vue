@@ -40,14 +40,13 @@ const earthFrag = /* glsl */ `
     vec3 base = texture2D(uMap, vUv).rgb;
     base = pow(base, vec3(2.2));
 
-    // 半兰伯特 + 一点环境光：夜面保留大陆轮廓的暗蓝，不要一大片死黑
-    float ndl = dot(normalize(vNrm), uSun);
-    float lit = 0.22 + 0.78 * clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
-    vec3 col = base * (0.28 + 1.05 * lit);
+    // 纯物理光照：没有自发光，日光按法线夹角给，环境光只给一点点（夜面暗下去但不全黑）
+    float ndl = max(dot(normalize(vNrm), uSun), 0.0);
+    vec3 col = base * (0.05 + 1.0 * ndl);
 
     // 大气边缘：贴着球缘一圈冷蓝，别做成一圈发光描边
     float rim = pow(1.0 - clamp(dot(normalize(vNrm), normalize(vEye)), 0.0, 1.0), 3.0);
-    col += vec3(0.20, 0.46, 0.88) * rim * 0.70 * lit;
+    col += vec3(0.20, 0.46, 0.88) * rim * 0.45 * ndl;
 
     gl_FragColor = vec4(col, 1.0);
   }
