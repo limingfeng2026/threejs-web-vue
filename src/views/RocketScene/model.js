@@ -11,8 +11,8 @@
 import * as THREE from 'three'
 
 const C = {
-  white: 0xe6e9ef,
-  whiteShade: 0xd2d7de,
+  white: 0xf0ede6,
+  whiteShade: 0xd8d4ca,
   red: 0xc1121f,
   blue: 0x1b3a6b,
   dark: 0x2a2e35,
@@ -26,8 +26,15 @@ const mat = (color, roughness = 0.5, extra = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.05, ...extra })
 
 const M = {
-  white: mat(C.white, 0.55),
-  whiteShade: mat(C.whiteShade, 0.62),
+  // 箭体白漆：暖白本色（去掉原来的冷蓝偏色）+ 清漆层，白漆有"漆膜"而不是塑料皮
+  white: new THREE.MeshPhysicalMaterial({
+    color: C.white,
+    roughness: 0.38,
+    metalness: 0.02,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.28,
+  }),
+  whiteShade: mat(C.whiteShade, 0.55),
   red: mat(C.red, 0.45),
   blue: mat(C.blue, 0.5),
   dark: mat(C.dark, 0.55),
@@ -104,7 +111,7 @@ const CHAR_PX = 2400
  *  以前是一个字一块小平面，靠近看就是一堆悬在筒面上的方片；现在整列一张图，
  *  字距、字重、抗锯齿都是画上去的，再交给 wrapDecal 贴着筒体弯过去 */
 function columnMat(chars, opt) {
-  const { size = 0.11, gap = 0.135, color = '#16325a', weight = 800 } = opt
+  const { size = 0.3, gap = 0.135, color = '#16325a', weight = 800 } = opt
   const key = `${chars.join('')}|${size}|${gap}|${color}|${weight}`
   let m = colCache.get(key)
   if (m) return m
@@ -146,7 +153,7 @@ function wrapDecal(g, mat, opt) {
 
 /** 竖排文字：沿箭体贴一圈（默认两面） */
 function stackChars(g, text, opt) {
-  const { r, yTop, size = 0.11, gap = 0.135, color = '#16325a', part = 'stage1' } = opt
+  const { r, yTop, size = 0.3, gap = 0.135, color = '#16325a', part = 'stage1' } = opt
   const thetas = opt.thetas || [Math.PI * 0.2, Math.PI * 1.2]
   const chars = [...text]
   const mat = columnMat(chars, { size, gap, color })
@@ -241,17 +248,12 @@ function buildStage1() {
   center.position.y = BASE_Y
   g.add(center)
 
-  // 四片栅格翼：长二 F 一级上部的识别特征
-  for (let i = 0; i < 4; i++) {
-    const a = (Math.PI / 2) * i + Math.PI / 4
-    const wing = mesh(new THREE.BoxGeometry(0.34, 0.3, 0.035), M.grid, `gridFin_${i}`, 'stage1')
-    wing.position.set(Math.cos(a) * (R1 + 0.15), STAGE1_TOP - 0.62, Math.sin(a) * (R1 + 0.15))
-    wing.rotation.y = -a
-    g.add(wing)
-  }
+  // 原先这里有四片“栅格翼”薄板插在箭体上，真实长二F 芯级没有这个结构，
+  // 而且做成平板后看着像四块贴片，已按用户要求整组移除
+
 
   // “CZ-2F” 与一枚小国旗
-  stackChars(g, 'CZ-2F', { r: R1 * 1.012, yTop: 3.35, size: 0.095, gap: 0.105, color: '#16325a', part: 'stage1' })
+  stackChars(g, 'CZ|24F', { r: R1 * 1.012, yTop: 4.3, size: 0.2, gap: 0.2, color: '#16325a', part: 'stage1' })
   placeFlag(g, { r: R1 * 1.012, y: 8.15, theta: Math.PI * 0.7, w: 0.2, h: 0.13, part: 'stage1' })
 
   return g
@@ -287,9 +289,9 @@ function buildStage2() {
     g.add(v)
   }
 
-  // 蓝字“中国航天”：真实箭体上这几个字约 0.5 m 高、只占筒径一成多，
-  // 凑近了才看得清 —— 之前那版字号放到筒径一半，像贴了张海报
-  stackChars(g, '中国航天', { r: R1, yTop: 7.06, size: 0.13, gap: 0.145, color: '#16325a', part: 'stage2' })
+  // 蓝字“中国航天”：按用户要求字号整体放大一倍（size 0.5→1.0、gap 0.145→0.29），
+  // 列高翻倍后以原中心点为基准重算 yTop，避免向下压到级间段接缝
+  stackChars(g, '中国航天', { r: R1, yTop: 7.15, size: 1.0, gap: 0.29, color: '#16325a', part: 'stage2' })
 
   return g
 }
@@ -378,7 +380,14 @@ function buildFairing() {
   const noseH = FAIRING_TOP - STAGE2_TOP - barrelH
 
   // 半片壳要看得见内壁（甩开那一下镜头能钻进罩里），所以给她双面材质
-  const shellMat = mat(C.white, 0.55, { side: THREE.DoubleSide })
+  const shellMat = new THREE.MeshPhysicalMaterial({
+    color: C.white,
+    roughness: 0.42,
+    metalness: 0.02,
+    clearcoat: 0.25,
+    clearcoatRoughness: 0.35,
+    side: THREE.DoubleSide,
+  })
 
   // 收口曲线：一段直筒 + 很长的收口，顶端接近尖头
   const pts = []
@@ -421,14 +430,26 @@ function buildFairing() {
     stripe.position.set(Math.sin(a) * (r + 0.012), STAGE2_TOP + barrelH / 2, Math.cos(a) * (r + 0.012))
     stripe.rotation.y = a
     h.add(stripe)
-    stackChars(h, '神舟', {
+    // 贴花方位：红条留在半片中央，字和国旗绕箭体转 90° 到正面（镜头方向 0.2π），
+    // 与“中国航天”同一可见带；半片 B 自动镜像到背面
+    const aMark = phi0 + Math.PI * 0.2
+    stackChars(h, '神箭', {
       r: r * 0.995,
-      yTop: STAGE2_TOP + barrelH * 0.72,
-      size: 0.12,
-      gap: 0.145,
-      color: '#c1121f',
+      yTop: STAGE2_TOP + barrelH * 0.82,
+      size: 0.35,
+      gap: 0.4,
+      color: '#e28b09',
       part: 'fairing',
-      thetas: [a],
+      thetas: [aMark],
+    })
+    // 国旗同贴罩体外壳，放在“神舟”下方，同一方位，上下叠布
+    placeFlag(h, {
+      r: r * 0.995,
+      y: STAGE2_TOP + barrelH * 0.13,
+      theta: aMark,
+      w: 0.26,
+      h: 0.173,
+      part: 'fairing',
     })
 
     g.add(h)

@@ -227,7 +227,7 @@ const loadModel = async (url) => {
             if (child.name.indexOf('Plane') !== -1) {
               child.material = new THREE.MeshBasicMaterial({ color: child.material.color, map: child.material.map });
             }
-            if(child.name.indexOf('B1_地面') !== -1){
+            if(child.name.indexOf('1号楼') !== -1){
               child.material.metalness = 0.1;
               child.material.roughness = 0.8;
             }
@@ -608,9 +608,10 @@ const onFrame = () => {
       const camY = sceneView.camera.position.y;
       const Y_MIN = 40;
       const Y_MAX = 70;
-      // 以仓库外的太阳强度为基准，高空视角时衰减到 10%
-      const INTENSITY_MAX = sceneLightConfig.directional.outdoorIntensity;
-      const INTENSITY_MIN = sceneLightConfig.directional.outdoorIntensity * 0.55;
+      // 基准取 SceneView 默认的平行光强度，外景不再自带一套数值
+      const BASE = sceneView.params.dirLight.intensity;
+      const INTENSITY_MAX = BASE;
+      const INTENSITY_MIN = BASE * 0.55;
       let intensity = INTENSITY_MAX;
       if (camY >= Y_MAX) {
         intensity = INTENSITY_MIN;
@@ -640,46 +641,6 @@ const onFrame = () => {
 onMounted(() => {
     sceneView = new SceneView(container.value, {
         mode: '',//development
-        environmentIntensity: sceneLightConfig.environmentIntensity,
-        ambLight: {
-            color: sceneLightConfig.ambient.color,
-            intensity: sceneLightConfig.ambient.intensity
-        },
-        hemiLight: {
-            skyColor: sceneLightConfig.hemisphere.skyColor,
-            groundColor: sceneLightConfig.hemisphere.groundColor,
-            intensity: sceneLightConfig.hemisphere.intensity
-        },
-        dirLight: {
-            color: sceneLightConfig.directional.color,
-            intensity: sceneLightConfig.directional.outdoorIntensity,
-            position: sceneLightConfig.directional.position,
-            target: sceneLightConfig.directional.target,
-            // 仓库外保留阴影投影
-            castShadow: true
-        },
-        fog: {
-            // 大气散射（空气透视）：FogExp2 按距离平方衰减，近处干净、远处泛雾蓝，
-            // 比线性雾更像真实空气，物体会随距离褪色、对比度下降
-            enabled: true,
-            type: 'FogExp2',
-            color: 0xc9d8e6,
-            density: 0.0022,
-            near: 60,
-            far: 420
-        },
-        quality: {
-            // 环境反射拉强一档，材质别像塑料片
-            envMapIntensity: 0.75
-        },
-        postProcessing: {
-            // 接触阴影范围放大，物体才有"落地感"
-            gtao: { radius: 1.2, blendIntensity: 1.25 },
-            // 收掉多余的泛光，压浅暗角，把曝光校到中间调
-            bloom: { strength: 0.1 },
-            vignette: { darkness: 0.22 },
-            output: { toneMappingExposure: 1.02 }
-        }
     })
     THREE = sceneView.THREE;
     outScene = sceneView.scene;

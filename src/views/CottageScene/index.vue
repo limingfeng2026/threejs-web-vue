@@ -2,7 +2,7 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import * as THREE from 'three'
 import SceneView from '@/components/SceneView/index.js'
-import { createSky, createCottageWorld } from './model.js'
+import { createSky, createCottageWorld, createClouds } from './model.js'
 
 const container = ref(null)
 
@@ -11,6 +11,7 @@ let scene = null
 let camera = null
 let controls = null
 let sky = null
+let clouds = null
 
 const errText = ref('')
 let elapsed = 0
@@ -76,6 +77,10 @@ onMounted(() => {
   sky.renderOrder = -1
   scene.add(sky)
 
+  // 三面片云朵：站在院子仰头能看到几团积云，缓慢横向漂移
+  clouds = createClouds()
+  scene.add(clouds)
+
   const world = createCottageWorld()
   scene.add(world)
 
@@ -104,6 +109,17 @@ onMounted(() => {
         sky.material.uniforms.uTime.value = elapsed
         sky.position.copy(camera.position)
       }
+      // 云朵：横向缓慢往返漂移（不是单向跑掉），shader 里的絮边也在轻微生长
+      if (clouds) {
+        clouds.children.forEach((puff) => {
+          const u = puff.userData
+          puff.position.x = u.baseX + Math.sin(elapsed * 0.03 + u.phase) * 7 + elapsed * u.speed * 0.25
+          puff.children.forEach((m) => {
+            m.material.uniforms.uTime.value = elapsed
+            m.material.uniforms.uCenter.value.copy(puff.position)
+          })
+        })
+      }
     } catch (e) {
       errText.value = e && e.message ? e.message : String(e)
       console.error(e)
@@ -118,7 +134,7 @@ onUnmounted(() => {
     sceneView.clear()
     sceneView = null
   }
-  scene = camera = controls = sky = null
+  scene = camera = controls = sky = clouds = null
 })
 </script>
 

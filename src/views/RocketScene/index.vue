@@ -1176,7 +1176,7 @@ onMounted(() => {
     bgColor: 0x070a12,
     // 地理投影：投影中心 = 酒泉卫星发射中心，场景原点就落在这个经纬度上
     geo: { center: [LAUNCH_LNG, LAUNCH_LAT], worldScale: GEO_WORLD_SCALE },
-    environment: false,
+    environment: true,
     shadowMapEnabled: true,
     floor: { enabled: false },
     floorReflection: { enabled: false },
@@ -1214,7 +1214,7 @@ onMounted(() => {
     },
     postProcessing: {
       enabled: true,
-      bloom: { enabled: true, strength: 0.3, radius: 0.6, threshold: 0.9 },
+      bloom: { enabled: false },
       gtao: { enabled: false },
       vignette: { enabled: true },
     },

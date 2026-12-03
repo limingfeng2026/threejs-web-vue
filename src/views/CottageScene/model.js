@@ -257,6 +257,152 @@ export function createSky() {
   return s
 }
 
+/* ---------------- 天空里的云朵：三片交叉面片 + 程序化 shader ---------------- */
+
+const cloudVert = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vWPos;
+  varying vec3 vNrm;
+  void main() {
+    vUv = uv;
+    vNrm = normalize(mat3(modelMatrix) * normal);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`
+
+/** 一朵云 = 三片绕 Y 轴 60° 均分交叉的平面，共用同一套 shader。
+ *  每片单独看都是一团带絮边的圆鼓包，三片交叉之后，任何水平角度看过去
+ *  总有一片接近正面、另两片贡献侧向轮廓 —— 这就是"三面片立体云"的老办法。
+ *  受光方向按世界坐标里的云心算，所以三片的亮边在同一侧，不会各亮各的。 */
+const cloudFrag = /* glsl */ `
+  precision highp float;
+  varying vec2 vUv;
+  varying vec3 vWPos;
+  varying vec3 vNrm;
+  uniform float uSeed;
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform vec3 uSunDir;
+  uniform vec3 uCenter;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(a, b, u.x) + (c - a) * u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
+  }
+  float fbm2(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * noise2(p);
+      p = p * 2.03 + 7.1;
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  void main() {
+    vec2 p = (vUv - 0.5) * 2.0;      // 归一化到 -1..1
+    float t = uTime;
+
+    // ---- 轮廓：按极角给半径加起伏，做出三四个鼓包 ----
+    float ang = atan(p.y, p.x);
+    float wob = fbm2(vec2(ang * 1.9 + uSeed * 7.0, uSeed * 3.0 + t * 0.03));
+    float rad = 0.60 + 0.20 * wob;
+    // 底部收一点、顶部留一点蓬松，才像积云不是圆球
+    rad *= p.y < 0.0 ? 0.90 : 1.02;
+    // 边缘再用噪声揉碎，不然外圈是个平滑的圆
+    float edge = fbm2(p * 3.2 + vec2(uSeed * 5.0, -t * 0.04));
+    float d = rad - length(p) + (edge - 0.5) * 0.22;
+    float alpha = smoothstep(0.0, 0.14, d);
+    // 内部密度：让云不是一块实心白，边缘透出薄雾
+    float dens = fbm2(p * 4.0 + vec2(uSeed * 9.0, t * 0.03));
+    alpha *= 0.55 + 0.45 * smoothstep(0.22, 0.78, dens + d * 1.1);
+    alpha = clamp(alpha, 0.0, 1.0) * uOpacity;
+    // 侧视淡出：一片几乎被看到"侧面"时，它在屏幕上只剩一条竖白线。
+    // 这里按面法线和视线夹角压掉它 —— 任一角度总有一片接近正面，
+    // 三片交界处也不会有那道穿帮的窄条
+    vec3 viewDir = normalize(cameraPosition - vWPos);
+    float facing = abs(dot(normalize(vNrm), viewDir));
+    alpha *= smoothstep(0.18, 0.55, facing);
+    if (alpha < 0.012) discard;
+
+    // ---- 明暗：顶白、底沉成灰蓝，板结的云底才有高度感 ----
+    float up = clamp(0.5 - p.y * 0.5, 0.0, 1.0);
+    float lit = smoothstep(0.12, 0.92, up + 0.12 * dens);
+    vec3 col = mix(vec3(0.60, 0.67, 0.78), vec3(1.0, 0.995, 0.975), lit);
+
+    // ---- 向阳侧暖边：按云心到世界位置的水平方向算，三片一致 ----
+    vec3 sunFlat = normalize(vec3(uSunDir.x, 0.0, uSunDir.z));
+    vec3 radial = vec3(vWPos.x - uCenter.x, 0.0, vWPos.z - uCenter.z);
+    float side = dot(normalize(radial + vec3(1e-4, 0.0, 0.0)), sunFlat) * 0.5 + 0.5;
+    col += vec3(1.0, 0.73, 0.46) * pow(side, 4.0) * 0.22;
+
+    gl_FragColor = vec4(col, alpha);
+  }
+`
+
+export function createClouds() {
+  const g = new THREE.Group()
+  g.name = 'clouds'
+
+  // 位置与尺寸按"相机在 (3, 6.2, 25.5) 朝屋里看"摆：全部落在视野上半部，
+  // 不挡房子，也不近到能看穿面片的厚度
+  const spots = [
+    { x: -88, y: 62, z: -215, w: 78, h: 44, op: 0.95 },
+    { x: 42, y: 76, z: -258, w: 96, h: 52, op: 0.92 },
+    { x: -18, y: 48, z: -158, w: 56, h: 32, op: 0.86 },
+    { x: 128, y: 86, z: -238, w: 88, h: 48, op: 0.9 },
+    { x: -148, y: 96, z: -300, w: 102, h: 56, op: 0.88 },
+    { x: 168, y: 58, z: -178, w: 64, h: 36, op: 0.8 },
+    { x: 20, y: 112, z: -330, w: 110, h: 60, op: 0.85 },
+  ]
+  const sunDir = new THREE.Vector3(0.45, 0.34, 0.82).normalize()
+
+  spots.forEach((s, i) => {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uSeed: { value: 0.37 + i * 0.43 },
+        uTime: { value: 0 },
+        uOpacity: { value: s.op },
+        uSunDir: { value: sunDir.clone() },
+        uCenter: { value: new THREE.Vector3(s.x, s.y, s.z) },
+      },
+      vertexShader: cloudVert,
+      fragmentShader: cloudFrag,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    const puff = new THREE.Group()
+    puff.name = `cloudPuff_${i}`
+    puff.position.set(s.x, s.y, s.z)
+    puff.userData = { baseX: s.x, speed: 0.5 + (i % 3) * 0.4, phase: i * 1.7 }
+    // 三片 60° 均分交叉：任何水平方向都有一片接近正面
+    for (let k = 0; k < 3; k++) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(s.w, s.h), mat)
+      m.rotation.y = (Math.PI / 3) * k
+      m.renderOrder = 4
+      puff.add(m)
+    }
+    g.add(puff)
+  })
+
+  return g
+}
+
 /* ---------------- 尺寸 ---------------- */
 
 const W = 11.0

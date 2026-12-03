@@ -83,13 +83,13 @@ export function createDefaultParams() {
         /** 是否加载 HDR 环境贴图 */
         environment: true,
         /** IBL 环境光照强度，阴影发灰/发死的主要调节项 */
-        environmentIntensity: 0.5,
-        backgroundIntensity: 1.0,
+        environmentIntensity: 0.4,
+        backgroundIntensity: 0.25,
         /** 是否启用阴影贴图 */
         shadowMapEnabled: true,
         /**
          * 阴影算法类型。r185 已弃用 PCFSoftShadowMap（内部自动降级为 PCFShadowMap），
-         * 默认直接给 PCFShadowMap，想要更硬可传 THREE.BasicShadowMap。
+         * 默认直接给 PCFShadowMap ，想要更硬可传 THREE.BasicShadowMap, VSMShadowMap。
          */
         shadowMapType: THREE.PCFShadowMap,
         /** 夜景环境贴图（可选，默认沿用 sky_1.hdr） */
@@ -183,22 +183,21 @@ export function createDefaultParams() {
 
         ambLight: {
             enabled: true,
-            color: 0xeeeeee,
-            intensity: 0.15,
+            color: 0xb1c8cd,
+            intensity: 0.1,
         },
 
         hemiLight: {
             enabled: true,
             skyColor: 0x82abf7,
             groundColor: 0x6ccaf9,
-            intensity: 0.42,
+            intensity: 0.35,
         },
 
         dirLight: {
             enabled: true,
-            // 下午三四点的日光：色温偏暖金，太阳高度角约 20°
-            color: 0xffdfa8,
-            intensity: 13,
+            color: 0xeeeebdd,
+            intensity: 12,
             position: new THREE.Vector3(130, 64, 108),
             target: new THREE.Vector3(0, 0, 0),
             castShadow: true,
@@ -209,39 +208,32 @@ export function createDefaultParams() {
             shadowCameraBottom: -240,
             shadowCameraNear: 10,
             shadowCameraFar: 600,
-            shadowRadius: 2,
-            shadowIntensity: 1,
+            shadowRadius: 1,
+            shadowIntensity: 1.25,
             normalBias: 0.02,
             bias: -0.0005,
-            blurSamples: 8,
-            shadowCameraMapSize: { width: 2048, height: 2048 },
+            blurSamples: 12,
+            shadowCameraMapSize: { width: 4096, height: 4096 },
         },
 
         quality: {
             maxPixelRatio: 2,
             anisotropy: true,
             dithering: true,
-            envMapIntensity: 0.4,
+            envMapIntensity: 0.8,
         },
 
         postProcessing: {
             enabled: true,
             smaa: { enabled: true },
             gtao: {
-                enabled: true,
-                distanceExponent: 1.0,
-                thickness: 0.25,
-                scale: 1.0,
-                distanceFallOff: 1.0,
-                lumaPhi: 10,
-                depthPhi: 2,
-                normalPhi: 3,
-                denoiseRings: 2,
-                radius: 1.0,          // 1.2 → 0.8，暗部别往外晕
-                denoiseRadius: 5,    // 8 → 5，降噪少抹细节
-                samples: 24,          // 16 → 24，压颗粒
-                denoiseSamples: 24,   // 16 → 24，降噪更干净
-                blendIntensity: 1.25 // 深浅保持
+                enabled: false,
+                radius: 0.26,
+                thickness: 0.15,
+                samples: 24,
+                denoiseRadius: 5,
+                denoiseSamples: 16,
+                blendIntensity: 0.85,
             },
             bloom: {
                 enabled: true,
@@ -268,7 +260,7 @@ export function createDefaultParams() {
             },
             output: {
                 toneMapping: THREE.ACESFilmicToneMapping,
-                toneMappingExposure: 0.9,
+                toneMappingExposure: 1.0,
             },
             outline: {
                 enabled: true,

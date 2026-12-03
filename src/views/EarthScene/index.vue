@@ -467,11 +467,11 @@ const buildEarth = () => {
   // 大气辉光壳（世界空间 Fresnel 边缘发光）
   const glowMaterial = new THREE.ShaderMaterial({
     uniforms: {
-      c: { type: 'f', value: 0.15 },
-      p: { type: 'f', value: 2.4 },
+      c: { type: 'f', value: 0.5 },
+      p: { type: 'f', value: 8 },
       glowColor: { type: 'c', value: new THREE.Color(0x00a884) },
-      uIntensity: { type: 'f', value: 1.0 },
-      uOpacity: { type: 'f', value: 0.6 },
+      uIntensity: { type: 'f', value: 2.0 },
+      uOpacity: { type: 'f', value: 1 },
     },
     side: THREE.BackSide,
     blending: THREE.AdditiveBlending,
@@ -483,7 +483,7 @@ const buildEarth = () => {
   glowMat = glowMaterial
   earthGlow = new THREE.Mesh(dayGeo.clone(), glowMaterial)
   earthGlow.position.set(map.position.x, map.position.y, map.position.z)
-  earthGlow.scale.multiplyScalar(1.48)
+  earthGlow.scale.multiplyScalar(1.1)
   scene.add(earthGlow)
 }
 
