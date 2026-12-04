@@ -1,6 +1,6 @@
 // 站内导航菜单（桌面侧边栏与移动端抽屉共用）
 export const navMenus = [
-  { index: '/', title: '项目列表', icon: 'HomeFilled' },
+  { index: '/', title: '全部场景', icon: 'HomeFilled' },
   { index: '/three-scene', title: '3D 场景', icon: 'Box' },
   { index: '/car-scene', title: '汽车演示', icon: 'Van' },
   { index: '/map-three', title: '水务地图', icon: 'MapLocation' },

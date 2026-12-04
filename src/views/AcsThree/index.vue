@@ -1974,7 +1974,7 @@
   /* 人物铭牌：只改“造型语言”，底色仍是原来的男蓝女红，色调一个没动 */
   .asc-man-name,
   .asc-woman-name {
-    --tag-glow: rgba(64, 158, 255, 0.6);
+    --tag-glow: rgba(47, 184, 255, 0.6);
     position: relative;
     display: flex;
     flex-direction: column;
@@ -2024,7 +2024,7 @@
     }
   }
   .asc-man-name {
-    background: linear-gradient(100deg, rgba(26, 88, 164, 0.98) 0%, #409eff 50%, rgba(102, 194, 255, 0.94) 100%);
+    background: linear-gradient(100deg, rgba(21, 96, 158, 0.98) 0%, #2fb8ff 50%, rgba(109, 205, 255, 0.94) 100%);
   }
   .asc-woman-name {
     --tag-glow: rgba(245, 108, 108, 0.6);
@@ -2104,6 +2104,7 @@
   }
 }
 </style>
+
 
 
 

@@ -74,7 +74,7 @@ export function createRenderer({ container, params }) {
     // 注意：r185 起 PCFSoftShadowMap 已弃用，three 内部会静默降级成 PCFShadowMap。
     // 这里直接显式给 PCFShadowMap，行为不变、还少一条控制台警告。
     renderer.shadowMap.enabled = params.shadowMapEnabled !== false;
-    renderer.shadowMap.type = params.shadowMapType ?? THREE.PCFShadowMap;
+    renderer.shadowMap.type = params.shadowMapType ?? THREE.VSMShadowMap;
 
     container.appendChild(renderer.domElement);
 

@@ -183,6 +183,12 @@ export function createEarth(radius = 6371, atmoAlt = 100) {
       uniforms: { uSun: { value: SUN_DIR.clone() }, uMap: { value: map } },
       vertexShader: earthVert,
       fragmentShader: earthFrag,
+      // 球面往深度缓冲里让一步：云壳、经纬网、国界线、发射场球冠这些"贴在球面上"的层，
+      // 间距只有几十公里甚至 0.02，相机一退远就小于深度精度，会被本体抢像素（叠面闪烁）。
+      // 给本体加 1 个深度单位的偏移，任何距离下这些层都稳定地画在球面前面。
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     }),
   )
   earth.name = 'earthBody'

@@ -10,7 +10,7 @@
  * 控制器统一使用 MapControls 原生行为。
  */
 import * as THREE from 'three';
-import TWEEN from '@tweenjs/tween.js';
+import TWEEN from 'three/examples/jsm/libs/tween.module'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
@@ -132,7 +132,7 @@ class SceneView {
         if (!params.environment) this.scene.background = new THREE.Color(params.bgColor);
 
         // 2. 相机
-        this.camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 2000);
+        this.camera = new THREE.PerspectiveCamera(params.camera.fov, width / height, params.camera.near, params.camera.far);
         this.camera.position.set(0, 100, 0);
         this.camera.lookAt(0, 0, 0);
 
@@ -588,6 +588,9 @@ class SceneView {
             this.gtaoPass.enabled = wantAO && !(this.transition && this.transition.isTransitioning);
         }
 
+        // 动态近裁面：大尺度场景拖远后深度精度会崩，按观测距离把 near 推上去
+        this._syncDynamicNear();
+
         if (this.composer) {
             this.composer.render();
         } else if (this.renderer) {
@@ -823,6 +826,39 @@ class SceneView {
             if (pp.renderPass) pp.renderPass.camera = cam;
             if (pp.gtaoPass) pp.gtaoPass.camera = cam;
         }
+    }
+
+    /**
+     * 动态近裁面：near = clamp(相机到 controls.target 的距离 × ratio, min, max)。
+     * 大场景（地球、星空）拖远以后 near 固定 0.05 会让深度缓冲只剩几百米精度，
+     * 地球本体/云壳/经纬网互相抢像素；跟着距离走就始终能分出层差。
+     * 变化幅度小于 threshold 时不重算投影矩阵，正常拖拽几秒才重算一次，开销可忽略。
+     * 由 camera.dynamicNear.enabled 控制，默认关闭。
+     */
+    _syncDynamicNear() {
+        const cfg = this.params.camera && this.params.camera.dynamicNear;
+        if (!cfg || !cfg.enabled || !this.camera) return;
+        const aim = this.controls && this.controls.target ? this.controls.target : null;
+        if (!aim) return;
+        const d = this.camera.position.distanceTo(aim);
+        const near = THREE.MathUtils.clamp(d * cfg.ratio, cfg.min, cfg.max);
+        if (this._dynNear > 0 && Math.abs(near - this._dynNear) / near < cfg.threshold) return;
+        this._dynNear = near;
+        this.setCameraClip(near);
+    }
+
+    /**
+     * 动态改相机的近/远裁面（近裁面随观察距离调整时用）。
+     * near 越大深度精度越好，但近处物体会被裁掉；far 要盖住场景最远的壳（天穹/星空）。
+     * 改完必须重算投影矩阵，这里一并处理。
+     * @param {number} [near] 近裁面，不传则保持当前值
+     * @param {number} [far] 远裁面，不传则保持当前值
+     */
+    setCameraClip(near, far) {
+        if (!this.camera) return;
+        if (typeof near === 'number' && near > 0) this.camera.near = near;
+        if (typeof far === 'number' && far > 0) this.camera.far = far;
+        this.camera.updateProjectionMatrix();
     }
 
     /**
@@ -1505,3 +1541,4 @@ class SceneView {
 }
 
 export default SceneView;
+

@@ -148,6 +148,36 @@ export function createDefaultParams() {
             far: 700,
         },
 
+        /**
+         * 透视相机基础参数。
+         * near 越大，深度缓冲精度越好（远处不再抢像素），但更近的物体会被裁掉；
+         * 只有把整个场景尺度拉大（地球、天文级）时才需要把 near 提到几十/上千。
+         */
+        camera: {
+            /** 垂直视野角 */
+            fov: 50,
+            /** 近裁面：默认按普通场景给 0.1 */
+            near: 0.1,
+            /** 远裁面：天穹/星空这类超大场景才需要改大 */
+            far: 2000,
+            /**
+             * 动态近裁面：每帧按"相机到 controls.target 的距离 × ratio"推 near，
+             * 让地球/天文级场景拖远之后深度精度不崩（远近景都清晰的唯一办法）。
+             * 默认关闭，普通场景不用管。
+             */
+            dynamicNear: {
+                enabled: false,
+                /** near 取观测距离的比例（0.02 = 2%） */
+                ratio: 0.02,
+                /** near 下限，保证贴地物体不被切 */
+                min: 0.05,
+                /** near 上限，避免观测距离过远时把远处物体切掉 */
+                max: 3000,
+                /** 相对变化阈值：小于它就不重算投影矩阵，省掉每帧开销 */
+                threshold: 0.08,
+            },
+        },
+
         control: {
             enabled: true,
             /**
@@ -349,3 +379,5 @@ export function createParams(options = {}) {
 
     return params;
 }
+
+

@@ -2,6 +2,7 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import SceneView from '@/components/SceneView/index.js'
 import SceneLoading from '@/components/SceneLoading/index.vue'
+import VirtualScroll from '@/components/VirtualScroll/index.vue'
 import { fixUrl } from '@/utils/basePath'
 import * as THREE from 'three'
 import TWEEN from '@tweenjs/tween.js'
@@ -1395,7 +1396,12 @@ onUnmounted(() => {
     </div>
 
     <!-- 景点详情板：点 3D 卡片后从左侧滑出 -->
-    <aside v-if="activePoi" class="poi-detail">
+    <VirtualScroll
+      v-if="activePoi"
+      class="poi-detail"
+      thumb-color="rgba(79, 209, 255, 0.32)"
+      thumb-hover-color="rgba(79, 209, 255, 0.9)"
+    >
       <button class="pd-close" @click="closePoiDetail">×</button>
       <div class="pd-cover">
         <img :src="activePoi.img" alt="" />
@@ -1428,7 +1434,7 @@ onUnmounted(() => {
         </ul>
       </section>
       <div class="pd-foot">地址：{{ activePoi.addr }}</div>
-    </aside>
+    </VirtualScroll>
 
     <!-- 地铁线路图例：右下角，点一条就高亮并呼吸（卫星主题里地铁也显示，图例跟着留着） -->
     <div v-if="metroLegends.length" class="metro-legend">
@@ -1607,23 +1613,18 @@ onUnmounted(() => {
   bottom: 26px;
   z-index: 999;
   width: 320px;
-  padding: 12px 14px 16px;
   border-radius: 10px;
   border: 1px solid rgba(79, 209, 255, 0.22);
   background: linear-gradient(160deg, rgba(7, 26, 40, 0.94), rgba(4, 12, 22, 0.9));
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55), inset 0 0 40px rgba(79, 209, 255, 0.06);
   backdrop-filter: blur(6px);
-  overflow-y: auto;
+  // 滚动与滚动条交给 VirtualScroll（根节点 overflow 由组件统一处理）
   color: #cfe6f2;
   animation: pd-in 0.26s ease;
 
-  &::-webkit-scrollbar {
-    width: 5px;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background: rgba(79, 209, 255, 0.25);
-    border-radius: 3px;
+  // 内边距落到滚动区里，滚动条才会贴着面板右边走
+  :deep(.vs-body) {
+    padding: 12px 14px 16px;
   }
 }
 

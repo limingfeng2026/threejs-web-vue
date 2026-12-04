@@ -6,6 +6,11 @@ import { useSidebar } from '@/composables/useSidebar'
 import { useResponsive } from '@/composables/useResponsive'
 import { useNavDrawer } from '@/composables/useNavDrawer'
 import { navMenus, placeholderMenus } from '@/config/menus'
+import VirtualScroll from '@/components/VirtualScroll/index.vue'
+import CategoryMenu from '@/components/CategoryMenu/index.vue'
+import { keyword } from '@/composables/useProjectView'
+// 品牌标记：three.js 官方白色标记，经 canvas 转成带 alpha 的 png，只当作遮罩用
+import logoUrl from '@/assets/logo-three.png'
 
 const route = useRoute()
 const router = useRouter()
@@ -26,19 +31,26 @@ const onHeaderMenuClick = () => {
 const goHome = () => {
   router.push('/')
 }
+
+// 主题切换：把按钮中心当作"涟漪"圆心，交给 useTheme 做圆形扩散
+const onToggleTheme = (e) => {
+  const rect = e.currentTarget.getBoundingClientRect()
+  toggleTheme({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+}
 </script>
 
 <template>
   <div class="app-wrapper">
-    <el-header class="app-header" :class="{ 'is-scene': isScenePage }">
-      <!-- 场景页：只留返回入口，不再显示站内菜单 -->
-      <el-button v-if="isScenePage" class="back-btn" text @click="goHome">
-        <el-icon :size="16"><ArrowLeft /></el-icon>
-        <span class="back-text">返回列表</span>
-      </el-button>
+    <!-- 场景页整屏交给 3D 场景：不渲染 header，避免顶部栏压掉一块画面 -->
+    <el-header v-if="!isScenePage" class="app-header">
+      <!-- 品牌在前，折叠/抽屉按钮在后 -->
+      <div class="brand" @click="goHome">
+        <span class="logo-mark" :style="{ '--logo-mask': `url(${logoUrl})` }" aria-hidden="true" />
+        <span class="brand-text">Three.js 场景集</span>
+      </div>
 
       <!-- 目录页：移动端开抽屉，桌面端折叠侧栏 -->
-      <el-button v-else class="collapse-btn" circle text @click="onHeaderMenuClick">
+      <el-button class="collapse-btn" circle text @click="onHeaderMenuClick">
         <el-icon :size="18">
           <Menu v-if="isMobile" />
           <Fold v-else-if="!isCollapse" />
@@ -46,26 +58,33 @@ const goHome = () => {
         </el-icon>
       </el-button>
 
-      <div class="logo" @click="goHome">
-        <el-icon color="#409eff"><Platform /></el-icon>
-        <span class="logo-text">Vue3 Element App</span>
-      </div>
-
-      <el-menu
-        v-if="!isMobile && !isScenePage"
-        :default-active="route.path"
-        class="app-menu"
-        mode="horizontal"
-        router
-        :ellipsis="false"
-      >
-        <el-menu-item index="/">项目列表</el-menu-item>
-        <el-menu-item index="/about">关于</el-menu-item>
-      </el-menu>
-
       <div class="header-right">
+        <el-input
+          v-model="keyword"
+          class="header-search"
+          placeholder="搜索项目 / 标签"
+          clearable
+          :prefix-icon="undefined"
+        >
+          <template #prefix>
+            <el-icon><Search /></el-icon>
+          </template>
+        </el-input>
+
+        <el-tooltip content="关于" placement="bottom">
+          <el-button
+            class="about-btn"
+            :class="{ active: route.path === '/about' }"
+            circle
+            text
+            @click="router.push('/about')"
+          >
+            <el-icon :size="18"><InfoFilled /></el-icon>
+          </el-button>
+        </el-tooltip>
+
         <el-tooltip :content="isDark ? '切换到浅色' : '切换到深色'" placement="bottom">
-          <el-button class="theme-btn" circle text @click="toggleTheme">
+          <el-button class="theme-btn" circle text @click="onToggleTheme">
             <el-icon :size="18">
               <Sunny v-if="isDark" />
               <Moon v-else />
@@ -76,7 +95,12 @@ const goHome = () => {
     </el-header>
 
     <el-main class="app-main">
-      <router-view />
+      <!-- 目录页统一挂一个侧边导航（关于页也包括），场景页整屏不给侧栏让位 -->
+      <div class="main-shell">
+        <!-- 左侧分类菜单：非场景页渲染，点击跳到项目列表对应分类 -->
+        <CategoryMenu v-if="!isScenePage" />
+        <router-view />
+      </div>
     </el-main>
 
     <!-- 移动端导航抽屉（仅目录页需要导航） -->
@@ -89,37 +113,41 @@ const goHome = () => {
       class="nav-drawer"
     >
       <div class="nav-drawer-brand">
-        <el-icon color="#409eff" :size="20"><Platform /></el-icon>
-        <span>Vue3 Element App</span>
+        <span class="logo-mark" :style="{ '--logo-mask': `url(${logoUrl})` }" aria-hidden="true" />
+        <span>Three.js 场景集</span>
       </div>
-      <el-menu
-        :default-active="route.path"
-        class="nav-drawer-menu"
-        router
-        :ellipsis="false"
-        @select="closeNav"
-      >
-        <el-menu-item v-for="m in navMenus" :key="m.index" :index="m.index">
-          <el-icon><component :is="m.icon" /></el-icon>
-          <template #title>{{ m.title }}</template>
-        </el-menu-item>
-        <el-menu-item
-          v-for="m in placeholderMenus"
-          :key="m.index"
-          :index="m.index"
-          class="placeholder-item"
+      <VirtualScroll class="nav-drawer-wrap">
+        <el-menu
+          :default-active="route.path"
+          class="nav-drawer-menu"
+          router
+          :ellipsis="false"
+          @select="closeNav"
         >
-          <el-icon><component :is="m.icon" /></el-icon>
-          <template #title>{{ m.title }}</template>
-        </el-menu-item>
-      </el-menu>
+          <el-menu-item v-for="m in navMenus" :key="m.index" :index="m.index">
+            <el-icon><component :is="m.icon" /></el-icon>
+            <template #title>{{ m.title }}</template>
+          </el-menu-item>
+          <el-menu-item
+            v-for="m in placeholderMenus"
+            :key="m.index"
+            :index="m.index"
+            class="placeholder-item"
+          >
+            <el-icon><component :is="m.icon" /></el-icon>
+            <template #title>{{ m.title }}</template>
+          </el-menu-item>
+        </el-menu>
+      </VirtualScroll>
     </el-drawer>
   </div>
 </template>
 
 <style lang="scss" scoped>
 .app-wrapper {
-  min-height: 100%;
+  // 高度钉死在一屏内：内容超出时由页面自己的滚动容器（如项目列表的 sidebar-main）滚，
+  // 而不是把 wrapper 撑高、整页跟着滚 —— 否则容器内的虚拟滚动条永远等不到可滚状态
+  height: 100%;
   display: flex;
   flex-direction: column;
 }
@@ -141,60 +169,90 @@ const goHome = () => {
   flex-shrink: 0;
 
   &:hover {
-    color: $primary-color;
+    color: var(--text-accent);
   }
 }
 
-// 场景页的返回入口
-.back-btn {
-  flex-shrink: 0;
-  gap: 4px;
-  padding: 0 6px;
-  color: var(--text-primary);
-
-  &:hover {
-    color: $primary-color;
-  }
-
-  .back-text {
-    font-size: 14px;
-  }
-}
-
-.logo {
+.brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-right: auto;
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text-primary);
-  white-space: nowrap;
+  gap: 9px;
+  flex-shrink: 0;
   cursor: pointer;
+  transition: opacity 0.2s ease;
 
   &:hover {
-    opacity: 0.82;
+    opacity: 0.85;
   }
 }
 
-.app-menu {
-  flex: 1;
-  border-bottom: none;
-  background: var(--bg-card);
+// 官方白色标记当 alpha 遮罩，底板上铺渐变 —— 图形不用换色，颜色随主题随便调
+.logo-mark {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  background: linear-gradient(135deg, #8af0ff 0%, #4c8dff 48%, #b06bff 100%);
+  -webkit-mask: var(--logo-mask) center / contain no-repeat;
+  mask: var(--logo-mask) center / contain no-repeat;
+  filter: drop-shadow(0 0 6px rgba(76, 141, 255, 0.4));
+}
+
+.brand-text {
+  font-size: 18px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: linear-gradient(120deg, #7fe6ff 0%, #5b9dff 52%, #b884ff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
 }
 
 .header-right {
   display: flex;
   align-items: center;
+  gap: 4px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
+.about-btn,
 .theme-btn {
   color: var(--text-primary);
 
   &:hover {
-    color: $primary-color;
+    color: var(--text-accent);
   }
+}
+
+// 搜索框：跟圆形图标按钮同一高度，右侧对齐
+.header-search {
+  width: 220px;
+  margin-right: 6px;
+
+  :deep(.el-input__wrapper) {
+    height: 32px;
+    border-radius: 16px;
+    background: var(--bg-body);
+    box-shadow: 0 0 0 1px var(--border-color) inset;
+
+    &:hover {
+      box-shadow: 0 0 0 1px rgba(47, 184, 255, 0.45) inset;
+    }
+  }
+
+  :deep(.el-input__prefix) {
+    color: var(--text-secondary);
+  }
+
+  :deep(.el-input__inner) {
+    font-size: 13px;
+  }
+}
+
+.about-btn.active {
+  color: var(--text-accent);
+  background: rgba(47, 184, 255, 0.14);
 }
 
 .app-main {
@@ -205,6 +263,15 @@ const goHome = () => {
   min-height: 0;
   padding: 0;
   overflow: hidden;
+}
+
+// 侧栏 + 页面内容：横向排布，内容区吃掉剩余宽度
+.main-shell {
+  flex: 1;
+  display: flex;
+  align-items: stretch;
+  min-height: 0;
+  min-width: 0;
 }
 
 // ============ 移动端 ============
@@ -218,22 +285,41 @@ const goHome = () => {
     padding-right: max(10px, env(safe-area-inset-right));
   }
 
-  .logo {
+  .brand {
     gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .logo-mark {
+    width: 24px;
+    height: 24px;
+  }
+
+  .brand-text {
     font-size: 15px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .header-search {
+    width: 128px;
+    margin-right: 2px;
   }
 }
 
 @media (max-width: 400px) {
-  .logo {
+  .brand-text {
     font-size: 13px;
   }
 
-  .logo-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
+  // 太窄了，搜索框让位给"关于/主题"，列表页靠滚动找分类
+  .header-search {
+    display: none;
   }
 }
 </style>
+
+
+

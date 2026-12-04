@@ -763,10 +763,8 @@ function stepCameraTween(step) {
  *  原来 near 0.05 全场景通用，在 26000 距离处精度只有几百千米，网格和贴图必然互相抢占像素。
  *  全景档 near 提到 2000（最近物体也在 4800 开外，不会切到东西），精度立刻到十公里级。 */
 function setCameraClip(near, far) {
-  if (!camera) return
-  camera.near = near
-  camera.far = far
-  camera.updateProjectionMatrix()
+  // 裁面统一交给 SceneView 处理（内部会 updateProjectionMatrix）
+  sceneView?.setCameraClip(near, far)
 }
 
 /** 进全景：从当前机位飞过去，落到中国正上方，露出经纬网 */
@@ -1174,6 +1172,14 @@ onMounted(() => {
   sceneView = new SceneView(container.value, {
     mode: '',
     bgColor: 0x070a12,
+    // 相机参数交给 SceneView：far 必须大于天穹球半径（20000），否则抬头看火箭会被远裁掉一片
+    camera: {
+      fov: 34,
+      near: 0.05,
+      far: 40000,
+      // 近裁面按观测距离自适应（2%、下限 0.05、上限 3000、变化 <8% 不重算）
+      dynamicNear: { enabled: true, ratio: 0.02, min: 0.05, max: 3000, threshold: 0.08 },
+    },
     // 地理投影：投影中心 = 酒泉卫星发射中心，场景原点就落在这个经纬度上
     geo: { center: [LAUNCH_LNG, LAUNCH_LAT], worldScale: GEO_WORLD_SCALE },
     environment: true,
@@ -1245,6 +1251,8 @@ onMounted(() => {
   gridGroup.visible = false
   earth.add(gridGroup)
   scene.add(earth)
+  // 发射场球冠只比地球表面高 0.02：靠 earth.js 里球体的 polygonOffset 让位，
+  // 远距离时才不会和地球本体抢同一个深度值（叠面闪）
   scene.add(createLocalGround(EARTH_R, LOCAL_CAP))
   const apronG = buildApron()
 
@@ -1293,12 +1301,7 @@ onMounted(() => {
     originals.set(b, { pos: b.position.clone(), rot: b.rotation.clone(), parent: b.parent })
   })
 
-  camera.fov = 34
-  // far 必须大于天穹球半径（20000），否则抬头看火箭时天穹球面被远裁掉一片、露出黑色背景
-  camera.near = 0.05
-  camera.far = 40000
   camera.position.set(CAM_START.x, CAM_START.y, CAM_START.z)
-  camera.updateProjectionMatrix()
 
   controls.rotateSpeed = 0.55
   controls.zoomSpeed = 1.2
@@ -1632,17 +1635,6 @@ onUnmounted(() => {
         <span>整流罩</span>
         <span>逃逸塔</span>
       </div>
-      <ul class="info-list">
-        <li>每节独立成组：助推器 / 一级 / 二级 / 整流罩 / 逃逸塔</li>
-        <li>尾焰：GPU 粒子羽流（冷青白主焰 / 蓝焰芯）+ 竖向菱形激波串 + 焰尾偏金火星</li>
-        <li>真实时序：T+128 逃逸塔 / 130 助推 / 160 一级 / 196 整流罩 / 580 二级关机 / 583 船箭分离</li>
-        <li>高度：按公开弹道的近似曲线爬升，低空猛抬、过卡门线后转平，HUD 实时读 T+ 与高度</li>
-        <li>入轨：船箭分离后先入 202 km 初始轨道，两次变轨爬到约 390 km（天宫高度），倾角 41.5°</li>
-        <li>地球：1:1 真实尺度（半径 6371 km）、大气层真实厚度 100 km，球缘带散射辉光</li>
-        <li>分离件：脱离箭体后继承上升速度，再受地心重力逐渐掉回地面</li>
-        <li>相机：默认打开就是全景（中国正对画面中心）；全景可绕南北极轴转、上下有限俯仰并带经纬网与极轴标注，按「火箭发射中心」飞回发射场近景，切换是弧线飞行不是硬切</li>
-        <li>音效：Web Audio 现场合成，低频轰鸣 + 噪声咆哮 + 点火爆响，随推力变化</li>
-      </ul>
     </aside>
 
     <div v-show="!overviewMode" class="timeline">
@@ -1766,17 +1758,6 @@ onUnmounted(() => {
       border: 1px solid rgba(90, 150, 240, 0.28);
     }
   }
-
-  .info-list {
-    font-size: 11.5px;
-    line-height: 1.75;
-    color: #93a6c4;
-    padding-left: 14px;
-    list-style: disc;
-
-    li::marker {
-      color: #5f8fd6;
-    }
   }
 
   // 计时 / 高度 / 阶段：塞在进度条容器里、压在进度条下方，跟进度条同一块面板
@@ -2107,7 +2088,6 @@ onUnmounted(() => {
     background: rgba(110, 20, 20, 0.85);
     border: 1px solid rgba(255, 120, 120, 0.5);
   }
-}
 
 @media (max-width: 768px) {
   .rocket-scene {
@@ -2148,3 +2128,4 @@ onUnmounted(() => {
   }
 }
 </style>
+

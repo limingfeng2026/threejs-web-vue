@@ -44,6 +44,16 @@
 
 `enabled / type('Fog'|'FogExp2') / color / density / near / far`。`FogExp2` 用 `density`，`Fog` 用 `near/far`。
 
+## camera（透视相机）
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `fov` | `50` | 垂直视野角 |
+| `near` | `0.1` | 近裁面。越大深度缓冲精度越好（地球/天文级场景必调，如 2000），但比它更近的物体会被裁掉 |
+| `far` | `2000` | 远裁面，必须盖住场景最远的壳（天穹/星空） |
+
+运行时要改裁面用 `setCameraClip(near, far)`，内部会重算投影矩阵；改完不必手动 `updateProjectionMatrix()`。
+
 ## control（控制器，MapControls）
 
 | 字段 | 默认 | 说明 |
@@ -135,3 +145,4 @@ panLimit: {
 **事件**：`addEventListener(type, listener) / removeEventListener / dispatchEvent`。点位拾取经 `objEvent`，事件类型如 `hover / click`。
 
 **可直接读写的实例属性**：`scene, camera, renderer, controls, dirLight, ambLight, hemisphereLight, floor, floorReflectors, outlinePass, textLayer, mixers, animateCallback, resizeCallback, loadedCallback`。
+

@@ -38,34 +38,28 @@ const routes = [
     meta: { title: '长沙城市点位', scene: true },
   },
   {
-    path: '/cottage-scene',
-    name: 'CottageScene',
-    component: () => import('@/views/CottageScene/index.vue'),
-    meta: { title: '老家小楼 · 实景还原', scene: true },
-  },
-  {
     path: '/rocket-scene',
     name: 'RocketScene',
     component: () => import('@/views/RocketScene/index.vue'),
     meta: { title: '神舟飞船 · 运载火箭发射', scene: true },
   },
   {
-    path: '/house-scene',
-    name: 'HouseScene',
-    component: () => import('@/views/HouseScene/index.vue'),
-    meta: { title: '广仁王庙大殿 · 图片重建', scene: true },
-  },
-  {
-    path: '/character-scene',
-    name: 'CharacterScene',
-    component: () => import('@/views/CharacterScene/index.vue'),
-    meta: { title: '侦探男孩 · 图片重建 3D', scene: true },
-  },
-  {
     path: '/acs-three',
     name: 'AcsThree',
     component: () => import('@/views/AcsThree/index.vue'),
     meta: { title: '门禁三维数字孪生', scene: true },
+  },
+  {
+    path: '/fx-floor',
+    name: 'FxFloor',
+    component: () => import('@/views/FxFloor/index.vue'),
+    meta: { title: '地板 Shader 三连', scene: true },
+  },
+  {
+    path: '/fx-building',
+    name: 'FxBuilding',
+    component: () => import('@/views/FxBuilding/index.vue'),
+    meta: { title: '楼体渐变 · 波前揭示', scene: true },
   },
   {
     path: '/about',
@@ -88,8 +82,10 @@ const router = createRouter({
 
 // 全局前置守卫：设置页面标题
 router.beforeEach((to, _from, next) => {
-  document.title = to.meta.title ? `${to.meta.title} - Vue3 Element App` : 'Vue3 Element App'
+  document.title = to.meta.title ? `${to.meta.title} - Three.js 场景集` : 'Three.js 场景集'
   next()
 })
 
 export default router
+
+

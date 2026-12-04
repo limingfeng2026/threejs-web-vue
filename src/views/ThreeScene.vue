@@ -763,7 +763,7 @@ onUnmounted(() => {
     top: 20px;
     left: 20px;
     padding: 10px 20px;
-    background: rgba(64, 158, 255, 0.9);
+    background: rgba(47, 184, 255, 0.9);
     color: #fff;
     border: none;
     border-radius: 6px;
@@ -771,14 +771,14 @@ onUnmounted(() => {
     font-weight: 500;
     cursor: pointer;
     z-index: 1000;
-    box-shadow: 0 4px 12px rgba(64, 158, 255, 0.4);
+    box-shadow: 0 4px 12px rgba(47, 184, 255, 0.42);
     transition: all 0.2s ease;
 }
 
 .back-btn:hover {
-    background: rgba(64, 158, 255, 1);
+    background: rgba(47, 184, 255, 1);
     transform: translateY(-2px);
-    box-shadow: 0 6px 16px rgba(64, 158, 255, 0.5);
+    box-shadow: 0 6px 16px rgba(47, 184, 255, 0.52);
 }
 
 .back-btn:active {

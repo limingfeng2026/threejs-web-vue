@@ -72,6 +72,14 @@ export interface SceneViewOptions {
     };
     floorReflection?: FloorReflectionOptions;
     fog?: { enabled?: boolean; type?: 'Fog' | 'FogExp2'; color?: number; density?: number; near?: number; far?: number };
+    /** 透视相机基础参数；near 越大深度精度越好（大尺度场景用），far 要盖住最远的壳 */
+    camera?: {
+        fov?: number;
+        near?: number;
+        far?: number;
+        /** 动态近裁面：按到 controls.target 的距离推 near，大场景避免深度精度崩 */
+        dynamicNear?: { enabled?: boolean; ratio?: number; min?: number; max?: number; threshold?: number };
+    };
     control?: {
         enabled?: boolean;
         autoRotate?: boolean;
