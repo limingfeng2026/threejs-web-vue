@@ -185,6 +185,15 @@ class Event {
         _lastMouseY = -99999
     }
 
+    // 解绑后重挂事件时调用：清掉上一次的 hover 记录，否则重挂后划过同一物体不触发 hover
+    resetHover() {
+        lastObj = null
+        lastTarget = null
+        _pendingHover = false
+        _lastMouseX = -99999
+        _lastMouseY = -99999
+    }
+
     // 彻底销毁：解绑 DOM 监听并清空事件表
     dispose() {
         if (this._handlers) {

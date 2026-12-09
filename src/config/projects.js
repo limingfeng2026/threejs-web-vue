@@ -42,6 +42,7 @@ export const tagCategoryMap = {
   材质: 'scene',
   光照: 'scene',
   门禁孪生: 'scene',
+  资产管理: 'scene',
   轨迹演示: 'scene',
   分级拆解: 'scene',
   尾焰特效: 'scene',
@@ -108,6 +109,13 @@ export const projectList = [
     description: '办公楼 GLB + 门禁设备标签、刷卡开门动画与多视角切换。',
     tags: ['门禁孪生', '轨迹演示'],
     thumbnail: thumb('acs-three.jpg'),
+  },
+  {
+    path: '/asset-three',
+    title: '办公资产三维',
+    description: '园区双塔外景 → 飞入 19 层内景：GLB 楼体、卫星底图、周边白模、区域热区与资产列表联动。',
+    tags: ['glb模型加载', '资产管理', '场景搭建'],
+    thumbnail: thumb('asset-three.jpg'),
   },
   {
     path: '/rocket-scene',

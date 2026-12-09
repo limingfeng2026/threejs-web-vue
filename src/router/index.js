@@ -50,6 +50,12 @@ const routes = [
     meta: { title: '门禁三维数字孪生', scene: true },
   },
   {
+    path: '/asset-three',
+    name: 'AssetThree',
+    component: () => import('@/views/AssetThree/index.vue'),
+    meta: { title: '办公资产三维', scene: true },
+  },
+  {
     path: '/fx-floor',
     name: 'FxFloor',
     component: () => import('@/views/FxFloor/index.vue'),

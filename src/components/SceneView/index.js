@@ -534,6 +534,103 @@ class SceneView {
     // ==================== 场景切换 ====================
 
     /**
+     * 用当前 SceneView 的资源建一个兄弟场景：背景、环境贴图直接复用，
+     * 灯光按当前配置复制一份并支持覆盖，切换后仍走同一套后处理管线
+     * @param {object} [opts] name / background / environment / fog / dirLight / hemiLight / ambLight
+     * @returns {THREE.Scene} 新场景，灯组引用挂在 scene.userData 上
+     */
+    createSiblingScene(opts = {}) {
+        const src = this.scene;
+        const params = this.params;
+        const scene = new THREE.Scene();
+        scene.name = opts.name || 'sibling-scene';
+
+        // 背景与环境贴图按引用共享，不重建 PMREM、不重新上传
+        scene.background = opts.background !== undefined ? opts.background : src.background;
+        scene.backgroundIntensity = src.backgroundIntensity;
+        scene.backgroundBlurriness = src.backgroundBlurriness;
+        scene.environment = opts.environment !== undefined ? opts.environment : src.environment;
+        scene.environmentIntensity = src.environmentIntensity;
+
+        // 雾：传 { color, near, far } / { color, density } 就新建一套，否则沿用主场景那口
+        if (opts.fog) {
+            const f = opts.fog;
+            scene.fog = f.type === 'FogExp2'
+                ? new THREE.FogExp2(f.color, f.density)
+                : new THREE.Fog(f.color, f.near, f.far);
+        } else {
+            scene.fog = src.fog;
+        }
+
+        if (params.ambLight && params.ambLight.enabled) {
+            const a = opts.ambLight || {};
+            const amb = new THREE.AmbientLight(
+                a.color != null ? a.color : params.ambLight.color,
+                a.intensity != null ? a.intensity : params.ambLight.intensity
+            );
+            amb.name = 'amb_light';
+            scene.add(amb);
+            scene.userData.ambLight = amb;
+        }
+
+        if (params.hemiLight && params.hemiLight.enabled) {
+            const h = opts.hemiLight || {};
+            const hemi = new THREE.HemisphereLight(
+                h.skyColor != null ? h.skyColor : params.hemiLight.skyColor,
+                h.groundColor != null ? h.groundColor : params.hemiLight.groundColor,
+                h.intensity != null ? h.intensity : params.hemiLight.intensity
+            );
+            hemi.name = 'hemisphere_light';
+            scene.add(hemi);
+            scene.userData.hemiLight = hemi;
+        }
+
+        if (params.dirLight && params.dirLight.enabled) {
+            const d = opts.dirLight || {};
+            const base = params.dirLight;
+            const dir = new THREE.DirectionalLight(
+                d.color != null ? d.color : base.color,
+                d.intensity != null ? d.intensity : base.intensity
+            );
+            dir.name = 'dir_light';
+            const pos = d.position || base.position;
+            dir.position.set(pos.x, pos.y, pos.z);
+            dir.castShadow = d.castShadow != null ? d.castShadow : base.castShadow;
+
+            const cam = dir.shadow.camera;
+            const span = d.shadowSpan;
+            if (span != null) {
+                cam.left = -span;
+                cam.right = span;
+                cam.top = span;
+                cam.bottom = -span;
+            } else {
+                cam.left = d.shadowCameraLeft != null ? d.shadowCameraLeft : base.shadowCameraLeft;
+                cam.right = d.shadowCameraRight != null ? d.shadowCameraRight : base.shadowCameraRight;
+                cam.top = d.shadowCameraTop != null ? d.shadowCameraTop : base.shadowCameraTop;
+                cam.bottom = d.shadowCameraBottom != null ? d.shadowCameraBottom : base.shadowCameraBottom;
+            }
+            cam.near = d.shadowCameraNear != null ? d.shadowCameraNear : base.shadowCameraNear;
+            cam.far = d.shadowCameraFar != null ? d.shadowCameraFar : base.shadowCameraFar;
+            cam.updateProjectionMatrix();
+
+            const mapSize = d.shadowMapSize || { width: base.shadowCameraMapSize.width, height: base.shadowCameraMapSize.height };
+            dir.shadow.mapSize.set(mapSize.width, mapSize.height);
+            if (d.bias != null) dir.shadow.bias = d.bias;
+            if (d.normalBias != null) dir.shadow.normalBias = d.normalBias;
+            if (d.shadowRadius != null) dir.shadow.radius = d.shadowRadius;
+
+            const target = d.target || { x: 0, y: 0, z: 0 };
+            dir.target.position.set(target.x, target.y, target.z);
+            scene.add(dir);
+            scene.add(dir.target);
+            scene.userData.dirLight = dir;
+        }
+
+        return scene;
+    }
+
+    /**
      * 一站式切场景：过渡 + 主引用 + pass 重绑 + GTAO + 拾取场景
      * @param {object} options 见 SceneSwitcher.switchScene
      * @returns {Promise<boolean>}
@@ -757,7 +854,7 @@ class SceneView {
                 this._animChains.push(chain);
                 for (const point of points) {
                     const segmentDuration = this._resolveDuration(target, point, duration);
-                    const tween = new TWEEN.Tween(target, true)
+                    const tween = new TWEEN.Tween(target)
                         .to(point, segmentDuration)
                         .easing(ease);
                     chain.tweens.push(tween);
