@@ -176,6 +176,7 @@ export default {
     this.portal = null
     this.innerPose = null
     this.tower = null
+    this.towerLabels = []
     this._switching = false
     this._switchTimer = null
   },
@@ -497,11 +498,13 @@ export default {
         if (!label) return
         label.scale.setScalar(TOWER_LABEL_SCALE)
         built.scene.add(label)
+        this.towerLabels.push(label)
       })
       // 入口层中心已在世界 y = 0，路径工具只需要地面基准高度
       this.tower = { bottomY: built.bottomY }
       // 楼体事件先挂上，进内景时卸掉、退回外景再挂回
       this.bindPortalEvents()
+      this.setTowerLabelsVisible(true)
       // 立即切到外景（不做过渡），相机先停在更远更高的空中，再缓缓落到机位
       view.switchScene({ scene: this.outerScene, camera: view.camera, transition: false })
       const home = this.outsidePose()
@@ -663,6 +666,8 @@ export default {
       // 飞到一半时开始圆形遮罩，遮罩收完刚好落位，两段时间重叠而不是前后串行
       this._switchTimer = setTimeout(() => {
         this._switchTimer = null
+        // 进楼前收起楼顶标签，别让它在内景里挂着
+        this.setTowerLabelsVisible(false)
         view.switchScene({
           scene: this.innerScene,
           camera: view.camera,
@@ -722,6 +727,14 @@ export default {
       const el = this.$refs.views
       if (el) el.style.cursor = cursor
     },
+    // 楼顶标签只在楼外有效：进内景收起，退回外景再放出
+    setTowerLabelsVisible(visible) {
+      this.towerLabels.forEach((label) => {
+        label.visible = visible
+        // CSS3D 的 DOM 由渲染器每帧重置 display，这里同步一份，切换瞬间不残留
+        if (label.element) label.element.style.display = visible ? '' : 'none'
+      })
+    },
     // hover 高亮走 SceneView 的 OutlinePass，传对象即描边，传 null 即清空
     setOutlineObject(obj) {
       const view = this.sceneView
@@ -757,6 +770,7 @@ export default {
             this.applyOutsideCameraRange()
             // 外景已回到画面，楼体事件重新挂回
             this.bindPortalEvents()
+            this.setTowerLabelsVisible(true)
             this.syncPathTool('outside')
             this._switching = false
           }
@@ -1228,7 +1242,7 @@ export default {
 .asset-three-view {
   position: relative;
   width: 100%;
-  height: calc(100vh - 84px);
+  height: 100vh;
   overflow: hidden;
   background: #0b1220;
 }
