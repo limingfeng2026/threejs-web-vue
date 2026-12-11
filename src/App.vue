@@ -269,12 +269,23 @@ const onToggleTheme = (e) => {
   margin-left: 0;
 }
 
+// 关于 / 主题：圆形玻璃按钮，边框和淡底色与语言胶囊同一套
 .about-btn,
 .theme-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 50%;
+  background: rgba(47, 184, 255, 0.06);
   color: var(--text-primary);
+  transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
 
+  // Element Plus 的 is-text hover 权重更高，这里用 !important 盖住它
   &:hover {
-    color: var(--text-accent);
+    color: var(--text-accent) !important;
+    border-color: rgba(47, 184, 255, 0.45) !important;
+    background: rgba(47, 184, 255, 0.14) !important;
   }
 }
 
@@ -287,7 +298,7 @@ const onToggleTheme = (e) => {
   padding: 0 9px;
   border: 1px solid var(--border-color);
   border-radius: 16px;
-  background: transparent;
+  background: rgba(47, 184, 255, 0.06);
   color: var(--text-primary);
   cursor: pointer;
   transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
@@ -295,7 +306,7 @@ const onToggleTheme = (e) => {
   &:hover {
     color: var(--text-accent);
     border-color: rgba(47, 184, 255, 0.45);
-    background: rgba(47, 184, 255, 0.1);
+    background: rgba(47, 184, 255, 0.14);
   }
 }
 
@@ -342,7 +353,8 @@ const onToggleTheme = (e) => {
 
 .about-btn.active {
   color: var(--text-accent);
-  background: rgba(47, 184, 255, 0.14);
+  border-color: rgba(47, 184, 255, 0.5);
+  background: rgba(47, 184, 255, 0.16);
 }
 
 .app-main {
