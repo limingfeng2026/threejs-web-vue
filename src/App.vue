@@ -259,9 +259,14 @@ const onToggleTheme = (e) => {
 .header-right {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   flex-shrink: 0;
   margin-left: auto;
+}
+
+// Element Plus 给相邻 el-button 自加 12px，会跟 gap 叠加导致三颗按钮间距不齐
+.header-right :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .about-btn,
@@ -279,7 +284,6 @@ const onToggleTheme = (e) => {
   align-items: center;
   gap: 5px;
   height: 32px;
-  margin-left: 2px;
   padding: 0 9px;
   border: 1px solid var(--border-color);
   border-radius: 16px;
@@ -315,7 +319,6 @@ const onToggleTheme = (e) => {
 // 搜索框：跟圆形图标按钮同一高度，右侧对齐
 .header-search {
   width: 220px;
-  margin-right: 6px;
 
   :deep(.el-input__wrapper) {
     height: 32px;
@@ -392,7 +395,6 @@ const onToggleTheme = (e) => {
 
   .header-search {
     width: 128px;
-    margin-right: 2px;
   }
 }
 
