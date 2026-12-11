@@ -1,5 +1,6 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import * as THREE from 'three'
 import SceneView from '@/components/SceneView/index.js'
 import { createRocketModel, buildPad, createSatellite } from './model.js'
@@ -7,6 +8,10 @@ import { createEarth, createLocalGround } from './earth.js'
 import { createChinaOutline } from './chinaOutline.js'
 import { createGlobeGrid } from './globeGrid.js'
 import { createRocketAudio } from './audio.js'
+
+const { t } = useI18n()
+// 阶段文案统一走这里，key 见语言包 rocketScene.stages
+const tr = (key, params) => t(`rocketScene.stages.${key}`, params || {})
 
 const container = ref(null)
 
@@ -149,7 +154,7 @@ const audioMuted = ref(false)
 // 起飞计时（T+）与真实高度读数
 const clockText = ref('T+ 00:00.0')
 const altText = ref('0.0')
-const stageText = ref('待发射')
+const stageText = ref(tr('idle'))
 let lastHudAt = -1
 let baseTilt = 0 // 弹道倾角基线，抖动只在它上面加噪
 let readyAt = 0 // 解锁手动点火前的等待时间（保留作状态记录，点火已改为按钮触发）
@@ -161,13 +166,13 @@ const UP = new THREE.Vector3(0, 1, 0)
 // ==================== 时间轴：真实时间等比 + 节点刻度 + 可拖动指针 ====================
 // 进度条严格按真实时间等比：位置 = t / T_SEP，所以拖到哪，T+ 就是真实的那一秒
 const MARKERS = [
-  { t: 0, label: '起飞', align: 'start' },
-  { t: T_TOWER, label: '逃逸塔', row: 1 },
-  { t: T_BOOSTER, label: '助推', row: 0 },
-  { t: T_STAGE1, label: '一级', row: 1 },
-  { t: T_FAIRING, label: '整流罩', row: 0 },
-  { t: T_SECO, label: '关机', row: 1, align: 'end' },
-  { t: T_SEP, label: '入轨', row: 0, align: 'end' },
+  { t: 0, key: 'liftoff', align: 'start' },
+  { t: T_TOWER, key: 'tower', row: 1 },
+  { t: T_BOOSTER, key: 'booster', row: 0 },
+  { t: T_STAGE1, key: 'stage1', row: 1 },
+  { t: T_FAIRING, key: 'fairing', row: 0 },
+  { t: T_SECO, key: 'seco', row: 1, align: 'end' },
+  { t: T_SEP, key: 'orbit', row: 0, align: 'end' },
 ]
 
 const markerFrac = (t) => clamp01(t / T_SEP) * 100
@@ -182,8 +187,9 @@ const markerRows = computed(() => {
   const usedRow = []
   return MARKERS.map((m) => {
     const p = markerFrac(m.t)
+    const label = t(`rocketScene.markers.${m.key}`)
     // 汉字按 11px 宽估，两侧各留 4px 气口
-    const wPct = (((m.label.length * 11 + 8) / TRACK_W) * 100)
+    const wPct = (((label.length * 11 + 8) / TRACK_W) * 100)
     let left = p - wPct / 2
     if (m.align === 'start') left = p
     else if (m.align === 'end') left = p - wPct
@@ -193,7 +199,7 @@ const markerRows = computed(() => {
     if (row >= LABEL_MAX_ROW) row = usedRow.reduce((a, b) => (b < a ? b : a), 0)
     rowEnd[row] = left + wPct
     usedRow[row] = (usedRow[row] || 0) + 1
-    return { ...m, left, row, passed: p / 100 <= progress.value + 1e-4 }
+    return { ...m, label, left, row, passed: p / 100 <= progress.value + 1e-4 }
   })
 })
 const labelsHeight = computed(() => LABEL_ROW_H * LABEL_MAX_ROW - 2)
@@ -382,7 +388,7 @@ const ignite = () => {
   if (phase.value !== 'ready') return
   phase.value = 'ignition'
   ignStart = elapsed
-  stageText.value = '点火 · 推力建立'
+  stageText.value = tr('ignite')
   lastThrustSent = -1
   // 一按就有半截火冲出来，剩下的在 ignition 段里长满
   setFlameLen(0.5)
@@ -466,7 +472,7 @@ function startOrbit(alt, skipCam) {
   if (rocket) rocket.visible = false
   setFlamePower(0)
   audio.stop()
-  stageText.value = `船箭分离 · 入轨 ${ORBIT_ALT_INIT} km（随后变轨爬升到 ${ORBIT_ALT_FINAL} km）`
+  stageText.value = tr('sepOrbit', { a: ORBIT_ALT_INIT, b: ORBIT_ALT_FINAL })
 
   // 入轨那一下别让镜头"嗖"地瞬移过去：沿用当前相对机位，从箭体旁边弧线飞到飞船旁边
   if (!skipCam && !overviewMode.value && camera && controls && camTween == null) {
@@ -578,7 +584,7 @@ function seekTo(t) {
     }
   }
 
-  stageText.value = t >= T_SEP ? '船箭分离 · 太阳翼展开中' : stageNameAt(t)
+  stageText.value = t >= T_SEP ? tr('sepDeploy') : stageNameAt(t)
 
   clockText.value = fmtClock(t)
   altText.value = alt.toFixed(1)
@@ -820,7 +826,7 @@ function enterCenter(instant = false) {
 
 /** 中间那颗按钮：全景档是「火箭发射中心」，切进近景就变成「点火」，点完火再变成「复位」 */
 const centerBtnText = computed(() =>
-  overviewMode.value ? '火箭发射中心' : canIgnite.value ? '点火' : '复位',
+  overviewMode.value ? t('rocketScene.launchCenter') : canIgnite.value ? t('rocketScene.ignite') : t('rocketScene.reset'),
 )
 const onCenterBtn = () => {
   if (overviewMode.value) enterCenter()
@@ -830,9 +836,7 @@ const onCenterBtn = () => {
 
 /** 操作提示随档位换，省得全景看一套、近景还看全景的说明 */
 const hintText = computed(() =>
-  overviewMode.value
-    ? '全景：左键拖动绕南北极轴转 · 滚轮缩放 · 俯仰有上限，翻不到南极 · 切视角走飞行动画'
-    : '近景：左键拖动绕火箭环视 · 滚轮缩放 · 点火后相机自动跟拍，点「复位」或「全景」回到初始',
+  overviewMode.value ? t('rocketScene.hintOverview') : t('rocketScene.hintClose'),
 )
 
 /** 回全景 = 一切归零：火箭、分离件、时间轴、HUD 全回初始，再从当前机位弧线飞回全景 */
@@ -1032,20 +1036,20 @@ function camPosFor(target) {
 
 const stageNameAt = (t) =>
   t >= T_SEP
-    ? '在轨飞行'
+    ? tr('onOrbit')
     : t >= T_SECO
-      ? '二级关机'
+      ? tr('seco')
       : t >= T_FAIRING
-        ? '整流罩分离后 · 二级飞行'
+        ? tr('afterFairing')
         : t >= T_STAGE1
-          ? '一级分离后 · 二级点火'
+          ? tr('afterStage1')
           : t >= T_BOOSTER
-            ? '助推器分离后'
+            ? tr('afterBooster')
             : t >= T_TOWER
-              ? '逃逸塔分离后'
+              ? tr('afterTower')
               : t > 0.05
-                ? '一级飞行'
-                : '待发射'
+                ? tr('flight1')
+                : tr('idle')
 
 const previewAt = (p) => {
   const t = timeAtProgress(p)
@@ -1056,7 +1060,7 @@ const applySeek = (t) => {
   try {
     seekTo(t)
   } catch (e) {
-    errText.value = '时间轴：' + (e && e.message ? e.message : String(e))
+    errText.value = t('rocketScene.timelineErr', { msg: e && e.message ? e.message : String(e) })
     console.error(e)
   }
 }
@@ -1122,7 +1126,7 @@ function resetAll(keepCamera = false) {
   clearTrail()
   clockText.value = 'T+ 00:00.0'
   altText.value = '0.0'
-  stageText.value = '待发射'
+  stageText.value = tr('idle')
   progress.value = 0
   dragging.value = false
   lastHudAt = -1
@@ -1390,32 +1394,32 @@ onMounted(() => {
         })
 
         // 真时序还没到第一个分离点时，阶段文案得说"正在爬升"，别一路挂着"待发射"
-        if (t < T_TOWER) stageText.value = `起飞 · 一级飞行 · ${alt.toFixed(0)} km`
+        if (t < T_TOWER) stageText.value = tr('flightAlt', { alt: alt.toFixed(0) })
 
         // 真实时序分级：T+128 逃逸塔、130 助推、160 一级、196 整流罩
         const parts = rocket.userData.parts
         if (t >= T_TOWER && !separated.escapeTower) {
           sepTower(parts)
-          stageText.value = `逃逸塔分离 · ${alt.toFixed(0)} km`
+          stageText.value = tr('towerSep', { alt: alt.toFixed(0) })
         }
         if (t >= T_BOOSTER && !separated.boosters) {
           sepBoosters()
-          stageText.value = `助推器分离 · ${alt.toFixed(0)} km`
+          stageText.value = tr('boosterSep', { alt: alt.toFixed(0) })
         }
         if (t >= T_STAGE1 && !separated.stage1) {
           sepStage1(parts)
-          stageText.value = `一级分离 · 二级点火 · ${alt.toFixed(0)} km`
+          stageText.value = tr('stage1Sep', { alt: alt.toFixed(0) })
         }
         if (t >= T_FAIRING && !separated.fairing) {
           sepFairing(parts)
-          stageText.value = `整流罩分离 · ${alt.toFixed(0)} km`
+          stageText.value = tr('fairingSep', { alt: alt.toFixed(0) })
         }
 
         // 二级关机：真空里没有明显火焰，尾焰直接收掉
         if (t >= T_SECO) {
           setFlamePower(0)
           if (!payload) {
-            stageText.value = '二级关机'
+            stageText.value = tr('seco')
             startOrbit(alt)
           }
         } else if (t < T_SECO) {
@@ -1436,7 +1440,7 @@ onMounted(() => {
         payload.quaternion.setFromUnitVectors(UP, radial)
         const k = sepAt >= 0 ? (elapsed - sepAt) / 8 : 0
         payload.userData.deploy(k)
-        if (sepAt >= 0 && elapsed - sepAt > 8.2) stageText.value = '在轨飞行 · 太阳翼展开'
+        if (sepAt >= 0 && elapsed - sepAt > 8.2) stageText.value = tr('onOrbitDeploy')
       }
 
       // 轨迹：飞行段按位移补点，入轨后继续画轨道弧
@@ -1627,13 +1631,13 @@ onUnmounted(() => {
     <div ref="container" class="stage"></div>
 
     <aside class="info-card">
-      <h3 class="info-title">神舟飞船 · 运载火箭</h3>
-      <p class="info-sub">分级拆解 · 点火升空 · 尾焰</p>
+      <h3 class="info-title">{{ t('rocketScene.title') }}</h3>
+      <p class="info-sub">{{ t('rocketScene.sub') }}</p>
       <div class="info-tags">
-        <span>芯一级</span>
-        <span>四助推</span>
-        <span>整流罩</span>
-        <span>逃逸塔</span>
+        <span>{{ t('rocketScene.tagStage1') }}</span>
+        <span>{{ t('rocketScene.tagBoosters') }}</span>
+        <span>{{ t('rocketScene.tagFairing') }}</span>
+        <span>{{ t('rocketScene.tagTower') }}</span>
       </div>
     </aside>
 
@@ -1666,7 +1670,7 @@ onUnmounted(() => {
       <div class="tl-hud">
         <span class="hud-clock">{{ clockText }}</span>
         <span class="hud-divider"></span>
-        <span class="hud-alt">高度 <b>{{ altText }}</b> km</span>
+        <span class="hud-alt">{{ t('rocketScene.altitude') }} <b>{{ altText }}</b> km</span>
         <span class="hud-divider"></span>
         <span class="hud-stage">{{ stageText }}</span>
       </div>
@@ -1674,7 +1678,7 @@ onUnmounted(() => {
 
     <div class="ctrl-dock">
       <button class="ctrl-btn ghost" :class="{ active: overviewMode }" @click="backToOverview">
-        {{ overviewMode ? '全景中' : '全景' }}
+        {{ overviewMode ? t('rocketScene.overviewOn') : t('rocketScene.overview') }}
       </button>
       <button
         class="ctrl-btn ghost"
@@ -1683,16 +1687,16 @@ onUnmounted(() => {
       >
         {{ centerBtnText }}
       </button>
-      <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? '🔇 静音' : '🔊 音效' }}</button>
+      <button class="ctrl-btn ghost" @click="toggleAudio">{{ audioMuted ? t('rocketScene.muted') : t('rocketScene.sound') }}</button>
     </div>
 
     <div class="scale-card">
-      <div class="sc-title">比例尺度</div>
-      <div class="sc-row"><span>地球直径</span><b>12 742 km</b></div>
-      <div class="sc-row"><span>场景单位</span><b>1 = 1 km</b></div>
-      <div class="sc-row"><span>火箭全长</span><b>58.3 m</b></div>
-      <div class="sc-row"><span>尺度比</span><b>≈ 21.9 万倍</b></div>
-      <div class="sc-note">地球按 1:1 真实尺寸，箭体放大以便观看</div>
+      <div class="sc-title">{{ t('rocketScene.scaleTitle') }}</div>
+      <div class="sc-row"><span>{{ t('rocketScene.earthDia') }}</span><b>12 742 km</b></div>
+      <div class="sc-row"><span>{{ t('rocketScene.sceneUnit') }}</span><b>1 = 1 km</b></div>
+      <div class="sc-row"><span>{{ t('rocketScene.rocketLen') }}</span><b>58.3 m</b></div>
+      <div class="sc-row"><span>{{ t('rocketScene.scaleRatio') }}</span><b>≈ {{ t('rocketScene.times') }}</b></div>
+      <div class="sc-note">{{ t('rocketScene.scaleNote') }}</div>
     </div>
 
     <div class="hint">{{ hintText }}</div>

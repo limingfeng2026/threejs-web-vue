@@ -1,6 +1,12 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import zhTw from 'element-plus/es/locale/lang/zh-tw'
+import en from 'element-plus/es/locale/lang/en'
+import { LOCALES, setLocale } from '@/i18n'
+import { syncDocumentTitle } from '@/router'
 import { useTheme } from '@/composables/useTheme'
 import { useSidebar } from '@/composables/useSidebar'
 import { useResponsive } from '@/composables/useResponsive'
@@ -14,10 +20,20 @@ import logoUrl from '@/assets/logo-three.png'
 
 const route = useRoute()
 const router = useRouter()
+const { t, locale } = useI18n()
 const { isDark, toggleTheme } = useTheme()
 const { isCollapse, toggleSidebar } = useSidebar()
 const { isMobile } = useResponsive()
 const { navOpen, openNav, closeNav } = useNavDrawer()
+
+// Element Plus 组件（分页、空态、抽屉等）的语言包跟着站内语言走
+const EL_LOCALES = { 'zh-CN': zhCn, 'zh-TW': zhTw, 'en-US': en }
+const elLocale = computed(() => EL_LOCALES[locale.value] || zhCn)
+const currentLang = computed(() => LOCALES.find((l) => l.value === locale.value) || LOCALES[0])
+
+// 切语言后页面标题要按新语言重算，路由跳转由守卫负责
+watch(locale, () => syncDocumentTitle(route))
+const onLangCommand = (value) => setLocale(value)
 
 // 场景页（3D / 大屏）：隐藏顶部横向菜单与左侧栏，只在 header 留一个返回入口
 const isScenePage = computed(() => route.meta.scene === true)
@@ -40,14 +56,15 @@ const onToggleTheme = (e) => {
 </script>
 
 <template>
-  <div class="app-wrapper">
-    <!-- 场景页整屏交给 3D 场景：不渲染 header，避免顶部栏压掉一块画面 -->
-    <el-header v-if="!isScenePage" class="app-header">
-      <!-- 品牌在前，折叠/抽屉按钮在后 -->
-      <div class="brand" @click="goHome">
-        <span class="logo-mark" :style="{ '--logo-mask': `url(${logoUrl})` }" aria-hidden="true" />
-        <span class="brand-text">Three.js 场景集</span>
-      </div>
+  <el-config-provider :locale="elLocale">
+    <div class="app-wrapper">
+      <!-- 场景页整屏交给 3D 场景：不渲染 header，避免顶部栏压掉一块画面 -->
+      <el-header v-if="!isScenePage" class="app-header">
+        <!-- 品牌在前，折叠/抽屉按钮在后 -->
+        <div class="brand" @click="goHome">
+          <span class="logo-mark" :style="{ '--logo-mask': `url(${logoUrl})` }" aria-hidden="true" />
+          <span class="brand-text">{{ t('common.appName') }}</span>
+        </div>
 
       <!-- 目录页：移动端开抽屉，桌面端折叠侧栏 -->
       <el-button class="collapse-btn" circle text @click="onHeaderMenuClick">
@@ -62,7 +79,7 @@ const onToggleTheme = (e) => {
         <el-input
           v-model="keyword"
           class="header-search"
-          placeholder="搜索项目 / 标签"
+          :placeholder="t('common.search')"
           clearable
           :prefix-icon="undefined"
         >
@@ -71,7 +88,7 @@ const onToggleTheme = (e) => {
           </template>
         </el-input>
 
-        <el-tooltip content="关于" placement="bottom">
+        <el-tooltip :content="t('common.about')" placement="bottom">
           <el-button
             class="about-btn"
             :class="{ active: route.path === '/about' }"
@@ -83,7 +100,7 @@ const onToggleTheme = (e) => {
           </el-button>
         </el-tooltip>
 
-        <el-tooltip :content="isDark ? '切换到浅色' : '切换到深色'" placement="bottom">
+        <el-tooltip :content="isDark ? t('common.themeToLight') : t('common.themeToDark')" placement="bottom">
           <el-button class="theme-btn" circle text @click="onToggleTheme">
             <el-icon :size="18">
               <Sunny v-if="isDark" />
@@ -91,6 +108,36 @@ const onToggleTheme = (e) => {
             </el-icon>
           </el-button>
         </el-tooltip>
+
+        <!-- 语言切换：地球图标 + 当前语言缩写，下拉选三语 -->
+        <el-dropdown trigger="click" placement="bottom-end" @command="onLangCommand">
+          <button
+            type="button"
+            class="lang-btn"
+            :title="t('common.language')"
+            :aria-label="t('common.language')"
+          >
+            <svg class="lang-globe" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <ellipse cx="12" cy="12" rx="4" ry="9" />
+              <path d="M3.2 9h17.6M3.2 15h17.6" />
+            </svg>
+            <span class="lang-code">{{ currentLang.short }}</span>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="l in LOCALES"
+                :key="l.value"
+                :command="l.value"
+                :class="{ 'lang-active': l.value === locale }"
+              >
+                <span class="lang-item">{{ l.label }}</span>
+                <el-icon v-if="l.value === locale" class="lang-check"><Check /></el-icon>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
     </el-header>
 
@@ -114,7 +161,7 @@ const onToggleTheme = (e) => {
     >
       <div class="nav-drawer-brand">
         <span class="logo-mark" :style="{ '--logo-mask': `url(${logoUrl})` }" aria-hidden="true" />
-        <span>Three.js 场景集</span>
+        <span>{{ t('common.appName') }}</span>
       </div>
       <VirtualScroll class="nav-drawer-wrap">
         <el-menu
@@ -126,7 +173,7 @@ const onToggleTheme = (e) => {
         >
           <el-menu-item v-for="m in navMenus" :key="m.index" :index="m.index">
             <el-icon><component :is="m.icon" /></el-icon>
-            <template #title>{{ m.title }}</template>
+            <template #title>{{ t(m.key) }}</template>
           </el-menu-item>
           <el-menu-item
             v-for="m in placeholderMenus"
@@ -135,12 +182,13 @@ const onToggleTheme = (e) => {
             class="placeholder-item"
           >
             <el-icon><component :is="m.icon" /></el-icon>
-            <template #title>{{ m.title }}</template>
+            <template #title>{{ t(m.key) }}</template>
           </el-menu-item>
         </el-menu>
       </VirtualScroll>
     </el-drawer>
-  </div>
+    </div>
+  </el-config-provider>
 </template>
 
 <style lang="scss" scoped>
@@ -223,6 +271,45 @@ const onToggleTheme = (e) => {
   &:hover {
     color: var(--text-accent);
   }
+}
+
+// 语言切换：胶囊按钮，地球图标 + 当前语言缩写
+.lang-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  margin-left: 2px;
+  padding: 0 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+
+  &:hover {
+    color: var(--text-accent);
+    border-color: rgba(47, 184, 255, 0.45);
+    background: rgba(47, 184, 255, 0.1);
+  }
+}
+
+.lang-globe {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.lang-code {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  line-height: 1;
 }
 
 // 搜索框：跟圆形图标按钮同一高度，右侧对齐
@@ -321,5 +408,18 @@ const onToggleTheme = (e) => {
 }
 </style>
 
+<style>
+/* 语言下拉的菜单是 teleport 到 body 的，scoped 选择器进不去，这里单独开全局块 */
+.el-dropdown-menu__item.lang-active {
+  color: var(--text-accent);
+}
 
+.lang-item {
+  flex: 1;
+}
 
+.lang-check {
+  margin-left: 10px;
+  color: var(--text-accent);
+}
+</style>

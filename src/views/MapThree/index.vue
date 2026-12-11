@@ -1,5 +1,6 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import SceneView from '@/components/SceneView/index.js'
 import SceneLoading from '@/components/SceneLoading/index.vue'
 import * as THREE from 'three'
@@ -16,6 +17,8 @@ const RES = {
   geoJson: '/3d/source/深圳市.json',
   cityOutline: '/3d/source/深圳市-city.json',
 }
+
+const { t, locale } = useI18n()
 
 const container = ref(null)
 const noteRef = ref(null)
@@ -51,16 +54,16 @@ const noteShow = ref(false)
 const showNodeData = ref([])
 
 const areaText = [
-  { name: '宝安区', position: { x: -43.85707054323405, y: 5, z: -3.8569488892345327 } },
-  { name: '光明区', position: { x: -33.89367959864091, y: 5, z: -18.70377690382958 } },
-  { name: '龙华区', position: { x: -20.791392249007615, y: 5, z: -8.04661735891984 } },
-  { name: '龙岗区', position: { x: 1.4430810801444973, y: 5, z: -7.906977311650373 } },
-  { name: '坪山区', position: { x: 23.008000562118, y: 5, z: -8.552855612845365 } },
-  { name: '大鹏新区', position: { x: 43.02894601290143, y: 5, z: 10.854145262604652 } },
-  { name: '南山区', position: { x: -34.67715635549325, y: 5, z: 15.152619970603602 } },
-  { name: '福田区', position: { x: -18.4557872886727, y: 5, z: 12.436954685944727 } },
-  { name: '罗湖区', position: { x: -3.820589246963976, y: 5, z: 7.662604891478809 } },
-  { name: '盐田区', position: { x: 10.840856944882267, y: 5, z: 5.901830331234198 } },
+  { key: 'baoan', position: { x: -43.85707054323405, y: 5, z: -3.8569488892345327 } },
+  { key: 'guangming', position: { x: -33.89367959864091, y: 5, z: -18.70377690382958 } },
+  { key: 'longhua', position: { x: -20.791392249007615, y: 5, z: -8.04661735891984 } },
+  { key: 'longgang', position: { x: 1.4430810801444973, y: 5, z: -7.906977311650373 } },
+  { key: 'pingshan', position: { x: 23.008000562118, y: 5, z: -8.552855612845365 } },
+  { key: 'dapeng', position: { x: 43.02894601290143, y: 5, z: 10.854145262604652 } },
+  { key: 'nanshan', position: { x: -34.67715635549325, y: 5, z: 15.152619970603602 } },
+  { key: 'futian', position: { x: -18.4557872886727, y: 5, z: 12.436954685944727 } },
+  { key: 'luohu', position: { x: -3.820589246963976, y: 5, z: 7.662604891478809 } },
+  { key: 'yantian', position: { x: 10.840856944882267, y: 5, z: 5.901830331234198 } },
 ]
 
 const categoryColor = ['#00FFF6', '#FEDA33', '#2BA7FF']
@@ -70,9 +73,9 @@ const BORDER_COLOR = 0x8fe6ff
 const BORDER_OPACITY =  0.25
 
 const waterWorksType = ref([
-  { lable: '水厂', alias: 'SHUICHANG', className: 'active1', value: 1, points: [] },
-  { lable: '水质净化厂', alias: 'SHUIZHIJINGHUACHANG', className: 'active2', value: 2, points: [] },
-  { lable: '泵站', alias: 'BENGZHAN', className: 'active3', value: 3, points: [] },
+  { key: 'plant', lable: '水厂', alias: 'SHUICHANG', className: 'active1', value: 1, points: [] },
+  { key: 'quality', lable: '水质净化厂', alias: 'SHUIZHIJINGHUACHANG', className: 'active2', value: 2, points: [] },
+  { key: 'pump', lable: '泵站', alias: 'BENGZHAN', className: 'active3', value: 3, points: [] },
 ])
 
 // 资源加载计数：geoJson + 背景贴图 + 点位接口，共 3 项
@@ -354,11 +357,16 @@ const planeMesh = () => {
 }
 
 // ============ 区域名标签（CSS3DObject） ============
+// 标签 DOM 建一次，切语言时只改 textContent，不重建几何
+const areaEls = []
 const createAreaText = () => {
   areaText.forEach((item) => {
+    const el = document.createElement('div')
+    el.className = 'city-area'
+    el.textContent = t(`mapThree.areas.${item.key}`)
+    areaEls.push({ el, key: item.key })
     const css3Text = sceneView.createText({
-      element: item.name,
-      className: 'city-area',
+      element: el,
       type: '3d',
       position: item.position,
     })
@@ -370,6 +378,12 @@ const createAreaText = () => {
   // 入场飞行完成前整体隐藏，飞完再显现
   textGroup.visible = false
 }
+
+watch(locale, () => {
+  areaEls.forEach(({ el, key }) => {
+    el.textContent = t(`mapThree.areas.${key}`)
+  })
+})
 
 // ============ 点位分组 ============
 const buildPointTemplate = () => {
@@ -525,22 +539,22 @@ const setEventOfModel = (model, value) => {
 const buildMockNodeData = (item) => {
   const presets = {
     1: [
-      { displayName: '今日供水量', dataValue: '12.6', dataUnit: '万吨' },
-      { displayName: '出厂浊度', dataValue: '0.32', dataUnit: 'NTU' },
-      { displayName: '出厂余氯', dataValue: '0.68', dataUnit: 'mg/L' },
-      { displayName: 'pH 值', dataValue: '7.45', dataUnit: '' },
+      { displayNameKey: 'mapThree.metrics.supply', dataValue: '12.6', dataUnit: '万吨' },
+      { displayNameKey: 'mapThree.metrics.turbidity', dataValue: '0.32', dataUnit: 'NTU' },
+      { displayNameKey: 'mapThree.metrics.chlorine', dataValue: '0.68', dataUnit: 'mg/L' },
+      { displayNameKey: 'mapThree.metrics.ph', dataValue: '7.45', dataUnit: '' },
     ],
     2: [
-      { displayName: '今日处理量', dataValue: '9.8', dataUnit: '万吨' },
-      { displayName: '出水 COD', dataValue: '26', dataUnit: 'mg/L' },
-      { displayName: '出水氨氮', dataValue: '1.2', dataUnit: 'mg/L' },
-      { displayName: '出水流量', dataValue: '320', dataUnit: 'm³/h' },
+      { displayNameKey: 'mapThree.metrics.treated', dataValue: '9.8', dataUnit: '万吨' },
+      { displayNameKey: 'mapThree.metrics.cod', dataValue: '26', dataUnit: 'mg/L' },
+      { displayNameKey: 'mapThree.metrics.ammonia', dataValue: '1.2', dataUnit: 'mg/L' },
+      { displayNameKey: 'mapThree.metrics.outflow', dataValue: '320', dataUnit: 'm³/h' },
     ],
     3: [
-      { displayName: '运行电流', dataValue: '86.4', dataUnit: 'A' },
-      { displayName: '出口压力', dataValue: '0.32', dataUnit: 'MPa' },
-      { displayName: '累计提升量', dataValue: '58.2', dataUnit: '万吨' },
-      { displayName: '设备状态', dataValue: '正常', dataUnit: '' },
+      { displayNameKey: 'mapThree.metrics.current', dataValue: '86.4', dataUnit: 'A' },
+      { displayNameKey: 'mapThree.metrics.pressure', dataValue: '0.32', dataUnit: 'MPa' },
+      { displayNameKey: 'mapThree.metrics.lifted', dataValue: '58.2', dataUnit: '万吨' },
+      { displayNameKey: 'mapThree.metrics.status', dataValueKey: 'mapThree.metrics.normal', dataValue: '正常', dataUnit: '' },
     ],
   }
   const list = presets[item.bizType] || presets[1]
@@ -826,8 +840,8 @@ onUnmounted(() => {
       :visible="loading"
       :progress="progress"
       brand="MAP THREE"
-      title="园区场景载入"
-      status="正在加载模型资源 · 点位与特效初始化"
+      :title="t('mapThree.loadingTitle')"
+      :status="t('mapThree.loadingStatus')"
       accent="#4fd1ff"
       accent2="#7cf7c4"
     />
@@ -846,7 +860,7 @@ onUnmounted(() => {
             @click="pointShowAniamte(item.value)"
           >
             <div class="nav-text">
-              <h6>{{ item.lable }}</h6>
+              <h6>{{ t(`mapThree.types.${item.key}`) }}</h6>
               <span>{{ item.alias }}</span>
             </div>
           </div>
@@ -867,8 +881,8 @@ onUnmounted(() => {
         </div>
         <ul class="info-content">
           <li v-for="item in showNodeData" :key="item.id">
-            <span class="name">{{ item.displayName }}</span>
-            <span class="value">{{ item.dataValue }}<span class="unit">{{ item.dataUnit }}</span></span>
+            <span class="name">{{ item.displayNameKey ? t(item.displayNameKey) : item.displayName }}</span>
+            <span class="value">{{ item.dataValueKey ? t(item.dataValueKey) : item.dataValue }}<span class="unit">{{ item.dataUnit }}</span></span>
           </li>
         </ul>
       </div>

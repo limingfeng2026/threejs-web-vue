@@ -1,77 +1,78 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
+import { i18n } from '@/i18n'
 
 const routes = [
   {
     path: '/',
     name: 'ProjectList',
     component: () => import('@/views/ProjectList.vue'),
-    meta: { title: '项目列表' },
+    meta: { titleKey: 'nav.all' },
   },
   {
     path: '/three-scene',
     name: 'ThreeScene',
     component: () => import('@/views/ThreeScene.vue'),
-    meta: { title: '智慧仓储 3D 场景', scene: true },
+    meta: { titleKey: 'nav.threeScene', scene: true },
   },
   {
     path: '/car-scene',
     name: 'CarScene',
     component: () => import('@/views/CarScene.vue'),
-    meta: { title: '汽车材质演示', scene: true },
+    meta: { titleKey: 'nav.carScene', scene: true },
   },
   {
     path: '/map-three',
     name: 'MapThree',
     component: () => import('@/views/MapThree/index.vue'),
-    meta: { title: '水务 3D 地图', scene: true },
+    meta: { titleKey: 'nav.mapThree', scene: true },
   },
   {
     path: '/earth-scene',
     name: 'EarthScene',
     component: () => import('@/views/EarthScene/index.vue'),
-    meta: { title: '地球大屏可视化', scene: true },
+    meta: { titleKey: 'nav.earthScene', scene: true },
   },
   {
     path: '/city-map',
     name: 'CityMap',
     component: () => import('@/views/CityMap/index.vue'),
-    meta: { title: '长沙城市点位', scene: true },
+    meta: { titleKey: 'nav.cityMap', scene: true },
   },
   {
     path: '/rocket-scene',
     name: 'RocketScene',
     component: () => import('@/views/RocketScene/index.vue'),
-    meta: { title: '神舟飞船 · 运载火箭发射', scene: true },
+    meta: { titleKey: 'projects.rocketScene.title', scene: true },
   },
   {
     path: '/acs-three',
     name: 'AcsThree',
     component: () => import('@/views/AcsThree/index.vue'),
-    meta: { title: '门禁三维数字孪生', scene: true },
+    meta: { titleKey: 'nav.acsThree', scene: true },
   },
   {
     path: '/asset-three',
     name: 'AssetThree',
     component: () => import('@/views/AssetThree/index.vue'),
-    meta: { title: '办公资产三维', scene: true },
+    meta: { titleKey: 'projects.assetThree.title', scene: true },
   },
   {
     path: '/fx-floor',
     name: 'FxFloor',
     component: () => import('@/views/FxFloor/index.vue'),
-    meta: { title: '地板 Shader 三连', scene: true },
+    meta: { titleKey: 'projects.fxFloor.title', scene: true },
   },
   {
     path: '/fx-building',
     name: 'FxBuilding',
     component: () => import('@/views/FxBuilding/index.vue'),
-    meta: { title: '楼体渐变 · 波前揭示', scene: true },
+    meta: { titleKey: 'projects.fxBuilding.title', scene: true },
   },
   {
     path: '/about',
     name: 'About',
     component: () => import('@/views/About.vue'),
-    meta: { title: '关于' },
+    meta: { titleKey: 'common.about' },
   },
   {
     // 兜底重定向
@@ -86,12 +87,19 @@ const router = createRouter({
   routes,
 })
 
-// 全局前置守卫：设置页面标题
+// 页面标题：路由 meta 存 i18n 键，显示时再翻译，切语言也能跟着变
+export function syncDocumentTitle(to) {
+  const { t } = i18n.global
+  const name = to?.meta?.titleKey ? t(to.meta.titleKey) : ''
+  document.title = name ? `${name} - ${t('common.appName')}` : t('common.appName')
+}
+
 router.beforeEach((to, _from, next) => {
-  document.title = to.meta.title ? `${to.meta.title} - Three.js 场景集` : 'Three.js 场景集'
+  syncDocumentTitle(to)
   next()
 })
 
 export default router
+
 
 

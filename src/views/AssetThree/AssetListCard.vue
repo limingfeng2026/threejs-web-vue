@@ -18,7 +18,7 @@
           v-model="keyword"
           class="card-search-input"
           type="text"
-          placeholder="搜索编号 / 名称 / 使用人员"
+          placeholder="{{ $t('assetList.searchPlaceholder') }}"
         />
         <el-icon v-if="keyword" class="card-search-clear" @click="keyword = ''"><CircleClose /></el-icon>
       </div>
@@ -30,17 +30,17 @@
             <span class="asset-status" :class="statusClass(item.status)">{{ item.status }}</span>
           </div>
           <div class="asset-field">
-            <span class="field-label">资产编号</span>
+            <span class="field-label">{{ $t('assetList.code') }}</span>
             <span class="field-value mono">{{ item.code }}</span>
           </div>
           <div class="asset-field">
-            <span class="field-label">使用人员</span>
+            <span class="field-label">{{ $t('assetList.user') }}</span>
             <span class="field-value">{{ item.user }}</span>
           </div>
         </div>
 
         <div v-if="!totalCount" class="asset-empty">
-          {{ keyword ? '没有匹配的资产' : '该区域暂无资产' }}
+          {{ keyword ? $t('assetList.emptySearch') : $t('assetList.empty') }}
         </div>
       </div>
 

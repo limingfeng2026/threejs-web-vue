@@ -7,23 +7,17 @@
       <div class="doc-head">
         <div class="doc-head-text">
           <div class="doc-eyebrow">SHADER &amp; PARTICLES / 01</div>
-          <h1 class="doc-title">地板 Shader 三连</h1>
+          <h1 class="doc-title">{{ t('fxFloor.title') }}</h1>
         </div>
-        <button type="button" class="doc-toggle" :title="docOpen ? '收起说明' : '展开说明'" @click="docOpen = !docOpen">
+        <button type="button" class="doc-toggle" :title="docOpen ? t('fxFloor.collapse') : t('fxFloor.expand')" @click="docOpen = !docOpen">
           <el-icon><ArrowUpBold v-if="docOpen" /><ArrowDownBold v-else /></el-icon>
         </button>
       </div>
 
       <div v-show="docOpen" class="doc-body">
-        <p class="doc-sub">
-          一张透明平面 + 一个 ShaderMaterial，用距离场做出三种地面效果。切换模式只改 <code>uMode</code>，
-          网格、光带、配色都是 uniform。
-        </p>
+        <p class="doc-sub" v-html="t('fxFloor.docSub')"></p>
         <ul class="doc-points">
-          <li><b>六边形距离场</b>：两次 <code>mod</code> 取最近格心，<code>hexDist</code> 贴格边画线，<code>fwidth</code> 让线宽在远近视野下都约 1 像素。</li>
-          <li><b>光带用半径算</b>：蜂窝扫光是"环"，扫描光带是"直带"，两者都靠 <code>smoothstep</code> 切一刀，再用 HDR 倍率提亮。</li>
-          <li><b>加法混合</b>：光是在暗底上叠加，不是盖半透明色；雾因此只压 alpha，否则远处会被雾色刷亮。</li>
-          <li><b>世界坐标</b>：距离场取 <code>position</code> 的世界 xz，平面挪动/旋转时纹理不会跟着跑。</li>
+          <li v-for="i in 4" :key="i" v-html="t(`fxFloor.docPoint${i}`)"></li>
         </ul>
       </div>
     </section>
@@ -33,69 +27,69 @@
     <section class="fx-debug">
       <div class="tab-row">
         <button
-          v-for="t in tabs"
-          :key="t.id"
+          v-for="tabItem in tabs"
+          :key="tabItem.id"
           type="button"
           class="tab-btn"
-          :class="{ active: tab === t.id }"
-          @click="tab = t.id"
-        >{{ t.title }}</button>
+          :class="{ active: tab === tabItem.id }"
+          @click="tab = tabItem.id"
+        >{{ tabItem.title }}</button>
       </div>
 
       <!-- 参数 -->
       <div v-show="tab === 'param'" class="tab-body">
         <div class="param-block">
           <button type="button" class="block-title" :class="{ open: uniOpen }" @click="uniOpen = !uniOpen">
-            <span>着色器 uniform</span>
+            <span>{{ t('fxFloor.uniformTitle') }}</span>
             <el-icon><ArrowUpBold /></el-icon>
           </button>
           <div v-show="uniOpen" class="block-body">
 
           <div class="row">
             <div class="row-head">
-              <span class="row-name">速度 <i>×{{ speed.toFixed(1) }}</i></span>
+              <span class="row-name">{{ t('fxFloor.speed') }} <i>×{{ speed.toFixed(1) }}</i></span>
               <code class="row-field">speed</code>
             </div>
             <el-slider v-model="speed" :min="0.2" :max="2" :step="0.1" size="small" />
           </div>
           <div class="row">
             <div class="row-head">
-              <span class="row-name">六边形边长 <i>{{ scale.toFixed(1) }}</i></span>
+              <span class="row-name">{{ t('fxFloor.hexSize') }} <i>{{ scale.toFixed(1) }}</i></span>
               <code class="row-field">uScale</code>
             </div>
             <el-slider v-model="scale" :min="2" :max="8" :step="0.2" size="small" />
           </div>
           <div class="row">
             <div class="row-head">
-              <span class="row-name">线宽 <i>{{ lineWidth.toFixed(2) }}</i></span>
+              <span class="row-name">{{ t('fxFloor.lineWidth') }} <i>{{ lineWidth.toFixed(2) }}</i></span>
               <code class="row-field">uLineWidth</code>
             </div>
             <el-slider v-model="lineWidth" :min="0.06" :max="0.6" :step="0.02" size="small" />
           </div>
           <div class="row">
             <div class="row-head">
-              <span class="row-name">蜂窝透明度 <i>{{ opacity.toFixed(2) }}</i></span>
+              <span class="row-name">{{ t('fxFloor.honeyOpacity') }} <i>{{ opacity.toFixed(2) }}</i></span>
               <code class="row-field">uOpacity</code>
             </div>
             <el-slider v-model="opacity" :min="0" :max="1" :step="0.02" size="small" />
           </div>
           <div class="row">
             <div class="row-head">
-              <span class="row-name">扫光宽度 <i>{{ bandWidth.toFixed(1) }}</i></span>
+              <span class="row-name">{{ t('fxFloor.bandWidth') }} <i>{{ bandWidth.toFixed(1) }}</i></span>
               <code class="row-field">uBandWidth</code>
             </div>
             <el-slider v-model="bandWidth" :min="0.5" :max="12" :step="0.5" size="small" />
           </div>
           <div class="row row-color">
             <div class="row-head">
-              <span class="row-name">网格颜色</span>
+              <span class="row-name">{{ t('fxFloor.gridColor') }}</span>
               <code class="row-field">uColor</code>
             </div>
             <el-color-picker v-model="gridColor" size="small" :predefine="presets" />
           </div>
           <div class="row row-color">
             <div class="row-head">
-              <span class="row-name">光带颜色</span>
+              <span class="row-name">{{ t('fxFloor.bandColor') }}</span>
               <code class="row-field">uAccent</code>
             </div>
             <el-color-picker v-model="accentColor" size="small" :predefine="presets" />
@@ -106,30 +100,30 @@
         <div class="param-block">
           <div class="block-title static">
             <button type="button" class="block-toggle" :class="{ open: bloomOpen }" @click="bloomOpen = !bloomOpen">
-              <span>后期 · 辉光通道</span>
+              <span>{{ t('fxFloor.bloomTitle') }}</span>
               <el-icon><ArrowUpBold /></el-icon>
             </button>
             <el-switch v-model="bloomOn" size="small" />
           </div>
           <div v-show="bloomOpen" class="block-body">
-          <p class="block-hint">关掉就等于把 <code>UnrealBloomPass.enabled</code> 置 false，场景直接走 SMAA + 暗角，不再叠辉光。</p>
+          <p class="block-hint" v-html="t('fxFloor.bloomHint')"></p>
           <div class="row" :class="{ dim: !bloomOn }">
             <div class="row-head">
-              <span class="row-name">强度 <i>{{ bloomStrength.toFixed(2) }}</i></span>
+              <span class="row-name">{{ t('fxFloor.strength') }} <i>{{ bloomStrength.toFixed(2) }}</i></span>
               <code class="row-field">bloom.strength</code>
             </div>
             <el-slider v-model="bloomStrength" :min="0" :max="2" :step="0.02" size="small" :disabled="!bloomOn" />
           </div>
           <div class="row" :class="{ dim: !bloomOn }">
             <div class="row-head">
-              <span class="row-name">半径 <i>{{ bloomRadius.toFixed(2) }}</i></span>
+              <span class="row-name">{{ t('fxFloor.radius') }} <i>{{ bloomRadius.toFixed(2) }}</i></span>
               <code class="row-field">bloom.radius</code>
             </div>
             <el-slider v-model="bloomRadius" :min="0" :max="1" :step="0.02" size="small" :disabled="!bloomOn" />
           </div>
           <div class="row" :class="{ dim: !bloomOn }">
             <div class="row-head">
-              <span class="row-name">阈值 <i>{{ bloomThreshold.toFixed(2) }}</i></span>
+              <span class="row-name">{{ t('fxFloor.threshold') }} <i>{{ bloomThreshold.toFixed(2) }}</i></span>
               <code class="row-field">bloom.threshold</code>
             </div>
             <el-slider v-model="bloomThreshold" :min="0" :max="1" :step="0.02" size="small" :disabled="!bloomOn" />
@@ -141,8 +135,8 @@
       <!-- 着色器代码 -->
       <div v-show="tab === 'glsl'" class="tab-body code-wrap">
         <div class="code-head">
-          <span>完整 JS 代码，复制到项目即可运行；数值随上面的滑杆同步</span>
-          <button type="button" class="copy-btn" @click="copyText(codeText)">{{ copied === 'code' ? '已复制' : '复制' }}</button>
+          <span>{{ t('fxFloor.codeHint') }}</span>
+          <button type="button" class="copy-btn" @click="copyText(codeText)">{{ copied === 'code' ? t('common.copied') : t('common.copy') }}</button>
         </div>
         <pre class="code-text">{{ codeText }}</pre>
       </div>
@@ -150,8 +144,8 @@
       <!-- AI 提示词 -->
       <div v-show="tab === 'prompt'" class="tab-body code-wrap">
         <div class="code-head">
-          <span>只描述这段 shader 怎么写，可直接喂给 AI 复用</span>
-          <button type="button" class="copy-btn" @click="copyText(promptText)">{{ copied === 'prompt' ? '已复制' : '复制' }}</button>
+          <span>{{ t('fxFloor.promptHint') }}</span>
+          <button type="button" class="copy-btn" @click="copyText(promptText)">{{ copied === 'prompt' ? t('common.copied') : t('common.copy') }}</button>
         </div>
         <pre class="code-text">{{ promptText }}</pre>
       </div>
@@ -179,18 +173,28 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import * as THREE from 'three'
 import SceneView from '@/components/SceneView/index.js'
 import { floorFragment, floorVertex, MODES } from './shaders'
 import { fxFloorPrompt } from './prompt'
 
+const { t } = useI18n()
 const container = ref(null)
-const modes = MODES
-const tabs = [
-  { id: 'param', title: '参数' },
-  { id: 'glsl', title: '着色器代码' },
-  { id: 'prompt', title: 'AI 提示词' },
-]
+// 模式名 / 说明都从语言包取，切语言时按钮和底部解释一起变
+const modes = computed(() =>
+  MODES.map((m) => ({
+    ...m,
+    title: t(`fxFloor.modes.${m.key}.title`),
+    en: t(`fxFloor.modes.${m.key}.en`),
+    tip: t(`fxFloor.modes.${m.key}.tip`),
+  })),
+)
+const tabs = computed(() => [
+  { id: 'param', title: t('fxFloor.tabs.param') },
+  { id: 'glsl', title: t('fxFloor.tabs.glsl') },
+  { id: 'prompt', title: t('fxFloor.tabs.prompt') },
+])
 const presets = ['#2fb8ff', '#7dffd8', '#9fe8ff', '#b58cff', '#ffd27d']
 
 const tab = ref('param')
@@ -217,7 +221,7 @@ const bloomStrength = ref(0.62)
 const bloomRadius = ref(0.55)
 const bloomThreshold = ref(0.32)
 
-const currentMode = computed(() => modes.find((m) => m.id === mode.value) || modes[0])
+const currentMode = computed(() => modes.value.find((m) => m.id === mode.value) || modes.value[0])
 
 let sceneView = null
 let floorMat = null
@@ -949,6 +953,7 @@ onUnmounted(() => {
   }
 }
 </style>
+
 
 
 

@@ -6,11 +6,11 @@
       v-show="!showLoading"
       class="day-night-btn"
       :class="{ 'is-night': isNight }"
-      :title="isNight ? '切回白天' : '切到黑夜'"
+      :title="isNight ? $t('acsThree.toDay') : $t('acsThree.toNight')"
       @click="toggleDayNight"
     >
       <span class="dn-icon">{{ isNight ? '☾' : '☀' }}</span>
-      <span class="dn-text">{{ isNight ? '夜间模式' : '白天模式' }}</span>
+      <span class="dn-text">{{ isNight ? $t('acsThree.nightMode') : $t('acsThree.dayMode') }}</span>
       <i class="dn-track"><i class="dn-knob" /></i>
     </button>
     <!-- 添加视角切换按钮 -->
@@ -21,12 +21,12 @@
         v-show="userInfo.trackDetailList && userInfo.trackDetailList.length > 0"
         :type="isRunPath ? 'primary' : ''"
         class="tech-btn"
-        @click="runTrajectory"><span class="tech-btn-text">{{!isRunPath ? '轨迹演示':'取消演示'}}</span></el-button>
+        @click="runTrajectory"><span class="tech-btn-text">{{!isRunPath ? $t('acsThree.playTrack') : $t('acsThree.stopTrack')}}</span></el-button>
         <el-button
           v-show="userInfo.trackDetailList && userInfo.trackDetailList.length > 0 && isRunPath"
           :type="isRoaming ? 'primary' : ''"
           class="tech-btn"
-          @click="onFollowing"><span class="tech-btn-text">{{!isRoaming ? '开启漫游':'关闭漫游'}}</span></el-button>
+          @click="onFollowing"><span class="tech-btn-text">{{!isRoaming ? $t('acsThree.startRoam') : $t('acsThree.stopRoam')}}</span></el-button>
       </div>
       <div class="view-button1">
         <div
@@ -40,7 +40,7 @@
           <div class="view-orb">
             <span class="view-orb-ring"></span>
             <span class="view-orb-core"></span>
-            <span class="view-orb-name">{{ item.name }}</span>
+            <span class="view-orb-name">{{ item.key === 'defualt' ? $t('acsThree.overview') : $t('acsThree.room', { room: item.key }) }}</span>
           </div>
         </div>
       </div>
@@ -49,9 +49,9 @@
     <SceneLoading
       :visible="showLoading"
       :progress="progress"
-      title="门禁三维数字孪生"
+      :title="$t('acsThree.loadingTitle')"
       brand="ACS · DIGITAL TWIN"
-      status="正在加载门禁场景资源"
+      status="$t('acsThree.loadingStatus')"
       theme="dark"
     />
   </div>
@@ -623,7 +623,7 @@
       createPointGeo() {
         for(let key in this.personObject) {
           let { doorDeviceP, offset } = this.personObject[key]
-          this.createText(this.doorDeviceGroup, 'point-text', `${key}室 RFID设备`, doorDeviceP, '2d', offset)
+          this.createText(this.doorDeviceGroup, 'point-text', this.$t('acsThree.rfid', { room: key }), doorDeviceP, '2d', offset)
         }
         scene.add(this.doorDeviceGroup)
       },
@@ -1464,7 +1464,7 @@
         if (this.htmlTextureEnabled) {
           for (let key in this.personObject) {
             const { doorDeviceP } = this.personObject[key];
-            const text = `${key}室 RFID设备`;
+            const text = this.$t('acsThree.rfid', { room: key });
             const sprite = this.createTextSprite(text);
             sprite.position.copy(doorDeviceP);
             // 将精灵添加到门设备组

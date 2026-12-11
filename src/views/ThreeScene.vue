@@ -7,23 +7,25 @@
       :visible="loading"
       :progress="loadProgress"
       brand="THREE SCENE"
-      title="场景资源载入"
-      status="正在加载模型与贴图 · 场景预编译中"
+      :title="t('threeScene.loadingTitle')"
+      :status="t('threeScene.loadingStatus')"
       accent="#39d8ff"
       accent2="#7ce8c8"
     />
     <div :class="{'show': maskShow}" class="container-mask"></div>
     <button v-if="isIntoTargetScene && !isIntoLoading" class="back-btn" @click="switchBack">
-      返回
+      {{ t('common.back') }}
     </button>
   </div>
 </template>
 
 <script setup>
 import { ref, watch, computed, onMounted, onUnmounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import SceneView from '@/components/SceneView/index.js';
 import SceneLoading from '@/components/SceneLoading/index.vue'
 import { Water } from 'three/examples/jsm/objects/Water.js';
+const { t } = useI18n()
 const container = ref(null)
 const loadProgress = ref(0)
 let sceneView = null, THREE = null;

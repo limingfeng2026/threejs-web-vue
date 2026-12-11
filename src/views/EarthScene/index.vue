@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import * as THREE from 'three'
 import TWEEN from '@tweenjs/tween.js'
 import SceneView from '@/components/SceneView/index.js'
@@ -22,6 +23,8 @@ import {
   landSolidVertexShader,
   landSolidFrag,
 } from './shaders.js'
+
+const { t } = useI18n()
 
 const container = ref(null)
 
@@ -1029,22 +1032,22 @@ onUnmounted(() => {
           class="fp-tab"
           :class="{ active: panelMode === 'in' }"
           @click="switchPanelMode('in')"
-        >进站</button>
+        >{{ t('earthScene.tabIn') }}</button>
         <button
           class="fp-tab"
           :class="{ active: panelMode === 'out' }"
           @click="switchPanelMode('out')"
-        >出站</button>
+        >{{ t('earthScene.tabOut') }}</button>
       </div>
 
       <table class="fp-table">
         <thead>
           <tr>
-            <th>航班号</th>
-            <th>出发站</th>
-            <th>目的站</th>
-            <th>起飞</th>
-            <th>抵达</th>
+            <th>{{ t('earthScene.colNo') }}</th>
+            <th>{{ t('earthScene.colFrom') }}</th>
+            <th>{{ t('earthScene.colTo') }}</th>
+            <th>{{ t('earthScene.colDepart') }}</th>
+            <th>{{ t('earthScene.colArrive') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -1056,7 +1059,7 @@ onUnmounted(() => {
             <td>{{ f.arrive }}</td>
           </tr>
           <tr v-if="panelFlights.length === 0">
-            <td colspan="5" class="fp-empty">暂无航班</td>
+            <td colspan="5" class="fp-empty">{{ t('earthScene.empty') }}</td>
           </tr>
         </tbody>
       </table>
@@ -1064,12 +1067,12 @@ onUnmounted(() => {
 
     <div class="theme-panel">
       <button
-        v-for="(t, i) in THEMES"
-        :key="t.key"
+        v-for="(theme, i) in THEMES"
+        :key="theme.key"
         class="theme-dot"
         :class="{ active: i === themeIndex }"
-        :style="{ backgroundColor: '#' + t.primary.toString(16).padStart(6, '0') }"
-        :title="t.name"
+        :style="{ backgroundColor: '#' + theme.primary.toString(16).padStart(6, '0') }"
+        :title="t(`earthScene.themes.${theme.key}`)"
         @click="switchTheme(i)"
       ></button>
     </div>

@@ -1,13 +1,12 @@
 import { createApp } from 'vue'
 import ElementPlus from 'element-plus'
-// Element Plus 组件语言包：日期选择、分页、空态、上传提示等全部走中文
-import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import { DefaultLoadingManager } from 'three'
 import App from './App.vue'
 import router from './router'
+import { i18n } from './i18n'
 import { fixUrl } from './utils/basePath'
 import './styles/index.scss'
 
@@ -28,6 +27,9 @@ for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
 }
 
 app.use(router)
-app.use(ElementPlus, { locale: zhCn })
+app.use(i18n)
+// Element Plus 的语言包交给 App 里的 el-config-provider 随语言切换
+app.use(ElementPlus)
+document.documentElement.lang = i18n.global.locale.value
 
 app.mount('#app')

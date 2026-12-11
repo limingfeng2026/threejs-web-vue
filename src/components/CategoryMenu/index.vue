@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useResponsive } from '@/composables/useResponsive'
 import { useSidebar } from '@/composables/useSidebar'
 import { getProjectCategory, projectCategories, projectList } from '@/config/projects'
@@ -8,13 +9,17 @@ import { activeCategory, requestCategoryScroll } from '@/composables/useProjectV
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const { isMobile } = useResponsive()
 const { isCollapse } = useSidebar()
 
-// 每个分类挂多少个项目，菜单里顺手标出来
+// 分类名走 i18n，切语言时跟着重算；数量顺手标出来
 const cats = computed(() =>
   projectCategories.map((c) => ({
-    ...c,
+    id: c.id,
+    icon: c.icon,
+    title: t(`categories.${c.id}.title`),
+    en: t(`categories.${c.id}.en`),
     count: projectList.filter((p) => getProjectCategory(p) === c.id).length,
   })),
 )
@@ -56,7 +61,7 @@ const onPick = (id) => {
       </el-tooltip>
     </nav>
 
-    <p v-if="!isCollapse" class="cat-tip">共 {{ projectList.length }} 个场景，持续增加中</p>
+    <p v-if="!isCollapse" class="cat-tip">{{ t('categoryMenu.tip', { count: projectList.length }) }}</p>
   </aside>
 </template>
 

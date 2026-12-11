@@ -1,8 +1,11 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import SceneView from '@/components/SceneView/index.js'
 import SceneLoading from '@/components/SceneLoading/index.vue'
 import TWEEN from '@tweenjs/tween.js'
+
+const { t, locale } = useI18n()
 
 const container = ref(null)
 const loading = ref(true)
@@ -29,18 +32,18 @@ let bodyZMax = 2.256
 
 // 常用车漆色板：点击实时切换车身（颜色与自发光同步）
 const carColors = [
-  { name: '熔岩红', hex: '#c01824' },
-  { name: '珍珠白', hex: '#f2f2f2' },
-  { name: '曜石黑', hex: '#1a1a1a' },
-  { name: '金属银', hex: '#b8bcc2' },
-  { name: '深空灰', hex: '#5a5f66' },
-  { name: '冰川蓝', hex: '#2f6fb0' },
-  { name: '宝石蓝', hex: '#1b3a6b' },
-  { name: '翡翠绿', hex: '#2e7d5b' },
-  { name: '柠檬黄', hex: '#e8c531' },
-  { name: '活力橙', hex: '#e8742a' },
-  { name: '钛金', hex: '#c9a86a' },
-  { name: '霓虹青', hex: '#00ffff' },
+  { key: 'lavaRed', hex: '#c01824' },
+  { key: 'pearlWhite', hex: '#f2f2f2' },
+  { key: 'obsidian', hex: '#1a1a1a' },
+  { key: 'silver', hex: '#b8bcc2' },
+  { key: 'spaceGray', hex: '#5a5f66' },
+  { key: 'glacierBlue', hex: '#2f6fb0' },
+  { key: 'sapphire', hex: '#1b3a6b' },
+  { key: 'emerald', hex: '#2e7d5b' },
+  { key: 'lemon', hex: '#e8c531' },
+  { key: 'orange', hex: '#e8742a' },
+  { key: 'titanium', hex: '#c9a86a' },
+  { key: 'neonCyan', hex: '#00ffff' },
 ]
 const currentColor = ref(carColors[carColors.length - 1].hex)
 
@@ -81,8 +84,8 @@ const applyCarColor = (hex) => {
 
 // 常用展厅背景色：选背景时，背景、雾、地板一起联动
 const bgColors = [
-  { name: '冷蓝', hex: '#0a1420' },
-  { name: '深灰', hex: '#33373d' }
+  { key: 'coolBlue', hex: '#0a1420' },
+  { key: 'deepGray', hex: '#33373d' }
 ]
 const currentBgColor = ref('#0a1420')
 
@@ -112,11 +115,18 @@ const applyBgColor = (hex) => {
   })
 }
 
+// 按钮文案由 DOM 直写，切语言时得手动再刷一遍
+const syncDriveText = () => {
+  if (driveBtn) driveBtn.textContent = t(running.value ? 'carScene.driveStop' : 'carScene.driveStart')
+}
+
 // 点击按钮：切换行驶状态，文案联动
 const toggleDrive = () => {
   running.value = !running.value
-  if (driveBtn) driveBtn.textContent = running.value ? '停止汽车' : '启动汽车'
+  syncDriveText()
 }
+// 语言切换后按钮文案重新跟一遍
+watch(locale, syncDriveText)
 
 const CAR_URL = '/3d/glb/car/car.glb'
 const shadowUrl = '/3d/glb/car/ferrari_ao.png'
@@ -343,7 +353,7 @@ onMounted(() => {
   driveBtn = document.createElement('button')
   driveBtn.type = 'button'
   driveBtn.className = 'car-label'
-  driveBtn.textContent = '启动汽车'
+  driveBtn.textContent = t('carScene.driveStart')
   driveBtn.style.pointerEvents = 'auto'
   driveBtn.addEventListener('click', toggleDrive)
   const label = sceneView.createText({
@@ -391,15 +401,15 @@ onUnmounted(() => {
       :visible="loading"
       :progress="progress"
       brand="CAR STAGE"
-      title="整车模型载入"
-      status="正在加载模型资源 · 车漆材质与光照校准中"
+      :title="t('carScene.loadingTitle')"
+      :status="t('carScene.loadingStatus')"
       accent="#57c8ff"
       accent2="#8ef2c8"
     />
     <!-- 底部：车身色板 -->
     <div v-if="!loading" class="color-panel">
       <div class="color-group">
-        <span class="group-label">车身</span>
+        <span class="group-label">{{ t('carScene.body') }}</span>
         <div class="swatches">
           <button
             v-for="c in carColors"
@@ -407,7 +417,7 @@ onUnmounted(() => {
             class="swatch"
             :class="{ active: currentColor === c.hex }"
             :style="{ backgroundColor: c.hex }"
-            :title="c.name"
+            :title="t(`carScene.colors.${c.key}`)"
             @click="applyCarColor(c.hex)"
           />
         </div>
@@ -415,7 +425,7 @@ onUnmounted(() => {
     </div>
     <!-- 右上角：背景色板（背景 / 雾 / 地板联动） -->
     <div v-if="!loading" class="bg-panel">
-      <span class="group-label">背景</span>
+      <span class="group-label">{{ t('carScene.background') }}</span>
       <div class="swatches">
         <button
           v-for="c in bgColors"
@@ -423,7 +433,7 @@ onUnmounted(() => {
           class="swatch"
           :class="{ active: currentBgColor === c.hex }"
           :style="{ backgroundColor: c.hex }"
-          :title="c.name"
+          :title="t(`carScene.bgColors.${c.key}`)"
           @click="applyBgColor(c.hex)"
         />
       </div>

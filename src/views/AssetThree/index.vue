@@ -35,9 +35,9 @@
 
     <!-- 返回外景：只在内部场景显示 -->
     <transition name="back-fade">
-      <button v-if="viewMode === 'inside'" type="button" class="back-btn" title="返回" @click="leaveInnerScene">
+      <button v-if="viewMode === 'inside'" type="button" class="back-btn" :title="$t('common.back')" @click="leaveInnerScene">
         <i class="back-arrow"></i>
-        <span>返回</span>
+        <span>{{ $t('common.back') }}</span>
       </button>
     </transition>
 
@@ -47,7 +47,7 @@
         type="button"
         class="fs-btn"
         :class="{ 'is-active': isFullscreen }"
-        :title="isFullscreen ? '退出全屏' : '全屏'"
+        :title="isFullscreen ? $t('assetThree.exitFullscreen') : $t('assetThree.fullscreen')"
         @click="toggleFullscreen"
       >
         <i class="fs-corner tl"></i>
@@ -61,15 +61,15 @@
 
     <!-- 路径绘制工具：pathToolVisible 控制面板，pathLineVisible 控制路径线显示  && viewMode === 'inside' -->
     <div class="path-tool-wrapper" v-show="showPathTool">
-      <el-button size="small" :type="pathToolVisible ? 'primary' : ''" @click="togglePathTool">路径工具</el-button>
+      <el-button size="small" :type="pathToolVisible ? 'primary' : ''" @click="togglePathTool">{{ $t('assetThree.pathTool') }}</el-button>
       <div v-if="pathToolVisible" class="path-tool-panel">
-        <div class="path-tool-tip">左键点击拾取点位，拖拽是旋转视角</div>
-        <div class="path-tool-count">已拾取 <b>{{ pathPointCount }}</b> 个点</div>
+        <div class="path-tool-tip">{{ $t('assetThree.pathTip') }}</div>
+        <div class="path-tool-count"><i18n-t keypath="assetThree.pathCount" tag="span" scope="global"><template #n><b>{{ pathPointCount }}</b></template></i18n-t></div>
         <div class="path-tool-actions">
-          <el-button size="small" :disabled="!pathPointCount" @click="pathToolUndo">撤销</el-button>
-          <el-button size="small" :disabled="!pathPointCount" @click="pathToolClear">清空</el-button>
-          <el-button size="small" @click="togglePathLine">{{ pathLineVisible ? '隐藏线' : '显示线' }}</el-button>
-          <el-button size="small" type="primary" @click="pathToolExport">导出JSON</el-button>
+          <el-button size="small" :disabled="!pathPointCount" @click="pathToolUndo">{{ $t('assetThree.undo') }}</el-button>
+          <el-button size="small" :disabled="!pathPointCount" @click="pathToolClear">{{ $t('assetThree.clear') }}</el-button>
+          <el-button size="small" @click="togglePathLine">{{ pathLineVisible ? $t('assetThree.hideLine') : $t('assetThree.showLine') }}</el-button>
+          <el-button size="small" type="primary" @click="pathToolExport">{{ $t('assetThree.exportJson') }}</el-button>
         </div>
       </div>
     </div>
@@ -83,8 +83,8 @@
     <loading-overlay
       :visible="showLoading"
       :progress="progress"
-      title="资产管理"
-      text="正在加载模型"
+      :title="$t('assetThree.loadingTitle')"
+      :text="$t('assetThree.loadingText')"
     />
   </div>
 </template>
@@ -897,7 +897,7 @@ export default {
       this.showLoading = false
       if (error) {
         console.error('[assetThree] 加载失败', error)
-        ElMessage.error(error.message || '场景加载失败')
+        ElMessage.error(error.message || this.$t('assetThree.loadFail'))
       }
     },
     // 算出刚好装下整个模型的相机位姿（进入内部时用它落位，不直接飞）
@@ -1215,8 +1215,8 @@ export default {
     pathToolExport() {
       if (!this.pathTool) return []
       const path = this.pathTool.printJSON()
-      if (!path.length) ElMessage.warning('还没有拾取任何点位')
-      else ElMessage.success(`已导出 ${path.length} 个点，JSON 已打印到控制台`)
+      if (!path.length) ElMessage.warning(this.$t('assetThree.pathEmpty'))
+      else ElMessage.success(this.$t('assetThree.pathExported', { n: path.length }))
       return path
     },
     // 全屏切换

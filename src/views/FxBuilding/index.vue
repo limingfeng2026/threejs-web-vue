@@ -7,23 +7,17 @@
       <div class="doc-head">
         <div class="doc-head-text">
           <div class="doc-eyebrow">SHADER &amp; PARTICLES / 02</div>
-          <h1 class="doc-title">楼体渐变 · 波前揭楼</h1>
+          <h1 class="doc-title">{{ t('fxBuilding.title') }}</h1>
         </div>
-        <button type="button" class="doc-toggle" :title="docOpen ? '收起说明' : '展开说明'" @click="docOpen = !docOpen">
+        <button type="button" class="doc-toggle" :title="docOpen ? t('common.collapse') : t('common.expand')" @click="docOpen = !docOpen">
           <el-icon><ArrowUpBold v-if="docOpen" /><ArrowDownBold v-else /></el-icon>
         </button>
       </div>
 
       <div v-show="docOpen" class="doc-body">
-        <p class="doc-sub">
-          一整片楼群合并成一个 mesh，只挂一个 ShaderMaterial。进场先做一次"从无到有"的揭楼，
-          播完接上常驻的扫光与上升流光，不再循环倒放。
-        </p>
+        <p class="doc-sub" v-html="t('fxBuilding.docSub')"></p>
         <ul class="doc-points">
-          <li><b>自身高度归一化</b>：顶点着色器用 <code>aBuildH</code> 把 <code>position.y</code> 压到 0~1，矮楼高楼渐变比例一致。</li>
-          <li><b>一次性揭示</b>：<code>uReveal</code> 只从 0 走到 1，半径外 alpha 归零；到 1 后置 <code>uWaveOn = 0</code>，停在全显状态。</li>
-          <li><b>扫光 + 上升</b>：扫光是世界 XZ 半径上的亮带，用世界法线只点亮迎光面团；上升是每栋楼自身高度上的高斯光带。</li>
-          <li><b>单 draw call</b>：楼体几何在 CPU 侧合并，每栋楼只多写几个 attribute，几千栋也不掉帧。</li>
+          <li v-for="i in 4" :key="i" v-html="t(`fxBuilding.docPoint${i}`)"></li>
         </ul>
       </div>
     </section>
@@ -32,13 +26,13 @@
     <section class="fb-debug">
       <div class="tab-row">
         <button
-          v-for="t in tabs"
-          :key="t.id"
+          v-for="tabItem in tabs"
+          :key="tabItem.id"
           type="button"
           class="tab-btn"
-          :class="{ active: tab === t.id }"
-          @click="tab = t.id"
-        >{{ t.title }}</button>
+          :class="{ active: tab === tabItem.id }"
+          @click="tab = tabItem.id"
+        >{{ tabItem.title }}</button>
       </div>
 
       <!-- 参数 -->
@@ -46,41 +40,41 @@
         <!-- 渐变与形体 -->
         <div class="param-block">
           <button type="button" class="block-title" :class="{ open: uniOpen }" @click="uniOpen = !uniOpen">
-            <span>渐变与形体</span>
+            <span>{{ t('fxBuilding.gradTitle') }}</span>
             <el-icon><ArrowUpBold /></el-icon>
           </button>
           <div v-show="uniOpen" class="block-body">
             <div class="row">
               <div class="row-head">
-                <span class="row-name">渐变曲线 <i>{{ gradPow.toFixed(2) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.gradPow') }} <i>{{ gradPow.toFixed(2) }}</i></span>
                 <code class="row-field">uGradPow</code>
               </div>
               <el-slider v-model="gradPow" :min="0.6" :max="3" :step="0.05" size="small" />
             </div>
             <div class="row">
               <div class="row-head">
-                <span class="row-name">楼顶亮边 <i>{{ topEdge.toFixed(2) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.topEdge') }} <i>{{ topEdge.toFixed(2) }}</i></span>
                 <code class="row-field">uTopEdge</code>
               </div>
               <el-slider v-model="topEdge" :min="0" :max="1" :step="0.02" size="small" />
             </div>
             <div class="row">
               <div class="row-head">
-                <span class="row-name">楼高倍率 <i>{{ heightScale.toFixed(2) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.heightScale') }} <i>{{ heightScale.toFixed(2) }}</i></span>
                 <code class="row-field">mesh.scale.y</code>
               </div>
               <el-slider v-model="heightScale" :min="0.5" :max="1.6" :step="0.05" size="small" />
             </div>
             <div class="row row-color">
               <div class="row-head">
-                <span class="row-name">楼底颜色</span>
+                <span class="row-name">{{ t('fxBuilding.bottomColor') }}</span>
                 <code class="row-field">uBottom</code>
               </div>
               <el-color-picker v-model="bottomColor" size="small" :predefine="presets" />
             </div>
             <div class="row row-color">
               <div class="row-head">
-                <span class="row-name">楼顶颜色</span>
+                <span class="row-name">{{ t('fxBuilding.topColor') }}</span>
                 <code class="row-field">uTop</code>
               </div>
               <el-color-picker v-model="topColor" size="small" :predefine="presets" />
@@ -92,37 +86,37 @@
         <div class="param-block">
           <div class="block-title static">
             <button type="button" class="block-toggle" :class="{ open: waveOpen }" @click="waveOpen = !waveOpen">
-              <span>波前揭示（只播一次）</span>
+              <span>{{ t('fxBuilding.waveTitle') }}</span>
               <el-icon><ArrowUpBold /></el-icon>
             </button>
-            <button type="button" class="mini-btn" @click="replayReveal">重播</button>
+            <button type="button" class="mini-btn" @click="replayReveal">{{ t('fxBuilding.replay') }}</button>
           </div>
           <div v-show="waveOpen" class="block-body">
-            <p class="block-hint">进场自动播一次；点「重播」再看一遍。播完不会自己再来。</p>
+            <p class="block-hint">{{ t('fxBuilding.waveHint') }}</p>
             <div class="row">
               <div class="row-head">
-                <span class="row-name">揭示时长 <i>{{ revealDur.toFixed(1) }}s</i></span>
+                <span class="row-name">{{ t('fxBuilding.revealDur') }} <i>{{ revealDur.toFixed(1) }}s</i></span>
                 <code class="row-field">uReveal</code>
               </div>
               <el-slider v-model="revealDur" :min="1" :max="6" :step="0.1" size="small" />
             </div>
             <div class="row">
               <div class="row-head">
-                <span class="row-name">波前柔边 <i>{{ band.toFixed(0) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.waveBand') }} <i>{{ band.toFixed(0) }}</i></span>
                 <code class="row-field">uWaveB</code>
               </div>
               <el-slider v-model="band" :min="2" :max="30" :step="1" size="small" />
             </div>
             <div class="row">
               <div class="row-head">
-                <span class="row-name">波前光环 <i>{{ glow.toFixed(2) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.waveGlow') }} <i>{{ glow.toFixed(2) }}</i></span>
                 <code class="row-field">uWaveGlow</code>
               </div>
               <el-slider v-model="glow" :min="0" :max="2" :step="0.05" size="small" />
             </div>
             <div class="row row-color">
               <div class="row-head">
-                <span class="row-name">波前光色</span>
+                <span class="row-name">{{ t('fxBuilding.waveColor') }}</span>
                 <code class="row-field">uWaveColor</code>
               </div>
               <el-color-picker v-model="waveColor" size="small" :predefine="presets" />
@@ -134,7 +128,7 @@
         <div class="param-block">
           <div class="block-title static">
             <button type="button" class="block-toggle" :class="{ open: sweepOpen }" @click="sweepOpen = !sweepOpen">
-              <span>扫光 + 上升流光</span>
+              <span>{{ t('fxBuilding.sweepTitle') }}</span>
               <el-icon><ArrowUpBold /></el-icon>
             </button>
             <el-switch v-model="motionOn" size="small" />
@@ -142,56 +136,56 @@
           <div v-show="sweepOpen" class="block-body">
             <div class="row" :class="{ dim: !motionOn }">
               <div class="row-head">
-                <span class="row-name">扫光速度 <i>{{ sweepSpeed.toFixed(2) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.sweepSpeed') }} <i>{{ sweepSpeed.toFixed(2) }}</i></span>
                 <code class="row-field">tick · sweep</code>
               </div>
               <el-slider v-model="sweepSpeed" :min="0.02" :max="0.4" :step="0.01" size="small" :disabled="!motionOn" />
             </div>
             <div class="row" :class="{ dim: !motionOn }">
               <div class="row-head">
-                <span class="row-name">扫光宽度 <i>{{ sweepW.toFixed(0) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.sweepWidth') }} <i>{{ sweepW.toFixed(0) }}</i></span>
                 <code class="row-field">uSweepW</code>
               </div>
               <el-slider v-model="sweepW" :min="2" :max="30" :step="1" size="small" :disabled="!motionOn" />
             </div>
             <div class="row" :class="{ dim: !motionOn }">
               <div class="row-head">
-                <span class="row-name">扫光强度 <i>{{ sweepInt.toFixed(2) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.sweepIntensity') }} <i>{{ sweepInt.toFixed(2) }}</i></span>
                 <code class="row-field">uSweepInt</code>
               </div>
               <el-slider v-model="sweepInt" :min="0" :max="2" :step="0.05" size="small" :disabled="!motionOn" />
             </div>
             <div class="row row-color" :class="{ dim: !motionOn }">
               <div class="row-head">
-                <span class="row-name">扫光颜色</span>
+                <span class="row-name">{{ t('fxBuilding.sweepColor') }}</span>
                 <code class="row-field">uSweepColor</code>
               </div>
               <el-color-picker v-model="sweepColor" size="small" :predefine="presets" />
             </div>
             <div class="row" :class="{ dim: !motionOn }">
               <div class="row-head">
-                <span class="row-name">上升速度 <i>{{ riseSpeed.toFixed(2) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.riseSpeed') }} <i>{{ riseSpeed.toFixed(2) }}</i></span>
                 <code class="row-field">tick · rise</code>
               </div>
               <el-slider v-model="riseSpeed" :min="0.05" :max="1" :step="0.01" size="small" :disabled="!motionOn" />
             </div>
             <div class="row" :class="{ dim: !motionOn }">
               <div class="row-head">
-                <span class="row-name">光带宽度 <i>{{ riseWidth.toFixed(0) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.riseWidth') }} <i>{{ riseWidth.toFixed(0) }}</i></span>
                 <code class="row-field">uRiseWidth</code>
               </div>
               <el-slider v-model="riseWidth" :min="5" :max="40" :step="1" size="small" :disabled="!motionOn" />
             </div>
             <div class="row" :class="{ dim: !motionOn }">
               <div class="row-head">
-                <span class="row-name">流光强度 <i>{{ riseInt.toFixed(2) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.riseIntensity') }} <i>{{ riseInt.toFixed(2) }}</i></span>
                 <code class="row-field">uRiseInt</code>
               </div>
               <el-slider v-model="riseInt" :min="0" :max="2" :step="0.05" size="small" :disabled="!motionOn" />
             </div>
             <div class="row row-color" :class="{ dim: !motionOn }">
               <div class="row-head">
-                <span class="row-name">流光颜色</span>
+                <span class="row-name">{{ t('fxBuilding.riseColor') }}</span>
                 <code class="row-field">uRiseColor</code>
               </div>
               <el-color-picker v-model="riseColor" size="small" :predefine="presets" />
@@ -203,30 +197,30 @@
         <div class="param-block">
           <div class="block-title static">
             <button type="button" class="block-toggle" :class="{ open: bloomOpen }" @click="bloomOpen = !bloomOpen">
-              <span>后期 · 辉光通道</span>
+              <span>{{ t('fxBuilding.bloomTitle') }}</span>
               <el-icon><ArrowUpBold /></el-icon>
             </button>
             <el-switch v-model="bloomOn" size="small" />
           </div>
           <div v-show="bloomOpen" class="block-body">
-            <p class="block-hint">关掉就是 <code>UnrealBloomPass.enabled = false</code>，波前与流光的亮边会明显变硬。</p>
+            <p class="block-hint" v-html="t('fxBuilding.bloomHint')"></p>
             <div class="row" :class="{ dim: !bloomOn }">
               <div class="row-head">
-                <span class="row-name">强度 <i>{{ bloomStrength.toFixed(2) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.strength') }} <i>{{ bloomStrength.toFixed(2) }}</i></span>
                 <code class="row-field">bloom.strength</code>
               </div>
               <el-slider v-model="bloomStrength" :min="0" :max="2" :step="0.02" size="small" :disabled="!bloomOn" />
             </div>
             <div class="row" :class="{ dim: !bloomOn }">
               <div class="row-head">
-                <span class="row-name">半径 <i>{{ bloomRadius.toFixed(2) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.radius') }} <i>{{ bloomRadius.toFixed(2) }}</i></span>
                 <code class="row-field">bloom.radius</code>
               </div>
               <el-slider v-model="bloomRadius" :min="0" :max="1" :step="0.02" size="small" :disabled="!bloomOn" />
             </div>
             <div class="row" :class="{ dim: !bloomOn }">
               <div class="row-head">
-                <span class="row-name">阈值 <i>{{ bloomThreshold.toFixed(2) }}</i></span>
+                <span class="row-name">{{ t('fxBuilding.threshold') }} <i>{{ bloomThreshold.toFixed(2) }}</i></span>
                 <code class="row-field">bloom.threshold</code>
               </div>
               <el-slider v-model="bloomThreshold" :min="0" :max="1" :step="0.02" size="small" :disabled="!bloomOn" />
@@ -238,8 +232,8 @@
       <!-- 着色器代码 -->
       <div v-show="tab === 'glsl'" class="tab-body code-wrap">
         <div class="code-head">
-          <span>完整 JS 代码，复制到项目即可运行；数值随上面的滑杆同步</span>
-          <button type="button" class="copy-btn" @click="copyText(codeText)">{{ copied === 'code' ? '已复制' : '复制' }}</button>
+          <span>{{ t('fxBuilding.codeHint') }}</span>
+          <button type="button" class="copy-btn" @click="copyText(codeText)">{{ copied === 'code' ? t('common.copied') : t('common.copy') }}</button>
         </div>
         <pre class="code-text">{{ codeText }}</pre>
       </div>
@@ -247,8 +241,8 @@
       <!-- AI 提示词 -->
       <div v-show="tab === 'prompt'" class="tab-body code-wrap">
         <div class="code-head">
-          <span>只描述这段 shader 怎么写，可直接喂给 AI 复用</span>
-          <button type="button" class="copy-btn" @click="copyText(promptText)">{{ copied === 'prompt' ? '已复制' : '复制' }}</button>
+          <span>{{ t('fxBuilding.promptHint') }}</span>
+          <button type="button" class="copy-btn" @click="copyText(promptText)">{{ copied === 'prompt' ? t('common.copied') : t('common.copy') }}</button>
         </div>
         <pre class="code-text">{{ promptText }}</pre>
       </div>
@@ -258,17 +252,19 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import * as THREE from 'three'
 import SceneView from '@/components/SceneView/index.js'
 import { buildingFragment, buildingVertex } from './shaders'
 import { fxBuildingPrompt } from './prompt'
 
+const { t } = useI18n()
 const container = ref(null)
-const tabs = [
-  { id: 'param', title: '参数' },
-  { id: 'glsl', title: '着色器代码' },
-  { id: 'prompt', title: 'AI 提示词' },
-]
+const tabs = computed(() => [
+  { id: 'param', title: t('fxBuilding.tabs.param') },
+  { id: 'glsl', title: t('fxBuilding.tabs.glsl') },
+  { id: 'prompt', title: t('fxBuilding.tabs.prompt') },
+])
 const presets = ['#2fb8ff', '#7dffd8', '#9fe8ff', '#b58cff', '#ffd27d']
 
 const tab = ref('param')
@@ -1145,3 +1141,4 @@ onUnmounted(() => {
   }
 }
 </style>
+

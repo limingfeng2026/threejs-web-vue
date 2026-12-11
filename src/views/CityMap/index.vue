@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import SceneView from '@/components/SceneView/index.js'
 import SceneLoading from '@/components/SceneLoading/index.vue'
 import VirtualScroll from '@/components/VirtualScroll/index.vue'
@@ -16,6 +17,8 @@ import {
   injectWaveVertex,
   injectWaveFragment,
 } from './shaders.js'
+
+const { t } = useI18n()
 
 // ============ 长沙前 10 景点点位（数据在 public/3d/source/cs_poi.json） ============
 // 坐标就用 json 里的原始值（已验证能落对位置，别再做坐标系换算）
@@ -1379,19 +1382,19 @@ onUnmounted(() => {
       :visible="loading"
       :progress="loadProgress"
       brand="CITY MAP"
-      title="长沙城市模型载入"
-      status="正在加载瓦片底图 · 楼体与地铁线路构建中"
+      :title="t('cityMap.loadingTitle')"
+      :status="t('cityMap.loadingStatus')"
       accent="#4fd1ff"
       accent2="#7cf7c4"
     />
 
     <div class="city-header">
-      <h3>长沙 TOP10 景点</h3>
-      <span>热度排名 · 实景缩略图 · 评级/评分/票价 · 汇聚飞线</span>
+      <h3>{{ t('cityMap.headerTitle') }}</h3>
+      <span>{{ t('cityMap.headerSub') }}</span>
     </div>
     <div class="city-switch">
       <button :class="['theme-btn', isSatMode ? 'is-sat' : 'is-dark']" @click="setTheme(isSatMode ? 'dark' : 'sat')">
-        {{ isSatMode ? '深色背景' : '卫星背景' }}
+        {{ isSatMode ? t('cityMap.darkBg') : t('cityMap.satBg') }}
       </button>
     </div>
 
@@ -1411,34 +1414,34 @@ onUnmounted(() => {
         <h4>{{ activePoi.name }}</h4>
         <div class="pd-tags">
           <span v-if="activePoi.level">{{ activePoi.level }}</span>
-          <span>{{ activePoi.score }} 分</span>
+          <span>{{ t('cityMap.score', { n: activePoi.score }) }}</span>
           <span>{{ activePoi.price }}</span>
         </div>
         <p class="pd-intro">{{ activePoi.intro }}</p>
-        <p class="pd-sub">{{ activePoi.comments }} 条评论 · {{ activePoi.open }}</p>
+        <p class="pd-sub">{{ t('cityMap.comments', { n: activePoi.comments }) }} · {{ activePoi.open }}</p>
       </div>
       <section class="pd-sec">
-        <h5>景点特色</h5>
+        <h5>{{ t('cityMap.features') }}</h5>
         <p>{{ activePoi.features }}</p>
       </section>
       <section v-if="activePoi.plays && activePoi.plays.length" class="pd-sec">
-        <h5>好玩项目</h5>
+        <h5>{{ t('cityMap.plays') }}</h5>
         <ul>
           <li v-for="it in activePoi.plays" :key="it">{{ it }}</li>
         </ul>
       </section>
       <section v-if="activePoi.foods && activePoi.foods.length" class="pd-sec">
-        <h5>美食推荐</h5>
+        <h5>{{ t('cityMap.foods') }}</h5>
         <ul>
           <li v-for="it in activePoi.foods" :key="it">{{ it }}</li>
         </ul>
       </section>
-      <div class="pd-foot">地址：{{ activePoi.addr }}</div>
+      <div class="pd-foot">{{ t('cityMap.addr', { addr: activePoi.addr }) }}</div>
     </VirtualScroll>
 
     <!-- 地铁线路图例：右下角，点一条就高亮并呼吸（卫星主题里地铁也显示，图例跟着留着） -->
     <div v-if="metroLegends.length" class="metro-legend">
-      <div class="ml-head">地铁线路</div>
+      <div class="ml-head">{{ t('cityMap.metroTitle') }}</div>
       <button
         v-for="(l, i) in metroLegends"
         :key="l.name"

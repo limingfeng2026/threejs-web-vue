@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useResponsive } from '@/composables/useResponsive'
 import { getProjectCategory, projectCategories, projectList } from '@/config/projects'
 import { activeCategory, keyword, scrollRequest, takeCategoryScroll } from '@/composables/useProjectView'
@@ -8,6 +9,14 @@ import VirtualScroll from '@/components/VirtualScroll/index.vue'
 
 const router = useRouter()
 const { isMobile } = useResponsive()
+const { t } = useI18n()
+
+// 卡片文案统一从 i18n 取，搜索也搜译文，切语言后结果跟着变
+const projectText = (p) => ({
+  title: t(`projects.${p.key}.title`),
+  description: t(`projects.${p.key}.desc`),
+  tags: (p.tags || []).map((tag) => t(`tags.${tag}`)),
+})
 
 const vsRef = ref(null)
 let bodyEl = null
@@ -25,15 +34,22 @@ const setSection = (id, el) => {
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   if (!kw) return projectList
-  return projectList.filter((p) =>
-    [p.title, p.description, ...p.tags].join(' ').toLowerCase().includes(kw),
-  )
+  return projectList.filter((p) => {
+    const text = projectText(p)
+    return [text.title, text.description, ...text.tags].join(' ').toLowerCase().includes(kw)
+  })
 })
 
-// 按分类分组，空分类直接不渲染
+// 按分类分组，空分类直接不渲染；分类文案同样走 i18n
 const groups = computed(() =>
   projectCategories
-    .map((c) => ({ ...c, items: filtered.value.filter((p) => getProjectCategory(p) === c.id) }))
+    .map((c) => ({
+      id: c.id,
+      title: t(`categories.${c.id}.title`),
+      en: t(`categories.${c.id}.en`),
+      desc: t(`categories.${c.id}.desc`),
+      items: filtered.value.filter((p) => getProjectCategory(p) === c.id),
+    }))
     .filter((g) => g.items.length),
 )
 
@@ -121,14 +137,14 @@ const openProject = (item) => {
     <VirtualScroll ref="vsRef" class="sidebar-main">
       <div class="list-pad">
         <div class="list-header">
-          <h2 class="list-title">全部场景</h2>
+          <h2 class="list-title">{{ t('projectList.title') }}</h2>
           <p class="list-subtitle">
-            共 <b>{{ filtered.length }}</b> 个场景，按 Three.js 分类归档；点击卡片在新页面打开。
+            {{ t('projectList.subtitle', { count: filtered.length }) }}
           </p>
         </div>
 
         <div v-if="!groups.length" class="empty-state">
-          没有匹配「{{ keyword }}」的场景，换个关键词试试
+          {{ t('projectList.empty', { kw: keyword }) }}
         </div>
 
         <section
@@ -162,17 +178,17 @@ const openProject = (item) => {
                 @click="openProject(item)"
               >
                 <div class="card-thumb">
-                  <img :src="item.thumbnail" :alt="item.title" loading="lazy" draggable="false" />
+                  <img :src="item.thumbnail" :alt="projectText(item).title" loading="lazy" draggable="false" />
                 </div>
 
                 <div class="card-body">
-                  <h3 class="card-title">{{ item.title }}</h3>
-                  <p class="card-desc">{{ item.description }}</p>
+                  <h3 class="card-title">{{ projectText(item).title }}</h3>
+                  <p class="card-desc">{{ projectText(item).description }}</p>
                   <div class="card-tags">
-                    <el-tag v-for="tag in item.tags" :key="tag" size="small" type="info">
+                    <el-tag v-for="tag in projectText(item).tags" :key="tag" size="small" type="info">
                       {{ tag }}
                     </el-tag>
-                    <span class="card-go">进入 →</span>
+                    <span class="card-go">{{ t('projectList.enter') }}</span>
                   </div>
                 </div>
               </el-card>

@@ -30,7 +30,7 @@
 
         <div class="sl-title-row">
           <i class="sl-rule" />
-          <span class="sl-title">{{ title }}</span>
+          <span class="sl-title">{{ titleText }}</span>
           <i class="sl-rule" />
         </div>
 
@@ -76,7 +76,7 @@
 
         <div class="sl-status">
           <span class="sl-dot" />
-          <span class="sl-status-text">{{ status }}</span>
+          <span class="sl-status-text">{{ statusText }}</span>
         </div>
 
         <slot />
@@ -87,17 +87,23 @@
 
 <script setup>
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
   progress: { type: Number, default: 0 },
-  title: { type: String, default: '场景加载中' },
+  title: { type: String, default: '' },
   brand: { type: String, default: '' },
-  status: { type: String, default: '正在准备渲染资源' },
+  status: { type: String, default: '' },
   theme: { type: String, default: 'dark' }, // dark | light
   accent: { type: String, default: '#4fd1ff' },
   accent2: { type: String, default: '#7cf7c4' },
 })
+
+const { t } = useI18n()
+// 不传标题就用语言包里的通用兜底文案，切语言跟着变
+const titleText = computed(() => props.title || t('sceneLoading.title'))
+const statusText = computed(() => props.status || t('sceneLoading.status'))
 
 const TICKS = 48
 // 圆周长：2πr，r=104 → 与 stroke-dasharray 对齐，不依赖 pathLength 的兼容性
