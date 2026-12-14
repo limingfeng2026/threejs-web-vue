@@ -8,6 +8,7 @@ import App from './App.vue'
 import router from './router'
 import { i18n } from './i18n'
 import { fixUrl } from './utils/basePath'
+import { setupDevtoolsGuard } from './utils/devtoolsGuard'
 import './styles/index.scss'
 
 // 部署到子路径时给 '/3d/...' 这类路径补前缀：
@@ -20,6 +21,9 @@ if (rawFetch) {
 }
 
 const app = createApp(App)
+
+// 只在打包产物里生效，本地 npm run dev 调试不受影响
+if (import.meta.env.PROD) setupDevtoolsGuard()
 
 // 全局注册 Element Plus 图标
 for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
