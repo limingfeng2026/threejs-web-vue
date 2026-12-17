@@ -61,11 +61,12 @@ const SHELF_T = 0.024
 const CAB = { w: COLS * CELL.w + 0.12, h: ROWS * CELL.h + 0.12 }
 const CAB_Y = 1.95
 const CAB_Z = -0.72
-const BENCH = { w: 2.6, d: 0.6, h: 0.88, z: -0.58 }
-const RG_CAB = { w: 0.92, h: 1.12, d: 0.26, x: 2.455, y: 1.62, z: -0.43, rows: 5, cols: 6 }
-const BENCH_Y = BENCH.h + 0.025
+const BENCH = { w: 3.4, d: 0.78, h: 0.88, z: -0.55 }
+const BENCH_TOP_T = 0.04
+const RG_CAB = { w: 0.92, h: 1.12, d: 0.26, x: 3.455, y: 1.62, z: -0.43, rows: 5, cols: 6 }
+const BENCH_Y = BENCH.h + BENCH_TOP_T
 /** 房间内壁边界：相机与观察目标都不能越界 */
-const ROOM = { minX: -2.6, maxX: 2.6, minZ: -0.9, maxZ: 2.8, h: 3.1 }
+const ROOM = { minX: -3.6, maxX: 3.6, minZ: -1.1, maxZ: 4.1, h: 3.6 }
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z)
 const grp = () => new THREE.Group()
@@ -136,7 +137,7 @@ const wallTex = canvasTex(512, (ctx, s) => {
   for (let x = 0; x <= s; x += 128) {
     ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, s); ctx.stroke()
   }
-}, 4, 2)
+}, 6, 2.4)
 
 const floorTex = canvasTex(512, (ctx, s) => {
   ctx.fillStyle = '#8b98a1'
@@ -147,7 +148,7 @@ const floorTex = canvasTex(512, (ctx, s) => {
   ctx.strokeStyle = 'rgba(60,72,80,0.18)'
   ctx.lineWidth = 3
   ctx.strokeRect(1.5, 1.5, s - 3, s - 3)
-}, 5, 7)
+}, 7, 10)
 
 const benchTex = canvasTex(512, (ctx, s) => {
   ctx.fillStyle = '#2c3a45'
@@ -167,10 +168,11 @@ const benchTex = canvasTex(512, (ctx, s) => {
 
 const MAT = {
   wood: new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.62, metalness: 0.05 }),
-  benchTop: new THREE.MeshStandardMaterial({ map: benchTex, roughness: 0.42, metalness: 0.22 }),
+  benchTop: new THREE.MeshStandardMaterial({ map: benchTex, roughness: 0.24, metalness: 0.34 }),
   wall: new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.94, metalness: 0.02 }),
-  floor: new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.58, metalness: 0.08 }),
-  metal: new THREE.MeshStandardMaterial({ color: 0x9aa7b2, roughness: 0.34, metalness: 0.78 }),
+  floor: new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.32, metalness: 0.14 }),
+  ceiling: new THREE.MeshStandardMaterial({ color: 0xe8eef2, roughness: 0.9, metalness: 0.02 }),
+  metal: new THREE.MeshStandardMaterial({ color: 0x9aa7b2, roughness: 0.3, metalness: 0.82 }),
 }
 
 /** 器材模型原型：id -> 已加载的 GLB 场景 */
@@ -190,38 +192,124 @@ function showToast(text, kind = '') {
 }
 
 /* ---------- 房间（四面墙） / 器材柜 / 实验台 ---------- */
+function windowViewTexture() {
+  const cv = document.createElement('canvas')
+  cv.width = 512
+  cv.height = 320
+  const ctx = cv.getContext('2d')
+  const sky = ctx.createLinearGradient(0, 0, 0, 320)
+  sky.addColorStop(0, '#9fc9e8')
+  sky.addColorStop(0.62, '#dcecf6')
+  sky.addColorStop(1, '#b9cfbd')
+  ctx.fillStyle = sky
+  ctx.fillRect(0, 0, 512, 320)
+  ctx.fillStyle = 'rgba(255,255,255,.72)'
+  for (const [x, y, rx] of [[92, 72, 46], [260, 54, 58], [402, 96, 42]]) {
+    ctx.beginPath()
+    ctx.ellipse(x, y, rx, 18, 0, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.fillStyle = '#8fa6ad'
+  for (let x = 18; x < 512; x += 58) ctx.fillRect(x, 178 + (x % 3) * 12, 38, 92)
+  ctx.fillStyle = '#78957c'
+  ctx.fillRect(0, 260, 512, 60)
+  const tex = new THREE.CanvasTexture(cv)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
 function buildRoom() {
   const w = ROOM.maxX - ROOM.minX
   const d = ROOM.maxZ - ROOM.minZ
   const cx = (ROOM.minX + ROOM.maxX) / 2
   const cz = (ROOM.minZ + ROOM.maxZ) / 2
 
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(w, d),
-    MAT.floor,
-  )
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), MAT.floor)
   floor.rotation.x = -Math.PI / 2
   floor.position.set(cx, 0, cz)
   floor.receiveShadow = true
+  floor.name = 'chem-floor'
   scene.add(floor)
 
-  // 四面墙：法线一律朝室内，相机限制在室内后不会被墙挡视线
-  const wallMat = MAT.wall
-  const addWall = (sw, sh, x, z, ry) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh), wallMat)
-    m.position.set(x, sh / 2, z)
+  const addPlane = (sw, sh, mat, x, y, z, ry) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh), mat)
+    m.position.set(x, y, z)
     m.rotation.y = ry
     m.receiveShadow = true
     scene.add(m)
     return m
   }
-  addWall(w, ROOM.h, cx, ROOM.minZ, 0)
-  addWall(w, ROOM.h, cx, ROOM.maxZ, Math.PI)
-  addWall(d, ROOM.h, ROOM.minX, cz, Math.PI / 2)
-  addWall(d, ROOM.h, ROOM.maxX, cz, -Math.PI / 2)
+  addPlane(w, ROOM.h, MAT.wall, cx, ROOM.h / 2, ROOM.minZ, 0)
+  addPlane(w, ROOM.h, MAT.wall, cx, ROOM.h / 2, ROOM.maxZ, Math.PI)
+  addPlane(d, ROOM.h, MAT.wall, ROOM.maxX, ROOM.h / 2, cz, -Math.PI / 2)
 
-  // 腰线 + 踢脚线，给四面墙一点层次
-  const stripeMat = new THREE.MeshBasicMaterial({ color: 0x6f8aa0, transparent: true, opacity: 0.5 })
+  // 左墙按门、窗洞口拆成墙片，避免整面墙把洞口堵死
+  const leftX = ROOM.minX
+  const leftPiece = (z1, z2, y1, y2) => addPlane(
+    z2 - z1, y2 - y1, MAT.wall,
+    leftX, (y1 + y2) / 2, (z1 + z2) / 2, Math.PI / 2,
+  )
+  const door = { z1: 2.25, z2: 3.2, y2: 2.18 }
+  const win = { z1: -0.9, z2: 0.72, y1: 1.18, y2: 2.32 }
+  leftPiece(ROOM.minZ, win.z1, 0, ROOM.h)
+  leftPiece(win.z2, door.z1, 0, ROOM.h)
+  leftPiece(door.z2, ROOM.maxZ, 0, ROOM.h)
+  leftPiece(win.z1, win.z2, 0, win.y1)
+  leftPiece(win.z1, win.z2, win.y2, ROOM.h)
+  leftPiece(door.z1, door.z2, door.y2, ROOM.h)
+
+  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(w, d), MAT.ceiling)
+  ceiling.rotation.x = Math.PI / 2
+  ceiling.position.set(cx, ROOM.h, cz)
+  ceiling.receiveShadow = true
+  scene.add(ceiling)
+
+  const box = (bw, bh, bd, mat, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat)
+    m.position.set(x, y, z)
+    m.castShadow = true
+    m.receiveShadow = true
+    scene.add(m)
+    return m
+  }
+
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0xe8eef2, roughness: 0.42, metalness: 0.12 })
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x31546d, roughness: 0.48, metalness: 0.08 })
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xb9dcf2, roughness: 0.08, metalness: 0,
+    transparent: true, opacity: 0.34, depthWrite: false,
+  })
+
+  // 门和门框
+  const doorZ = (door.z1 + door.z2) / 2
+  box(0.05, 2.08, door.z2 - door.z1 - 0.08, doorMat, leftX + 0.035, 1.04, doorZ)
+  box(0.1, 2.22, 0.08, frameMat, leftX + 0.045, 1.11, door.z1)
+  box(0.1, 2.22, 0.08, frameMat, leftX + 0.045, 1.11, door.z2)
+  box(0.1, 0.1, door.z2 - door.z1 + 0.14, frameMat, leftX + 0.045, door.y2 + 0.03, doorZ)
+  box(0.014, 0.48, 0.32, glassMat, leftX + 0.066, 1.58, doorZ)
+  box(0.04, 0.035, 0.15, MAT.metal, leftX + 0.085, 1.04, door.z1 + 0.18)
+
+  // 窗：外景、玻璃、窗框和中梃
+  const winZ = (win.z1 + win.z2) / 2
+  const winY = (win.y1 + win.y2) / 2
+  const outside = new THREE.Mesh(
+    new THREE.PlaneGeometry(win.z2 - win.z1 - 0.04, win.y2 - win.y1 - 0.04),
+    new THREE.MeshBasicMaterial({ map: windowViewTexture() }),
+  )
+  outside.rotation.y = Math.PI / 2
+  outside.position.set(leftX - 0.02, winY, winZ)
+  scene.add(outside)
+  box(0.014, win.y2 - win.y1 - 0.06, win.z2 - win.z1 - 0.06, glassMat, leftX + 0.03, winY, winZ)
+  box(0.09, 0.08, win.z2 - win.z1 + 0.14, frameMat, leftX + 0.05, win.y1, winZ)
+  box(0.09, 0.08, win.z2 - win.z1 + 0.14, frameMat, leftX + 0.05, win.y2, winZ)
+  box(0.09, win.y2 - win.y1 + 0.08, 0.08, frameMat, leftX + 0.05, winY, win.z1)
+  box(0.09, win.y2 - win.y1 + 0.08, 0.08, frameMat, leftX + 0.05, winY, win.z2)
+  box(0.075, win.y2 - win.y1 - 0.06, 0.045, frameMat, leftX + 0.055, winY, winZ)
+  box(0.075, 0.045, win.z2 - win.z1 - 0.06, frameMat, leftX + 0.055, winY, winZ)
+  box(0.18, 0.05, win.z2 - win.z1 + 0.2, frameMat, leftX + 0.08, win.y1 - 0.055, winZ)
+
+  // 腰线和踢脚线避开门洞
+  const stripeMat = new THREE.MeshBasicMaterial({ color: 0x6f8aa0, transparent: true, opacity: 0.42 })
   const stripe = (sw, x, z, ry) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(sw, 0.018), stripeMat)
     m.position.set(x, 0.92, z)
@@ -230,8 +318,9 @@ function buildRoom() {
   }
   stripe(w, cx, ROOM.minZ + 0.002, 0)
   stripe(w, cx, ROOM.maxZ - 0.002, Math.PI)
-  stripe(d, ROOM.minX + 0.002, cz, Math.PI / 2)
   stripe(d, ROOM.maxX - 0.002, cz, -Math.PI / 2)
+  stripe(door.z1 - ROOM.minZ, leftX + 0.002, (ROOM.minZ + door.z1) / 2, Math.PI / 2)
+  stripe(ROOM.maxZ - door.z2, leftX + 0.002, (door.z2 + ROOM.maxZ) / 2, Math.PI / 2)
 
   const skirtMat = new THREE.MeshStandardMaterial({ color: 0x5d6d78, roughness: 0.62, metalness: 0.1 })
   const skirt = (sw, x, z, ry) => {
@@ -242,8 +331,16 @@ function buildRoom() {
   }
   skirt(w, cx, ROOM.minZ + 0.01, 0)
   skirt(w, cx, ROOM.maxZ - 0.01, 0)
-  skirt(d, ROOM.minX + 0.01, cz, Math.PI / 2)
-  skirt(d, ROOM.maxX - 0.01, cz, Math.PI / 2)
+  skirt(d, ROOM.maxX - 0.01, cz, -Math.PI / 2)
+  skirt(door.z1 - ROOM.minZ, leftX + 0.01, (ROOM.minZ + door.z1) / 2, Math.PI / 2)
+  skirt(ROOM.maxZ - door.z2, leftX + 0.01, (door.z2 + ROOM.maxZ) / 2, Math.PI / 2)
+
+  // 顶灯灯片，屋顶放大后保留空间层次
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0xf4fbff })
+  box(1.15, 0.025, 0.3, lampMat, cx, ROOM.h - 0.025, 0.55)
+  box(1.15, 0.025, 0.3, lampMat, cx, ROOM.h - 0.025, 2.35)
+
+  return floor
 }
 
 function cellPos(col, row) {
@@ -385,20 +482,18 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath()
 }
 
-/**
- * 名称贴纸：按器材真实网格逐点射线投影到外壁，沿法线抬 1.5mm，
- * 任何瓶型（锥面/球面/弧肩）都能贴合；投影失败率高时退回圆柱弧面。
- */
+/** 贴纸沿真实网格投影，只留极小抬升避免 z-fighting */
+const DECAL_OFFSET = 0.00055
 const decalRay = new THREE.Raycaster()
 function conformingStickerGeo(g, box, labelW, labelH, yCenter, zRatio) {
-  const NX = 16
-  const NY = 10
+  const NX = 20
+  const NY = 12
   const positions = []
   const uvs = []
   const indices = []
   const originZ = box.cz + box.d / 2 + 0.4
   let hits = 0
-  const fallbackZ = box.cz + box.d * 0.5 * zRatio + 0.0015
+  const fallbackZ = box.cz + box.d * 0.5 * zRatio + DECAL_OFFSET
 
   for (let iy = 0; iy <= NY; iy++) {
     const vy = iy / NY
@@ -417,7 +512,8 @@ function conformingStickerGeo(g, box, labelW, labelH, yCenter, zRatio) {
         const n = hit.face
           ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
           : new THREE.Vector3(0, 0, 1)
-        const p = hit.point.clone().addScaledVector(n, 0.0015)
+        if (n.z < 0) n.negate()
+        const p = hit.point.clone().addScaledVector(n, DECAL_OFFSET)
         g.worldToLocal(p)
         px = p.x; py = p.y; pz = p.z
         hits++
@@ -446,6 +542,39 @@ function conformingStickerGeo(g, box, labelW, labelH, yCenter, zRatio) {
   return geo
 }
 
+function stickerMaterial(texture) {
+  return new THREE.MeshBasicMaterial({
+    map: texture,
+    side: THREE.DoubleSide,
+    alphaTest: 0.08,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  })
+}
+
+function attachSurfaceLabel(g, box, texture, opts) {
+  const {
+    width, height, y, zr = 0.8, name = 'surface-sticker', renderOrder = 12,
+  } = opts
+  g.updateMatrixWorld(true)
+  let geo = conformingStickerGeo(g, box, width, height, y, zr)
+  let curvedFallback = false
+  if (!geo) {
+    curvedFallback = true
+    const radius = Math.max(box.d * 0.5 * zr, width * 0.42)
+    const arc = Math.min(1.2, width / radius)
+    geo = new THREE.CylinderGeometry(radius, radius, height, 24, 1, true, -arc / 2, arc)
+  }
+  const label = new THREE.Mesh(geo, stickerMaterial(texture))
+  label.name = name
+  if (curvedFallback) label.position.set(box.cx, y, box.cz + DECAL_OFFSET)
+  label.renderOrder = renderOrder
+  label.raycast = () => {}
+  g.add(label)
+  return label
+}
+
 function attachNameSticker(g, id, box) {
   if (!STICKER_IDS.has(id)) return
   const cfg = STICKER_CFG[id] || {}
@@ -456,26 +585,13 @@ function attachNameSticker(g, id, box) {
   const labelW = Math.min(box.w * wRatio, maxW)
   const labelH = labelW * 23 / 33
   const yCenter = box.minY + box.h * yRatio
-
-  let geo = conformingStickerGeo(g, box, labelW, labelH, yCenter, zRatio)
-  if (!geo) {
-    const radius = Math.max(box.d * 0.5 * zRatio, labelW * 0.42)
-    const arc = Math.min(1.15, labelW / radius)
-    geo = new THREE.CylinderGeometry(radius, radius, labelH, 20, 1, true, -arc / 2, arc)
-  }
-  const mat = new THREE.MeshBasicMaterial({
-    map: stickerTexture(INST_MAP[id].name),
-    side: THREE.DoubleSide,
-    alphaTest: 0.08,
-    polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -4,
+  attachSurfaceLabel(g, box, stickerTexture(INST_MAP[id].name), {
+    width: labelW,
+    height: labelH,
+    y: yCenter,
+    zr: zRatio,
+    name: 'name-sticker',
   })
-  const label = new THREE.Mesh(geo, mat)
-  label.name = 'name-sticker'
-  if (geo.type === 'CylinderGeometry') label.position.set(box.cx, yCenter, box.cz + 0.0015)
-  label.renderOrder = 12
-  g.add(label)
 }
 
 function makeInstrument(id, withSticker = false, openCap = false) {
@@ -757,13 +873,26 @@ function createReagentBottle(r) {
     addPart(new THREE.CylinderGeometry(0.016, 0.016, 0.018, 18), cap, 0.137).name = 'cap'
   }
 
-  const label = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.064, 0.04),
-    new THREE.MeshBasicMaterial({ map: reagentLabelTexture(r), toneMapped: false }),
-  )
-  label.position.set(0, solid ? 0.041 : 0.047, 0.034)
-  label.renderOrder = 5
-  bottle.add(label)
+  bottle.updateMatrixWorld(true)
+  const rb = new THREE.Box3().setFromObject(bottle)
+  const box = {
+    minY: rb.min.y,
+    maxY: rb.max.y,
+    h: Math.max(rb.max.y - rb.min.y, 0.001),
+    w: Math.max(rb.max.x - rb.min.x, 0.001),
+    d: Math.max(rb.max.z - rb.min.z, 0.001),
+    cx: (rb.min.x + rb.max.x) / 2,
+    cz: (rb.min.z + rb.max.z) / 2,
+  }
+  const labelW = solid ? 0.044 : 0.05
+  attachSurfaceLabel(bottle, box, reagentLabelTexture(r), {
+    width: labelW,
+    height: labelW * 160 / 256,
+    y: solid ? 0.041 : 0.047,
+    zr: 0.94,
+    name: 'reagent-sticker',
+    renderOrder: 6,
+  })
   bottle.userData.reagentId = r.id
   return bottle
 }
@@ -832,32 +961,57 @@ function setCabinetOut(id, delta) {
 
 function buildBench() {
   const g = grp()
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(BENCH.w, 0.05, BENCH.d), MAT.benchTop)
-  slab.position.set(0, BENCH.h, BENCH.z)
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(BENCH.w, 0.06, BENCH.d), MAT.benchTop)
+  slab.position.set(0, BENCH.h - 0.03, BENCH.z)
+  slab.castShadow = true
   slab.receiveShadow = true
   g.add(slab)
 
-  const edge = new THREE.Mesh(
-    new THREE.BoxGeometry(BENCH.w, 0.012, BENCH.d + 0.02),
-    new THREE.MeshStandardMaterial({ color: 0x16202a, roughness: 0.38, metalness: 0.4 }),
+  const top = new THREE.Mesh(
+    new THREE.BoxGeometry(BENCH.w + 0.04, BENCH_TOP_T, BENCH.d + 0.04),
+    MAT.benchTop,
   )
-  edge.position.set(0, BENCH.h + 0.03, BENCH.z)
-  g.add(edge)
+  top.position.set(0, BENCH.h + BENCH_TOP_T / 2, BENCH.z)
+  top.castShadow = true
+  top.receiveShadow = true
+  top.name = 'chem-bench-top'
+  g.add(top)
 
-  const legGeo = new THREE.BoxGeometry(0.035, BENCH.h, 0.035)
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x18242d, roughness: 0.28, metalness: 0.55 })
+  const trimY = BENCH.h + BENCH_TOP_T * 0.55
+  const trimH = BENCH_TOP_T * 0.72
+  const frontTrim = new THREE.Mesh(new THREE.BoxGeometry(BENCH.w + 0.08, trimH, 0.026), trimMat)
+  frontTrim.position.set(0, trimY, BENCH.z + BENCH.d / 2 + 0.032)
+  g.add(frontTrim)
+  const backTrim = frontTrim.clone()
+  backTrim.position.z = BENCH.z - BENCH.d / 2 - 0.032
+  g.add(backTrim)
+  for (const sx of [-1, 1]) {
+    const sideTrim = new THREE.Mesh(new THREE.BoxGeometry(0.026, trimH, BENCH.d + 0.08), trimMat)
+    sideTrim.position.set(sx * (BENCH.w / 2 + 0.032), trimY, BENCH.z)
+    g.add(sideTrim)
+  }
+
+  const legGeo = new THREE.BoxGeometry(0.045, BENCH.h - 0.06, 0.045)
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     const leg = new THREE.Mesh(legGeo, MAT.metal)
-    leg.position.set(sx * (BENCH.w / 2 - 0.1), BENCH.h / 2, BENCH.z + sz * (BENCH.d / 2 - 0.08))
+    leg.position.set(
+      sx * (BENCH.w / 2 - 0.14),
+      (BENCH.h - 0.06) / 2,
+      BENCH.z + sz * (BENCH.d / 2 - 0.1),
+    )
+    leg.castShadow = true
     g.add(leg)
   }
 
   const lip = new THREE.Mesh(
     new THREE.BoxGeometry(BENCH.w, 0.07, 0.02),
-    new THREE.MeshStandardMaterial({ color: 0x33454f, roughness: 0.6 }),
+    new THREE.MeshStandardMaterial({ color: 0x33454f, roughness: 0.52, metalness: 0.18 }),
   )
-  lip.position.set(0, BENCH.h + 0.06, BENCH.z - BENCH.d / 2 + 0.01)
+  lip.position.set(0, BENCH_Y + 0.035, BENCH.z - BENCH.d / 2 + 0.012)
   g.add(lip)
   scene.add(g)
+  return top
 }
 
 /* ---------- 物理：cannon-es 重力与碰撞 ---------- */
@@ -879,8 +1033,8 @@ function initPhysics() {
   world.addBody(ground)
 
   const bench = new CANNON.Body({ mass: 0, material: physMat })
-  bench.addShape(new CANNON.Box(new CANNON.Vec3(BENCH.w / 2, 0.03, BENCH.d / 2)))
-  bench.position.set(0, BENCH.h - 0.005, BENCH.z)
+  bench.addShape(new CANNON.Box(new CANNON.Vec3(BENCH.w / 2, BENCH_TOP_T, BENCH.d / 2)))
+  bench.position.set(0, BENCH_Y - BENCH_TOP_T, BENCH.z)
   world.addBody(bench)
 
   // 柜格层板、立板和背板都给静态碰撞，器材才能落在格子里
@@ -1820,8 +1974,8 @@ function addReagent(item, rid) {
 
 /* ---------- 初始化 ---------- */
 function resetView() {
-  camera.position.set(-0.28, 1.66, 2.28)
-  controls.target.set(0.06, 1.34, -0.28)
+  camera.position.set(-0.38, 1.86, 3.32)
+  controls.target.set(0.05, 1.36, -0.24)
   controls.update()
 }
 
@@ -1833,22 +1987,22 @@ onMounted(() => {
     environmentIntensity: 0.68,
     shadowMapEnabled: true,
     floor: { enabled: false },
-    camera: { fov: 58, near: 0.01, far: 16 },
-    fog: { enabled: true, color: 0x0a1016, near: 5.4, far: 16 },
-    ambLight: { enabled: true, color: 0xdfeaf2, intensity: 0.62 },
-    dirLight: { enabled: true, color: 0xffffff, intensity: 1.55, position: { x: 1.6, y: 3.2, z: 2.4 } },
+    camera: { fov: 58, near: 0.01, far: 30 },
+    fog: { enabled: true, color: 0x0a1016, near: 7.2, far: 22 },
+    ambLight: { enabled: true, color: 0xdfeaf2, intensity: 0.66 },
+    dirLight: { enabled: true, color: 0xffffff, intensity: 1.55, position: { x: 1.8, y: 3.4, z: 2.8 } },
     control: {
       enabled: true,
       type: 'orbit',
       enableDamping: false,
-      maxDistance: 3,
+      maxDistance: 4.05,
       minDistance: 0.05,
       minPolarAngle: THREE.MathUtils.degToRad(18),
       maxPolarAngle: THREE.MathUtils.degToRad(86),
       panLimit: {
         enabled: true,
-        min: { x: -1.5, y: 0.2, z: -0.55 },
-        max: { x: 1.5, y: 3, z: 1.7 },
+        min: { x: -2.35, y: 0.2, z: -0.78 },
+        max: { x: 2.35, y: 3.25, z: 3.15 },
       },
     },
     postProcessing: {
@@ -1885,9 +2039,9 @@ onMounted(() => {
   controls.minAzimuthAngle = -Math.PI * 0.42
   controls.maxAzimuthAngle = Math.PI * 0.42
 
-  const spot = new THREE.SpotLight(0xffffff, 22, 5.2, 0.62, 0.55, 1.6)
-  spot.position.set(0, 2.5, 0.8)
-  spot.target.position.set(0, 0.9, BENCH.z)
+  const spot = new THREE.SpotLight(0xffffff, 24, 7.2, 0.66, 0.58, 1.6)
+  spot.position.set(0, 3.15, 1.05)
+  spot.target.position.set(0, BENCH_Y, BENCH.z)
   scene.add(spot)
   scene.add(spot.target)
 
@@ -1902,11 +2056,34 @@ onMounted(() => {
   debrisGroup = new THREE.Group()
   scene.add(debrisGroup)
 
-  buildRoom()
-  buildBench()
+  const floorMesh = buildRoom()
+  const benchTopMesh = buildBench()
   buildReagentCabinet()
   initPhysics()
   resetView()
+
+  sceneView.addFloorReflection(floorMesh, {
+    name: 'FloorReflection',
+    color: 0xd6e8f4,
+    reflectStrength: 0.32,
+    fresnelPower: 2.35,
+    blur: 2.4,
+    edgeFade: 0.24,
+    textureSize: 1024,
+    reflectGap: 0.002,
+  })
+  sceneView.addFloorReflection(benchTopMesh, {
+    name: 'BenchTopReflection',
+    color: 0xdcebf5,
+    reflectStrength: 0.2,
+    fresnelPower: 2.8,
+    blur: 1.7,
+    edgeFade: 0.1,
+    textureSize: 512,
+    reflectGap: 0.0015,
+    receiveShadow: true,
+  })
+
   loadModels()
 
   const dom = renderer.domElement
