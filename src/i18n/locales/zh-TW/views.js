@@ -1,10 +1,34 @@
 // 各案例頁文案
 export default {
-  labApparatus: {
-  eyebrow: 'CHEMISTRY LAB / APPARATUS',
-  title: '常用化學實驗儀器',
-  subtitle: '懸停查看儀器名稱與材質說明',
-},
+  chemLab3d: {
+    loadingModel: '正在載入器材模型 {n}/{total}',
+    title: '3D 化学实验室',
+    subtitle: '器材柜 → 台面 → 組裝装置',
+    searchApparatus: '搜索器材：烧瓶 / 冷凝管 / 铁架台',
+    resetView: '重置视角',
+    assemble: '組裝',
+    split: '拆除',
+    remove: '移出實驗台',
+    cancel: '取消選擇',
+    reagentTitle: '試劑藥品櫃',
+    reagentDesc: '拖到容器上就加进去，烧杯、试管、烧瓶装得最多',
+    searchReagent: '搜索試劑：盐酸 / 石蕊 / 锌粒',
+    noReagent: '沒有匹配的試劑',
+    catAll: '全部',
+    selectedTwo: '已選 {a} + {b}',
+    selectedOne: '已選 {a}',
+    blockTip: '不能組裝：{msg}',
+    noPort: '{a} 与 {b} 沒有可對接的接口',
+    splitDone: '已拆成原來的兩件',
+    dropOut: '把器材放到檯面上才會留住',
+    dropped: '已放上實驗檯：{name}',
+    broken: '{name} 從高處摔碎了',
+    notVessel: '{name} 不是容器，倒不進去',
+    full: '已經裝到上限，先倒掉一些',
+    added: '已把 {rg} 加入 {name}',
+    dragTip: '把 {name} 拖到容器上',
+    missVessel: '沒落到容器上：拖到烧杯、试管、烧瓶上试试'
+  },
   sceneLoading: {
     title: '場景載入中',
     status: '正在準備渲染資源'

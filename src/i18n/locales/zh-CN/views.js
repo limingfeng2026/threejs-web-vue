@@ -1,10 +1,34 @@
 // 各案例页文案：按页面名分组，键名与页面内 t('xxx.yyy') 对应
 export default {
-  labApparatus: {
-  eyebrow: 'CHEMISTRY LAB / APPARATUS',
-  title: '常用化学实验仪器',
-  subtitle: '悬停查看仪器名称与材质说明',
-},
+  chemLab3d: {
+    loadingModel: '正在加载器材模型 {n}/{total}',
+    title: '3D 化学实验室',
+    subtitle: '器材柜 → 台面 → 组装装置',
+    searchApparatus: '搜索器材：烧瓶 / 冷凝管 / 铁架台',
+    resetView: '重置视角',
+    assemble: '组装',
+    split: '拆除',
+    remove: '移出实验台',
+    cancel: '取消选择',
+    reagentTitle: '试剂药品柜',
+    reagentDesc: '拖到容器上就加进去，烧杯、试管、烧瓶装得最多',
+    searchReagent: '搜索试剂：盐酸 / 石蕊 / 锌粒',
+    noReagent: '没有匹配的试剂',
+    catAll: '全部',
+    selectedTwo: '已选 {a} + {b}',
+    selectedOne: '已选 {a}',
+    blockTip: '不能组装：{msg}',
+    noPort: '{a} 与 {b} 没有可对接的接口',
+    splitDone: '已拆成原来的两件',
+    dropOut: '把器材放到台面上才会留住',
+    dropped: '已放上实验台：{name}',
+    broken: '{name} 从高处摔碎了',
+    notVessel: '{name} 不是容器，倒不进去',
+    full: '已经装到上限，先倒掉一些',
+    added: '已把 {rg} 加入 {name}',
+    dragTip: '把 {name} 拖到容器上',
+    missVessel: '没落到容器上：拖到烧杯、试管、烧瓶上试试'
+  },
   sceneLoading: {
     title: '场景加载中',
     status: '正在准备渲染资源'

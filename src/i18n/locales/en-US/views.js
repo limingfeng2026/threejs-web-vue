@@ -1,10 +1,34 @@
 // Per-page copy, grouped by page name; keys mirror t('xxx.yyy') in the views
 export default {
-  labApparatus: {
-  eyebrow: 'CHEMISTRY LAB / APPARATUS',
-  title: 'Lab Apparatus Gallery',
-  subtitle: 'Hover an item to see its name and material',
-},
+  chemLab3d: {
+    loadingModel: 'Loading apparatus models {n}/{total}',
+    title: '3D Chemistry Lab',
+    subtitle: 'Cabinet → bench → assemble',
+    searchApparatus: 'Search apparatus: flask / condenser / stand',
+    resetView: 'Reset view',
+    assemble: 'Assemble',
+    split: 'Detach',
+    remove: 'Remove from bench',
+    cancel: 'Clear selection',
+    reagentTitle: 'Reagent shelf',
+    reagentDesc: 'Drag onto a vessel — beakers, tubes and flasks hold the most',
+    searchReagent: 'Search reagent: HCl / litmus / zinc',
+    noReagent: 'No matching reagent',
+    catAll: 'All',
+    selectedTwo: 'Selected {a} + {b}',
+    selectedOne: 'Selected {a}',
+    blockTip: 'Cannot assemble: {msg}',
+    noPort: '{a} and {b} have no matching joint',
+    splitDone: 'Split back into two parts',
+    dropOut: 'Drop it on the bench to keep it',
+    dropped: 'Placed on bench: {name}',
+    broken: '{name} shattered after a hard fall',
+    notVessel: '{name} is not a vessel, nothing can be poured in',
+    full: 'Already full — pour something out first',
+    added: 'Added {rg} into {name}',
+    dragTip: 'Drag {name} onto a vessel',
+    missVessel: 'Missed the vessel — drop it on a beaker, tube or flask'
+  },
   sceneLoading: {
     title: 'Loading scene',
     status: 'Preparing render resources'

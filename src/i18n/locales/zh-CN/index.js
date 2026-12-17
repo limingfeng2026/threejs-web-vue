@@ -75,9 +75,9 @@ export default {
       title: '着色器 · 楼体波前',
       desc: '整片楼群合并成一个 mesh：按自身高度做底→顶渐变，波前从中心逐层揭楼。'
     },
-    labApparatus: {
-      title: '常用化学实验仪器',
-      desc: '50 件常用实验器材参数化建模，悬停查看名称与材质说明。'
+    chemLab: {
+      title: '3D 化学实验室',
+      desc: '50 件 Blender 器材、物理重力、粒子火焰，从器材柜拖到台面组装装置。'
     }
   },
   tags: {

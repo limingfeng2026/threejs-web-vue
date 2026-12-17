@@ -69,10 +69,10 @@ const routes = [
     meta: { titleKey: 'projects.fxBuilding.title', scene: true },
   },
   {
-    path: '/lab-apparatus',
-    name: 'LabApparatus',
-    component: () => import('@/views/LabApparatus/index.vue'),
-    meta: { titleKey: 'labApparatus.title', scene: true },
+    path: '/chem-lab',
+    name: 'ChemLab3D',
+    component: () => import('@/views/ChemLab3D/index.vue'),
+    meta: { titleKey: 'chemLab3d.title', scene: true },
   },
   {
     path: '/about',
@@ -106,6 +106,7 @@ router.beforeEach((to, _from, next) => {
 })
 
 export default router
+
 
 
 

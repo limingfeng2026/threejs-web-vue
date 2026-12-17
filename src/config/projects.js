@@ -109,10 +109,10 @@ export const projectList = [
     thumbnail: thumb('fx-building.jpg'),
   },
   {
-    path: '/lab-apparatus',
-    key: 'labApparatus',
-    tags: ['sceneBuild', 'asset'],
-    thumbnail: thumb('lab-apparatus.jpg'),
+    path: '/chem-lab',
+    key: 'chemLab',
+    tags: ['glbModel', 'sceneBuild', 'flame'],
+    thumbnail: thumb('chem-lab.jpg'),
   },
 ]
 
