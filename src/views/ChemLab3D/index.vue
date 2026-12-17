@@ -594,6 +594,358 @@ function attachNameSticker(g, id, box) {
   })
 }
 
+/* ---------- 磨口/管口装配锚点 ---------- */
+const PORT_Y = new THREE.Vector3(0, 1, 0)
+const PORT_MATES = {
+  socket: ['stem', 'probe', 'outlet', 'end'],
+  arm: ['end'],
+  end: ['socket', 'arm', 'inlet'],
+  inlet: ['end'],
+  outlet: ['socket'],
+  stem: ['socket'],
+  probe: ['socket'],
+}
+const PORT_FIXED_PRIORITY = { socket: 3, arm: 3, inlet: 2, outlet: 2, end: 1, stem: 0, probe: 0 }
+
+function addPortAnchor(g, id, role, position, direction, extra = {}) {
+  const anchor = new THREE.Object3D()
+  anchor.name = `port-${role}`
+  anchor.position.copy(position)
+  anchor.quaternion.setFromUnitVectors(PORT_Y, direction.clone().normalize())
+  anchor.userData.port = { id: `${id}:${role}`, partId: id, role, family: 'ground24', ...extra }
+  g.add(anchor)
+}
+
+function meshEndPort(g, id, b, meshName, role, sign, fallbackY, fallbackDirY, axisHint = null) {
+  const mesh = g.getObjectByName(meshName)
+  let worldPos = null
+  let worldDir = null
+  if (mesh?.geometry?.attributes?.position) {
+    mesh.updateWorldMatrix(true, false)
+    const geo = mesh.geometry
+    geo.computeBoundingBox()
+    const bb = geo.boundingBox
+    const center = bb.getCenter(new THREE.Vector3())
+    const axis = axisHint ? axisHint.clone().normalize() : bb.getSize(new THREE.Vector3()).normalize()
+    const attr = geo.attributes.position
+    let target = sign > 0 ? -Infinity : Infinity
+    for (let i = 0; i < attr.count; i++) {
+      const p = new THREE.Vector3().fromBufferAttribute(attr, i).sub(center)
+      const d = p.dot(axis)
+      target = sign > 0 ? Math.max(target, d) : Math.min(target, d)
+    }
+    const sum = new THREE.Vector3()
+    let n = 0
+    const epsilon = Math.max(0.002, bb.getSize(new THREE.Vector3()).length() * 0.04)
+    for (let i = 0; i < attr.count; i++) {
+      const p = new THREE.Vector3().fromBufferAttribute(attr, i)
+      const d = p.clone().sub(center).dot(axis)
+      if (Math.abs(d - target) <= epsilon) {
+        sum.add(p)
+        n++
+      }
+    }
+    if (n) {
+      worldPos = mesh.localToWorld(sum.multiplyScalar(1 / n))
+      worldDir = axis.clone().applyQuaternion(mesh.getWorldQuaternion(new THREE.Quaternion()))
+      if (sign < 0) worldDir.negate()
+    }
+  }
+  if (!worldPos) {
+    worldPos = new THREE.Vector3(b.cx, fallbackY, b.cz)
+    worldDir = new THREE.Vector3(0, fallbackDirY, 0)
+  }
+  g.updateMatrixWorld(true)
+  const localPos = g.worldToLocal(worldPos.clone())
+  const localDir = worldDir.applyQuaternion(g.getWorldQuaternion(new THREE.Quaternion()).invert())
+  addPortAnchor(g, id, role, localPos, localDir)
+}
+
+function addInstrumentPorts(g, id, b) {
+  const topIds = new Set([
+    'rbf', 'fbf', 'dist-flask', 'two-neck', 'three-neck', 'erlenmeyer',
+    'vol-flask', 'filter-flask',
+  ])
+  if (topIds.has(id)) {
+    addPortAnchor(g, id, 'socket', V(b.cx, b.maxY, b.cz), V(0, 1, 0), { gender: 'female' })
+  }
+
+  if (id === 'dist-flask') {
+    meshEndPort(g, id, b, 'side_arm_lip', 'arm', 1, b.minY + b.h * 0.78, 1)
+  }
+
+  if (['straight-cond', 'air-cond', 'bulb-cond', 'coil-cond'].includes(id)) {
+    meshEndPort(g, id, b, 'inner_tube', 'end', -1, b.minY, -1)
+    meshEndPort(g, id, b, 'inner_tube', 'end', 1, b.maxY, 1)
+  }
+
+  if (id === 'adapter') {
+    meshEndPort(g, id, b, 'SM_adapter', 'inlet', 1, b.maxY, 1, V(0, 1, 0))
+    meshEndPort(
+      g, id, b, 'SM_adapter', 'outlet', 1,
+      b.minY + b.h * 0.08, -0.28, V(0.96, -0.28, 0),
+    )
+  }
+
+  const stemIds = ['funnel', 'long-funnel', 'pear-sep', 'ball-sep', 'equal-funnel', 'buechner']
+  if (stemIds.includes(id)) {
+    if (g.getObjectByName('stem')) {
+      meshEndPort(g, id, b, 'stem', 'stem', 1, b.minY + b.h * 0.2, -1)
+    } else {
+      addPortAnchor(
+        g, id, 'stem',
+        V(b.cx, b.minY + b.h * 0.2, b.cz),
+        V(0, -1, 0),
+        { gender: 'male' },
+      )
+    }
+  }
+
+  if (id === 'thermometer') {
+    addPortAnchor(
+      g, id, 'probe',
+      V(b.cx, b.minY + b.h * 0.72, b.cz),
+      V(0, -1, 0),
+      { gender: 'male' },
+    )
+  }
+}
+
+function collectPorts(item) {
+  if (!item) return []
+  const roots = item.isAssembly ? item.members : [item]
+  const out = []
+  roots.forEach((member) => {
+    member.obj.traverse((o) => {
+      if (!o.userData?.port || o.userData.occupied) return
+      out.push({
+        ...o.userData.port,
+        object: o,
+        member,
+        root: item,
+      })
+    })
+  })
+  return out
+}
+
+function portWorld(port) {
+  const pos = new THREE.Vector3()
+  const quat = new THREE.Quaternion()
+  port.object.getWorldPosition(pos)
+  port.object.getWorldQuaternion(quat)
+  const axis = PORT_Y.clone().applyQuaternion(quat).normalize()
+  return { pos, axis, quat }
+}
+
+function canMatePortRoles(a, b) {
+  return PORT_MATES[a.role]?.includes(b.role) || PORT_MATES[b.role]?.includes(a.role)
+}
+
+function mateGap(fixedPort, movingPort) {
+  const key = `${fixedPort.role}>${movingPort.role}`
+  const gaps = {
+    'socket>stem': -0.014,
+    'socket>probe': 0.002,
+    'socket>outlet': -0.018,
+    'socket>end': -0.014,
+    'arm>end': -0.016,
+    'end>inlet': -0.014,
+    'inlet>end': -0.014,
+  }
+  return gaps[key] ?? -0.01
+}
+
+function findConnection(a, b) {
+  if (!a || !b || a.uid === b.uid) return null
+  const pa = collectPorts(a)
+  const pb = collectPorts(b)
+  let best = null
+  pa.forEach((ap) => {
+    pb.forEach((bp) => {
+      if (!canMatePortRoles(ap, bp)) return
+      const aw = portWorld(ap)
+      const bw = portWorld(bp)
+      const distance = aw.pos.distanceTo(bw.pos)
+      const ruleKey = [ap.partId, bp.partId].sort().join('|')
+      const ruled = !!RULE_MAP[ruleKey]
+      const score = distance + (ruled ? 0 : 0.12)
+      if (!best || score < best.score) {
+        best = { a, b, ap, bp, distance, score, ruled }
+      }
+    })
+  })
+  if (!best) return null
+
+  let fixedRoot = best.a
+  let movingRoot = best.b
+  let fp = best.ap
+  let mp = best.bp
+
+  if (movingRoot.isAssembly && !fixedRoot.isAssembly) {
+    [fixedRoot, movingRoot] = [movingRoot, fixedRoot]
+    [fp, mp] = [mp, fp]
+  } else if (!fixedRoot.isAssembly && !movingRoot.isAssembly) {
+    const fpPriority = PORT_FIXED_PRIORITY[fp.role] ?? 0
+    const mpPriority = PORT_FIXED_PRIORITY[mp.role] ?? 0
+    if (mpPriority > fpPriority) {
+      [fixedRoot, movingRoot] = [movingRoot, fixedRoot]
+      [fp, mp] = [mp, fp]
+    }
+  }
+
+  return {
+    fixedRoot,
+    movingRoot,
+    fixedPort: fp,
+    movingPort: mp,
+    gap: mateGap(fp, mp),
+  }
+}
+
+function alignMovingToPort(plan) {
+  const { fixedPort, movingPort, movingRoot, gap } = plan
+  const fw = portWorld(fixedPort)
+  const mw = portWorld(movingPort)
+  const targetAxis = fw.axis.clone().negate()
+  const deltaQ = new THREE.Quaternion().setFromUnitVectors(mw.axis, targetAxis)
+  const root = movingRoot.obj
+
+  const localPortPos = mw.pos.clone()
+    .applyMatrix4(root.matrixWorld.clone().invert())
+
+  root.quaternion.premultiply(deltaQ)
+  root.updateMatrixWorld(true)
+
+  const rotatedOffset = localPortPos.clone().applyQuaternion(root.quaternion)
+  const targetPortPos = fw.pos.clone().addScaledVector(fw.axis, gap)
+  root.position.copy(targetPortPos).sub(rotatedOffset)
+  root.updateMatrixWorld(true)
+}
+
+function setPortsOccupied(item, occupied) {
+  if (!item) return
+  const roots = item.isAssembly ? item.members : [item]
+  roots.forEach((m) => {
+    m.obj.traverse((o) => {
+      if (o.userData?.port) o.userData.port.occupied = occupied
+    })
+  })
+}
+
+function disposeItemBody(item) {
+  if (!item?.body || !world) return
+  if (item.onCollide) item.body.removeEventListener('collide', item.onCollide)
+  world.removeBody(item.body)
+  item.body = null
+}
+
+function makeAssemblyHost(fixed) {
+  if (fixed.isAssembly) return fixed
+  const root = grp()
+  root.name = 'chem-assembly'
+  itemsGroup.add(root)
+  root.attach(fixed.obj)
+  disposeItemBody(fixed)
+
+  const asm = {
+    uid: 'g' + ++uidN,
+    name: '',
+    parts: fixed.parts.slice(),
+    contents: [],
+    obj: root,
+    members: [fixed],
+    children: [fixed.uid],
+    connections: [],
+    isAssembly: true,
+    body: null,
+    pivot: null,
+    flames: null,
+    breakable: false,
+    broken: false,
+    breakQueued: false,
+  }
+  const idx = items.indexOf(fixed)
+  if (idx >= 0) items[idx] = asm
+  else items.push(asm)
+  objectOf.set(root, asm)
+  objectOf.set(fixed.obj, asm)
+  return asm
+}
+
+function mergeAssembly(plan, label) {
+  const { fixedRoot, movingRoot, fixedPort, movingPort } = plan
+  alignMovingToPort(plan)
+
+  const asm = makeAssemblyHost(fixedRoot)
+  disposeItemBody(movingRoot)
+  asm.obj.attach(movingRoot.obj)
+
+  if (movingRoot.isAssembly) {
+    asm.members.push(...movingRoot.members)
+  } else {
+    asm.members.push(movingRoot)
+  }
+  const mi = items.indexOf(movingRoot)
+  if (mi >= 0) items.splice(mi, 1)
+
+  asm.members.forEach((m) => {
+    objectOf.set(m.obj, asm)
+    m.body = null
+  })
+  asm.parts = [...new Set(asm.members.flatMap((m) => m.parts))]
+  asm.children = asm.members.map((m) => m.uid)
+  asm.name = asm.members.map((m) => m.name).join(' + ')
+  asm.connections.push({
+    a: fixedPort.id,
+    b: movingPort.id,
+    label,
+  })
+
+  disposeItemBody(asm)
+  fixedPort.object.userData.port.occupied = true
+  movingPort.object.userData.port.occupied = true
+
+  attachBody(asm)
+  selected.value = [asm.uid]
+  syncOutline()
+  return asm
+}
+
+function splitAssembly(asm) {
+  if (!asm?.isAssembly) return false
+  disposeItemBody(asm)
+  itemsGroup.updateMatrixWorld(true)
+  const members = asm.members.slice()
+
+  members.forEach((m) => {
+    setPortsOccupied(m, false)
+    itemsGroup.attach(m.obj)
+    objectOf.set(m.obj, m)
+    m.body = null
+    if (!items.includes(m)) items.push(m)
+    attachBody(m)
+  })
+
+  const idx = items.indexOf(asm)
+  if (idx >= 0) items.splice(idx, 1)
+  objectOf.delete(asm.obj)
+  asm.obj.removeFromParent()
+  selected.value = []
+  syncOutline()
+  return true
+}
+
+function reagentVesselOwner(item, hitObject = null) {
+  if (!item?.isAssembly) return vesselPartOf(item) ? item : null
+  let member = null
+  if (hitObject) {
+    member = item.members.find((m) => m.obj === hitObject || m.obj.contains(hitObject))
+  }
+  if (member && vesselPartOf(member)) return member
+  return item.members.find((m) => vesselPartOf(m)) || null
+}
+
 function makeInstrument(id, withSticker = false, openCap = false) {
   const src = proto.get(id)
   const g = src ? src.clone(true) : new THREE.Group()
@@ -627,6 +979,25 @@ function makeInstrument(id, withSticker = false, openCap = false) {
     cz: (b.min.z + b.max.z) / 2,
   }
   g.userData.bbox = b
+  addInstrumentPorts(g, id, g.userData.box)
+
+  const pickProxy = new THREE.Mesh(
+    new THREE.BoxGeometry(
+      Math.max(g.userData.box.w * 1.12, 0.025),
+      g.userData.box.h * 1.02,
+      Math.max(g.userData.box.d * 1.12, 0.025),
+    ),
+    new THREE.MeshBasicMaterial(),
+  )
+  pickProxy.name = 'pick-proxy'
+  pickProxy.visible = false
+  pickProxy.position.set(
+    g.userData.box.cx,
+    g.userData.box.minY + g.userData.box.h / 2,
+    g.userData.box.cz,
+  )
+  g.add(pickProxy)
+
   if (withSticker) attachNameSticker(g, id, g.userData.box)
   return g
 }
@@ -811,7 +1182,17 @@ function buildCabinet() {
     const cellBottom = CAB_Y + CAB.h / 2 - CELL.h * (row + 1)
     obj.position.set(p.x - (bb.min.x + bb.max.x) / 2, cellBottom + 0.012 - bb.min.y, p.z)
     obj.userData.cell = { col, row }
+    obj.userData.cabId = ins.id
     scene.add(obj)
+
+    const hit = new THREE.Mesh(
+      new THREE.BoxGeometry(CELL.w * 0.92, CELL.h * 0.82, CELL.d * 0.9),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }),
+    )
+    hit.position.set(p.x, cellBottom + CELL.h * 0.48, CAB_Z + 0.01)
+    hit.userData.cabId = ins.id
+    hit.name = 'cabinet-hit'
+    scene.add(hit)
     // 3D 名牌贴在本格下方层板前沿，不随器材缩放
     const label = new THREE.Mesh(
       new THREE.PlaneGeometry(0.272, 0.068),
@@ -826,7 +1207,7 @@ function buildCabinet() {
     label.renderOrder = 20
     label.raycast = () => {}
     scene.add(label)
-    cabinetItems.push({ id: ins.id, name: ins.name, obj, label, out: 0, match: true })
+    cabinetItems.push({ id: ins.id, name: ins.name, obj, label, hit, out: 0, match: true })
   })
 }
 
@@ -956,6 +1337,7 @@ function setCabinetOut(id, delta) {
   const visible = c.out === 0 && c.match
   c.obj.visible = visible
   if (c.label) c.label.visible = visible
+  if (c.hit) c.hit.visible = visible
   if (c.out > 0 && cabSelObj === c.obj) setCabOutline(null)
 }
 
@@ -1612,9 +1994,13 @@ const selectedItems = computed(() => selected.value.map((u) => items.find((i) =>
 const selText = computed(() => {
   const n = selectedItems.value
   if (!n.length) return ''
-  return n.length === 2
-    ? t('chemLab3d.selectedTwo', { a: n[0].name, b: n[1].name })
-    : t('chemLab3d.selectedOne', { a: n[0].name })
+  if (n.length === 2) {
+    return t('chemLab3d.selectedTwo', { a: n[0].name, b: n[1].name })
+  }
+  if (n[0].isAssembly) {
+    return t('chemLab3d.selectedGroup', { n: n[0].members?.length || 0 })
+  }
+  return t('chemLab3d.selectedOne', { a: n[0].name })
 })
 
 /* ---------- 组装 / 拆除 ---------- */
@@ -1639,49 +2025,30 @@ function doAssemble() {
   const a = selectedItems.value[0]
   const b = selectedItems.value[1]
   if (!a || !b) return
+
   const block = findBlock(a, b)
   if (block) {
     showToast(t('chemLab3d.blockTip', { msg: block }), 'warn')
     return
   }
-  const rule = findRule(a, b)
-  if (!rule) {
+
+  const plan = findConnection(a, b)
+  if (!plan) {
     showToast(t('chemLab3d.noPort', { a: a.name, b: b.name }), 'warn')
     return
   }
-  const parts = a.parts.concat(b.parts)
-  const x = (a.obj.position.x + b.obj.position.x) / 2
-  const z = (a.obj.position.z + b.obj.position.z) / 2
-  const contents = a.contents.concat(b.contents)
-  removeItem(a, true)
-  removeItem(b, true)
-  const item = addItem(parts, rule[2], x, z)
-  item.contents = contents
-  item.children = parts
-  refreshLiquid(item)
-  selected.value = []
-  showToast(rule[3] ? `${item.name} —— ${rule[3]}` : item.name, 'ok')
+
+  const rule = findRule(a, b)
+  const label = rule?.[2] || t('chemLab3d.jointGround')
+  mergeAssembly(plan, label)
+  showToast(rule?.[3] ? `${label} —— ${rule[3]}` : t('chemLab3d.assembledOk', { label }), 'ok')
 }
 
 function doSplit() {
   if (selected.value.length !== 1) return
   const item = selectedItems.value[0]
-  if (!item || !item.children) return
-  const parts = item.parts
-  const half = Math.ceil(parts.length / 2)
-  const left = parts.slice(0, half)
-  const right = parts.slice(half)
-  const { x, z } = item.obj.position
-  const contents = item.contents
-  removeItem(item, true)
-  const a = addItem(left, INST_MAP[left[0]].name, x - 0.16, z)
-  const b = right.length ? addItem(right, INST_MAP[right[0]].name, x + 0.16, z) : null
-  if (contents.length) {
-    a.contents = contents.slice()
-    refreshLiquid(a)
-    }
-  void b
-  selected.value = []
+  if (!item?.isAssembly) return
+  splitAssembly(item)
   showToast(t('chemLab3d.splitDone'), 'ok')
 }
 
@@ -1694,6 +2061,7 @@ function doDrop() {
 
 /* ---------- 拾取与自由拖拽 ---------- */
 const pickPoint = new THREE.Vector3()
+let pickObject = null
 const dragDir = new THREE.Vector3()
 let downEmpty = false
 let downXY = [0, 0]
@@ -1704,6 +2072,7 @@ function toNDC(e) {
 }
 
 function pickItem(exclude = null) {
+  pickObject = null
   ray.setFromCamera(ndc, camera)
   const hits = ray.intersectObjects(itemsGroup.children, true)
   for (const hit of hits) {
@@ -1712,6 +2081,7 @@ function pickItem(exclude = null) {
     const item = o ? objectOf.get(o) : null
     if (!item || item === exclude) continue
     pickPoint.copy(hit.point)
+    pickObject = hit.object
     return item
   }
   return null
@@ -1729,12 +2099,15 @@ function pickReagentCabinet() {
 
 function pickCabinet() {
   ray.setFromCamera(ndc, camera)
-  const hits = ray.intersectObjects(cabinetItems.filter((c) => c.obj.visible).map((c) => c.obj), true)
+  const visible = cabinetItems.filter((c) => c.obj.visible)
+  const roots = visible.flatMap((c) => (c.hit ? [c.obj, c.hit] : [c.obj]))
+  const hits = ray.intersectObjects(roots, true)
   if (!hits.length) return null
   let o = hits[0].object
-  while (o && !o.userData.cell) o = o.parent
-  if (!o) return null
-  return cabinetItems.find((c) => c.obj === o) || null
+  let cabId = o.userData?.cabId
+  while (o && !o.userData?.cabId) o = o.parent
+  if (!cabId) cabId = o?.userData?.cabId
+  return visible.find((c) => c.id === cabId) || null
 }
 
 function planePoint(plane) {
@@ -1757,7 +2130,7 @@ function syncBodyFromObject(item) {
   item.body.wakeUp()
 }
 
-function startItemDrag(item, point, e) {
+function startItemDrag(item, point, e, wasSelected = selected.value.includes(item.uid)) {
   setCarried(item, true)
   camera.getWorldDirection(dragDir)
   const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(dragDir, point)
@@ -1767,7 +2140,7 @@ function startItemDrag(item, point, e) {
     plane,
     offset: item.obj.position.clone().sub(point),
     moved: false,
-    wasSel: selected.value.includes(item.uid),
+    wasSel: wasSelected,
     startX: e.clientX,
     startY: e.clientY,
   }
@@ -1808,8 +2181,9 @@ function onPointerDown(e) {
   if (hit) {
     controls.enabled = false
     setCabOutline(null)
-    if (!selected.value.includes(hit.uid)) toggleSelect(hit)
-    startItemDrag(hit, pickPoint, e)
+    const wasSelected = selected.value.includes(hit.uid)
+    if (!wasSelected) toggleSelect(hit)
+    startItemDrag(hit, pickPoint, e, wasSelected)
     return
   }
 
@@ -1912,7 +2286,8 @@ function finishPointer(e) {
   if (d.moved && d.item.reagentId && e) {
     toNDC(e)
     const target = pickItem(d.item)
-    if (target && vesselPartOf(target) && addReagent(target, d.item.reagentId)) {
+    const vesselTarget = reagentVesselOwner(target, pickObject)
+    if (vesselTarget && addReagent(vesselTarget, d.item.reagentId)) {
       removeItem(d.item)
       selected.value = []
       syncOutline()
@@ -1940,6 +2315,7 @@ function applySearch() {
     const visible = c.match && c.out === 0
     c.obj.visible = visible
     if (c.label) c.label.visible = visible
+    if (c.hit) c.hit.visible = visible
   })
 }
 
@@ -2122,7 +2498,7 @@ onBeforeUnmount(() => {
 const showBar = computed(() => selected.value.length > 0)
 const selOneAssembled = computed(() => {
   const one = selectedItems.value[0]
-  return selected.value.length === 1 && !!one?.children
+  return selected.value.length === 1 && !!one?.isAssembly
 })
 </script>
 
