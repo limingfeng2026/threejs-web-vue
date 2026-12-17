@@ -847,6 +847,9 @@ export default {
                 if (itemChild.isMesh) itemChild.material = this.createGlassMaterial()
               })
             }
+            if(child.name === 'beijingqiang') { // 假设门对象名称为 'Door'
+              child.visible = false
+            }
             // 地板（dimian）叠 SceneView 自带的地板反射，并把砖面压暗一档，免得在暗背景里发灰发亮
             if (child.isMesh && (child.name.indexOf('dimian') !== -1 || child.name.indexOf('Line026') !== -1)) {
               this.sceneView.addFloorReflections(child)
