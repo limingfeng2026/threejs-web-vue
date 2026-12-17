@@ -1,5 +1,10 @@
 // 各案例頁文案
 export default {
+  labApparatus: {
+  eyebrow: 'CHEMISTRY LAB / APPARATUS',
+  title: '常用化學實驗儀器',
+  subtitle: '懸停查看儀器名稱與材質說明',
+},
   sceneLoading: {
     title: '場景載入中',
     status: '正在準備渲染資源'
@@ -215,7 +220,22 @@ export default {
     loadingText: '正在載入模型',
     loadFail: '場景載入失敗',
     pathEmpty: '還沒有拾取任何點位',
-    pathExported: '已匯出 {n} 個點，JSON 已列印到主控台'
+    pathExported: '已匯出 {n} 個點，JSON 已列印到主控台',
+    hud: {
+      title: '辦公資產三維總覽',
+      subtitle: 'ASSET DIGITAL TWIN · 19F',
+      live: '即時',
+      assets: '資產總數',
+      piece: '件',
+      idle: '閒置資產',
+      occupancy: '在役率',
+      occupancyNote: '在用 / 總數',
+      byType: '按資產類型',
+      byRegion: '區域資產分布',
+      regionRank: '區域資產排行',
+      online: '線上',
+      regionUnit: '管控區域'
+    }
   },
   assetList: {
     searchPlaceholder: '搜尋編號 / 名稱 / 使用人員',

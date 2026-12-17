@@ -2,6 +2,15 @@
   <div class="asset-three-view">
     <div ref="views" class="asset-three-container"></div>
 
+    <!-- 大屏看板：标题 + 左右数据卡，公共组件 -->
+    <big-screen-hud
+      :title="$t('assetThree.hud.title')"
+      :subtitle="$t('assetThree.hud.subtitle')"
+      :left-cards="hudLeftCards"
+      :right-cards="hudRightCards"
+      :status-items="hudStatus"
+    />
+
     <!-- 区域点击后的列表卡片 -->
     <asset-list-card
       ref="assetCard"
@@ -98,6 +107,8 @@ import PathDrawTool from './PathDrawTool'
 import RegionPlane from './RegionPlane'
 import AssetListCard from './AssetListCard.vue'
 import LoadingOverlay from './LoadingOverlay.vue'
+// 大屏看板：公共组件，其他页面直接 import 就能复用
+import BigScreenHud from '@/components/BigScreenHud/index.vue'
 // 区域数据（点位 / shader 配置 / 资产）统一放 regionConfig.js
 import { REGION_CONFIG } from './regionConfig'
 // 程序化天空 / 环境贴图（渐变 + 云 + PMREM）统一放 environment.js
@@ -135,7 +146,7 @@ const OUTSIDE_CAMERA = { near: 5.8, far: 5000, minDistance: 0.5, maxDistance: 58
 const INNER_CAMERA = { near: 0.5, far: 5000, minDistance: 1, maxDistance: 100, panLimit: 30 }
 export default {
   name: 'AssetThree',
-  components: { AssetListCard, LoadingOverlay },
+  components: { AssetListCard, LoadingOverlay, BigScreenHud },
   data() {
     return {
       progress: 0,
@@ -239,6 +250,87 @@ export default {
       this.sceneView.clear()
       this.sceneView = null
     }
+  },
+  // 看板数据全部从 regionConfig 现算，改区域/资产不用动这里
+  computed: {
+    hudStats() {
+      const all = REGION_CONFIG.flatMap((r) => r.assets || [])
+      const total = all.length
+      const inUse = all.filter((a) => a.status === '使用中').length
+
+      const typeMap = new Map()
+      all.forEach((a) => typeMap.set(a.name, (typeMap.get(a.name) || 0) + 1))
+      const byType = [...typeMap]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([name, value]) => ({ name, value }))
+
+      const byRegion = REGION_CONFIG.map((r) => ({ name: r.title, value: (r.assets || []).length }))
+        .sort((a, b) => b.value - a.value)
+        .slice(0, 4)
+      const peak = Math.max(...byRegion.map((d) => d.value), 1)
+
+      return {
+        regions: REGION_CONFIG.length,
+        total,
+        inUse,
+        idle: total - inUse,
+        rate: total ? (inUse / total) * 100 : 0,
+        byType,
+        byRegion,
+        spark: byRegion.map((d) => Math.round((d.value / peak) * 100)),
+      }
+    },
+    hudLeftCards() {
+      const t = this.$t
+      const s = this.hudStats
+      return [
+        {
+          type: 'kpi',
+          label: t('assetThree.hud.assets'),
+          hint: t('assetThree.hud.live'),
+          value: s.total,
+          unit: t('assetThree.hud.piece'),
+          spark: s.spark,
+        },
+        { type: 'bars', label: t('assetThree.hud.byType'), data: s.byType },
+        {
+          type: 'list',
+          label: t('assetThree.hud.byRegion'),
+          data: s.byRegion.map((d) => ({ name: d.name, value: d.value, tag: t('assetThree.hud.piece') })),
+        },
+      ]
+    },
+    hudRightCards() {
+      const t = this.$t
+      const s = this.hudStats
+      return [
+        {
+          type: 'gauge',
+          label: t('assetThree.hud.occupancy'),
+          value: Number(s.rate.toFixed(1)),
+          digits: 1,
+          total: 100,
+          unit: '%',
+          note: t('assetThree.hud.occupancyNote'),
+        },
+        {
+          type: 'kpi',
+          label: t('assetThree.hud.idle'),
+          value: s.idle,
+          unit: t('assetThree.hud.piece'),
+          spark: s.spark.slice().reverse(),
+        },
+        { type: 'bars', label: t('assetThree.hud.regionRank'), data: s.byRegion, max: Math.max(...s.byRegion.map((d) => d.value), 1) },
+      ]
+    },
+    hudStatus() {
+      const t = this.$t
+      return [
+        { label: t('assetThree.hud.online'), value: '3D', tone: 'ok' },
+        { label: t('assetThree.hud.regionUnit'), value: this.hudStats.regions },
+      ]
+    },
   },
   methods: {
     // 往每帧任务表里注册/替换一个任务（同 key 只留一份，重复调用不会叠加）
@@ -1258,7 +1350,7 @@ export default {
 /* 全屏按钮：和资产卡片同一套玻璃质感 + 冷蓝 主色，只留四角细角标做科技感，不再挂旋转虚线环 */
 .back-btn {
   position: absolute;
-  top: 16px;
+  top: 84px;
   left: 16px;
   z-index: 2;
   display: flex;
@@ -1325,7 +1417,7 @@ export default {
 
 .fullscreen-btn-wrapper {
   position: absolute;
-  top: 16px;
+  top: 84px;
   right: 16px;
   z-index: 1;
   display: flex;
@@ -1457,7 +1549,7 @@ export default {
 
 .path-tool-wrapper {
   position: absolute;
-  top: 24px;
+  top: 88px;
   right: 76px;
   z-index: 10;
   text-align: right;

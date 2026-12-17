@@ -1,5 +1,10 @@
 // 各案例页文案：按页面名分组，键名与页面内 t('xxx.yyy') 对应
 export default {
+  labApparatus: {
+  eyebrow: 'CHEMISTRY LAB / APPARATUS',
+  title: '常用化学实验仪器',
+  subtitle: '悬停查看仪器名称与材质说明',
+},
   sceneLoading: {
     title: '场景加载中',
     status: '正在准备渲染资源'
@@ -215,7 +220,22 @@ export default {
     loadingText: '正在加载模型',
     loadFail: '场景加载失败',
     pathEmpty: '还没有拾取任何点位',
-    pathExported: '已导出 {n} 个点，JSON 已打印到控制台'
+    pathExported: '已导出 {n} 个点，JSON 已打印到控制台',
+    hud: {
+      title: '办公资产三维总览',
+      subtitle: 'ASSET DIGITAL TWIN · 19F',
+      live: '实时',
+      assets: '资产总数',
+      piece: '件',
+      idle: '闲置资产',
+      occupancy: '在役率',
+      occupancyNote: '在用 / 总数',
+      byType: '按资产类型',
+      byRegion: '区域资产分布',
+      regionRank: '区域资产排行',
+      online: '在线',
+      regionUnit: '管控区域'
+    }
   },
   assetList: {
     searchPlaceholder: '搜索编号 / 名称 / 使用人员',

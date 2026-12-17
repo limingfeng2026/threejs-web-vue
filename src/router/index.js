@@ -69,6 +69,12 @@ const routes = [
     meta: { titleKey: 'projects.fxBuilding.title', scene: true },
   },
   {
+    path: '/lab-apparatus',
+    name: 'LabApparatus',
+    component: () => import('@/views/LabApparatus/index.vue'),
+    meta: { titleKey: 'labApparatus.title', scene: true },
+  },
+  {
     path: '/about',
     name: 'About',
     component: () => import('@/views/About.vue'),

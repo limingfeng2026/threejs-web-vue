@@ -108,6 +108,12 @@ export const projectList = [
     tags: ['gradient', 'wavefront', 'distanceField'],
     thumbnail: thumb('fx-building.jpg'),
   },
+  {
+    path: '/lab-apparatus',
+    key: 'labApparatus',
+    tags: ['sceneBuild', 'asset'],
+    thumbnail: thumb('lab-apparatus.jpg'),
+  },
 ]
 
 // 项目的归属分类：由 tags 推导，不从项目上手写

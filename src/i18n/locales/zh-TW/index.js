@@ -73,6 +73,10 @@ export default {
     fxBuilding: {
       title: '著色器 · 樓體波前',
       desc: '整片樓群合併成一個 mesh：按自身高度做底→頂漸變，波前從中心逐層揭樓。'
+    },
+    labApparatus: {
+      title: '常用化學實驗儀器',
+      desc: '50 件常用實驗器材參數化建模，懸停查看名稱與材質說明。'
     }
   },
   tags: {

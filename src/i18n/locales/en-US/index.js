@@ -73,6 +73,10 @@ export default {
     fxBuilding: {
       title: 'Shader · Facade Wavefront',
       desc: 'A whole block merged into one mesh: height-based gradient with buildings revealed from the center.'
+    },
+    labApparatus: {
+      title: 'Lab Apparatus Gallery',
+      desc: '50 common lab apparatuses built procedurally; hover to inspect name and material.'
     }
   },
   tags: {
