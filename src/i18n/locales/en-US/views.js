@@ -1,5 +1,10 @@
 // Per-page copy, grouped by page name; keys mirror t('xxx.yyy') in the views
 export default {
+  labApparatus: {
+  eyebrow: 'CHEMISTRY LAB / APPARATUS',
+  title: 'Lab Apparatus Gallery',
+  subtitle: 'Hover an item to see its name and material',
+},
   sceneLoading: {
     title: 'Loading scene',
     status: 'Preparing render resources'
@@ -220,7 +225,22 @@ export default {
     loadingText: 'Loading models',
     loadFail: 'Failed to load the scene',
     pathEmpty: 'No points picked yet',
-    pathExported: '{n} points exported, JSON printed to the console'
+    pathExported: '{n} points exported, JSON printed to the console',
+    hud: {
+      title: 'Office Asset Digital Twin',
+      subtitle: 'ASSET DIGITAL TWIN · 19F',
+      live: 'Live',
+      assets: 'Total assets',
+      piece: 'pcs',
+      idle: 'Idle assets',
+      occupancy: 'In service',
+      occupancyNote: 'in use / total',
+      byType: 'By asset type',
+      byRegion: 'Assets by area',
+      regionRank: 'Area ranking',
+      online: 'Online',
+      regionUnit: 'Areas'
+    }
   },
   assetList: {
     searchPlaceholder: 'Search code / name / user',
