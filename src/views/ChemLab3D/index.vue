@@ -8,7 +8,7 @@ import {
   INSTS, INST_MAP, CAT_LABEL, VESSEL_IDS, REAL_SIZE, MODEL_URL,
   REAGENTS, RG_MAP, REACTION_MAP,
 } from './labModel'
-import { V, grp, smoothGlassGeometry } from './lib/chemUtils'
+import { grp, smoothGlassGeometry } from './lib/chemUtils'
 import {
   COLS, ROWS, CELL, SHELF_T, CAB, CAB_Y, CAB_Z,
   BENCH, BENCH_TOP_T, BENCH_Y, RG_CAB, ROOM, CAMERA_HOME,
@@ -20,6 +20,7 @@ import {
   attachNameSticker,
 } from './lib/labels'
 import { createFlameSystem } from './lib/flame'
+import { createFpsController } from './lib/fpsControls'
 
 const { t } = useI18n()
 const container = ref(null)
@@ -27,6 +28,13 @@ const toast = reactive({ text: '', kind: '', on: false })
 const selected = ref([])
 const query = ref('')
 const searchEl = ref(null)
+const detectTouchMode = () => (
+  window.matchMedia?.('(pointer: coarse)').matches
+  || navigator.maxTouchPoints > 0
+  || 'ontouchstart' in window
+  || window.innerWidth <= 820
+)
+const touchMode = ref(detectTouchMode())
 
 let sceneView = null
 let scene = null
@@ -265,27 +273,135 @@ function addRoomReflections() {
     sceneView.addFloorReflection(floor, {
       name: 'FloorReflection',
       color: 0xd6e8f4,
-      reflectStrength: 0.32,
-      fresnelPower: 2.35,
-      blur: 2.4,
-      edgeFade: 0.24,
-      textureSize: 1024,
+      reflectStrength: 0.5,
+      fresnelPower: 1.6,
+      blur: 2.2,
+      edgeFade: 0.22,
+      textureSize: 512,
       reflectGap: 0.002,
+      receiveShadow: true,
     })
   }
   if (benchTop) {
     sceneView.addFloorReflection(benchTop, {
       name: 'BenchTopReflection',
       color: 0xdcebf5,
-      reflectStrength: 0.2,
-      fresnelPower: 2.8,
+      reflectStrength: 0.3,
+      fresnelPower: 1.8,
       blur: 1.7,
       edgeFade: 0.1,
-      textureSize: 512,
+      textureSize: 256,
       reflectGap: 0.0015,
       receiveShadow: true,
     })
   }
+}
+
+function tuneRoomMaterials(root) {
+  root.traverse((o) => {
+    if (!o.isMesh) return
+    const name = typeof o.name === 'string' ? o.name : ''
+    const mats = Array.isArray(o.material) ? o.material : [o.material]
+    mats.forEach((mat) => {
+      if (!mat) return
+      const matName = typeof mat.name === 'string' ? mat.name : ''
+      const isGlass = /glass/i.test(name) || /room_glass/i.test(matName)
+      const isView = name === 'window-view' || /window_view/i.test(matName)
+
+      if (isView) {
+        // 窗外远景片改成极淡的蓝色辉光，让太阳光从窗洞透进来
+        mat.transparent = true
+        mat.opacity = 0.05
+        mat.depthWrite = false
+        mat.side = THREE.DoubleSide
+        mat.color?.set(0x7fa8c8)
+        if (mat.emissive) {
+          mat.emissive.set(0x5f8fb4)
+          mat.emissiveIntensity = 0.55
+        }
+        mat.needsUpdate = true
+        o.renderOrder = 1
+        return
+      }
+
+      if (isGlass) {
+        mat.transparent = true
+        mat.opacity = /door/i.test(name) ? 0.22 : 0.15
+        mat.depthWrite = false
+        mat.side = THREE.DoubleSide
+        mat.roughness = 0.03
+        mat.metalness = 0
+        mat.envMapIntensity = 1.3
+        if ('transmission' in mat && !softwareGL) {
+          mat.transmission = 0.3
+          mat.thickness = 0.01
+          mat.ior = 1.45
+        }
+        if ('clearcoat' in mat) {
+          mat.clearcoat = 1
+          mat.clearcoatRoughness = 0.04
+        }
+        mat.needsUpdate = true
+        o.renderOrder = 2
+        return
+      }
+
+      if (!mat.emissive) return
+      if (name.startsWith('ceiling-lamp')) {
+        mat.color?.set(0xfff2dc)
+        mat.emissive.set(0xffe2b8)
+        mat.emissiveIntensity = 0.82
+      }
+    })
+  })
+}
+
+function addCeilingLights(root) {
+  const fallbackZ = [0.55, 2.35]
+  fallbackZ.forEach((z, i) => {
+    const lamp = root.getObjectByName(`ceiling-lamp-${i === 0 ? 'a' : 'b'}`)
+    const pos = lamp
+      ? new THREE.Box3().setFromObject(lamp).getCenter(new THREE.Vector3())
+      : new THREE.Vector3(0, 3.49, z)
+    pos.y -= 0.08
+
+    const target = new THREE.Object3D()
+    target.position.set(pos.x, 0.86, pos.z - 0.12)
+    const light = new THREE.SpotLight(0xffe6c6, 65, 7, 0.9, 0.9, 1.7)
+    light.position.copy(pos)
+    light.target = target
+    light.castShadow = true
+    light.shadow.mapSize.set(1024, 1024)
+    light.shadow.camera.near = 0.2
+    light.shadow.camera.far = 8
+    light.shadow.camera.fov = 55
+    light.shadow.bias = -0.0003
+    light.shadow.normalBias = 0.03
+    scene.add(target, light)
+  })
+}
+
+// 门窗外的夜空穹顶，让透过玻璃能看到天际渐变而不是纯黑
+function addNightSky() {
+  const c = document.createElement('canvas')
+  c.width = 16
+  c.height = 256
+  const ctx = c.getContext('2d')
+  const g = ctx.createLinearGradient(0, 0, 0, 256)
+  g.addColorStop(0, '#060b14')
+  g.addColorStop(0.55, '#0c1a2c')
+  g.addColorStop(1, '#1a2f44')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, 16, 256)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(22, 32, 16),
+    new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, depthWrite: false, fog: false }),
+  )
+  sky.renderOrder = -1
+  sky.raycast = () => {}
+  scene.add(sky)
 }
 
 function loadRoom() {
@@ -294,13 +410,19 @@ function loadRoom() {
       ROOM_URL,
       (gltf) => {
         roomRoot = gltf.scene
+        const noShadow = new Set([
+          'window-glass', 'door-glass', 'window-view',
+          'ceiling-lamp-a', 'ceiling-lamp-b',
+        ])
         roomRoot.traverse((o) => {
           if (o.isMesh) {
-            o.castShadow = true
+            o.castShadow = !noShadow.has(o.name)
             o.receiveShadow = true
           }
         })
+        tuneRoomMaterials(roomRoot)
         scene.add(roomRoot)
+        addCeilingLights(roomRoot)
         addRoomReflections()
         roomReady = true
         tryPopulateDynamic()
@@ -1241,43 +1363,102 @@ function addReagent(item, rid) {
   return true
 }
 
+const PLAYER_RADIUS = 0.24
+const PLAYER_BOXES = [
+  {
+    minX: -BENCH.w / 2 - PLAYER_RADIUS,
+    maxX: BENCH.w / 2 + PLAYER_RADIUS,
+    minZ: BENCH.z - BENCH.d / 2 - PLAYER_RADIUS,
+    maxZ: BENCH.z + BENCH.d / 2 + PLAYER_RADIUS,
+  },
+  {
+    minX: RG_CAB.x - RG_CAB.d / 2 - PLAYER_RADIUS,
+    maxX: RG_CAB.x + RG_CAB.d / 2 + PLAYER_RADIUS,
+    minZ: RG_CAB.z - RG_CAB.w / 2 - PLAYER_RADIUS,
+    maxZ: RG_CAB.z + RG_CAB.w / 2 + PLAYER_RADIUS,
+  },
+]
+
+function canPlayerStand(x, z) {
+  if (
+    x < ROOM.minX + PLAYER_RADIUS || x > ROOM.maxX - PLAYER_RADIUS ||
+    z < ROOM.minZ + PLAYER_RADIUS || z > ROOM.maxZ - PLAYER_RADIUS
+  ) return false
+  return !PLAYER_BOXES.some((b) => (
+    x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ
+  ))
+}
+
+function movePlayer(dx, dz) {
+  const p = camera.position
+  if (canPlayerStand(p.x + dx, p.z)) p.x += dx
+  if (canPlayerStand(p.x, p.z + dz)) p.z += dz
+}
+
+function updateTouchMode() {
+  touchMode.value = detectTouchMode()
+}
+
+function holdMove(dir, pressed, event) {
+  event.preventDefault()
+  controls?.pressDirection(dir, pressed)
+}
+
 /* ---------- 初始化 ---------- */
 function resetView() {
-  camera.position.set(...CAMERA_HOME.position)
-  controls.target.set(...CAMERA_HOME.target)
-  controls.update()
+  controls.reset(CAMERA_HOME.position, CAMERA_HOME.target)
 }
 
 /** 相机活动范围交给 controls 的 panLimit 管，逐帧夹紧会白白吃掉性能 */
 onMounted(() => {
   sceneView = new SceneView(container.value, {
-    bgColor: 0x0a1016,
+    bgColor: 0x0a1118,
     environment: true,
-    environmentIntensity: 0.68,
+    environmentIntensity: 0.35,
+    backgroundIntensity: 0,
     shadowMapEnabled: true,
+    shadowMapType: THREE.PCFShadowMap,
     floor: { enabled: false },
     camera: { fov: 58, near: 0.01, far: 30 },
-    fog: { enabled: true, color: 0x0a1016, near: 7.2, far: 22 },
-    ambLight: { enabled: true, color: 0xdfeaf2, intensity: 0.66 },
-    dirLight: { enabled: true, color: 0xffffff, intensity: 1.55, position: { x: 1.8, y: 3.4, z: 2.8 } },
-    control: {
+    quality: { maxPixelRatio: 1.5 },
+    fog: { enabled: true, color: 0x0a1118, near: 5.5, far: 15 },
+    ambLight: { enabled: true, color: 0x9fb4c8, intensity: 0.16 },
+    hemiLight: {
       enabled: true,
-      type: 'orbit',
-      enableDamping: false,
-      maxDistance: 4.05,
-      minDistance: 0.05,
-      minPolarAngle: THREE.MathUtils.degToRad(18),
-      maxPolarAngle: THREE.MathUtils.degToRad(98),
-      panLimit: {
-        enabled: true,
-        min: { x: -2.35, y: 0.68, z: -0.78 },
-        max: { x: 2.35, y: 3.25, z: 3.15 },
-      },
+      skyColor: 0x9fbcd6,
+      groundColor: 0x3a2a20,
+      intensity: 0.14,
     },
+    dirLight: {
+      enabled: true,
+      color: 0xfff0d8,
+      intensity: 1.5,
+      position: { x: -6.6, y: 3.0, z: -0.1 },
+      target: { x: 0.4, y: 0.2, z: -0.3 },
+      castShadow: true,
+      shadowCameraLeft: -4,
+      shadowCameraRight: 4,
+      shadowCameraTop: 5,
+      shadowCameraBottom: -3,
+      shadowCameraNear: 0.5,
+      shadowCameraFar: 18,
+      shadowCameraMapSize: { width: 1024, height: 1024 },
+      shadowRadius: 4,
+      blurSamples: 8,
+      shadowIntensity: 0.5,
+      bias: -0.0004,
+      normalBias: 0.02,
+    },
+    control: { enabled: false },
     postProcessing: {
       enabled: true,
       smaa: { enabled: true },
       bloom: { enabled: false },
+      vignette: { enabled: true, offset: 1.35, darkness: 0.38 },
+      output: {
+        toneMapping: THREE.ACESFilmicToneMapping,
+        toneMappingExposure: 0.88,
+      },
       outline: {
         enabled: true,
         edgeStrength: 6,
@@ -1292,7 +1473,6 @@ onMounted(() => {
 
   scene = sceneView.scene
   camera = sceneView.camera
-  controls = sceneView.controls
   renderer = sceneView.renderer
   try {
     const gl = renderer.getContext()
@@ -1304,20 +1484,20 @@ onMounted(() => {
   }
   camera.fov = CAMERA_HOME.fov
   camera.updateProjectionMatrix()
-  // 只在正面 ±75° 内环绕，避免绕到柜子背面或被墙挡
-  controls.minAzimuthAngle = -Math.PI * 0.42
-  controls.maxAzimuthAngle = Math.PI * 0.42
+  touchMode.value = detectTouchMode()
+  window.addEventListener('resize', updateTouchMode)
+  controls = createFpsController(camera, renderer.domElement, {
+    move: movePlayer,
+    isLookBlocked: () => !!drag,
+    isMovementBlocked: () => !!drag,
+  })
 
-  const spot = new THREE.SpotLight(0xffffff, 24, 7.2, 0.66, 0.58, 1.6)
-  spot.position.set(0, 3.15, 1.05)
-  spot.target.position.set(0, BENCH_Y, BENCH.z)
-  scene.add(spot)
-  scene.add(spot.target)
-
-  // HDR 异步加载完成后再兜底一次 IBL 强度
+  // HDR 只保留玻璃反射所需的弱环境光，背景固定为室内暗色
   sceneView.whenReady?.().then(() => {
-    if (scene) scene.environmentIntensity = 0.68
-    if (renderer) renderer.toneMappingExposure = 0.9
+    if (!scene) return
+    scene.environmentIntensity = 0.35
+    scene.background = new THREE.Color(0x0a1118)
+    if (renderer) renderer.toneMappingExposure = 0.88
   })
 
   itemsGroup = new THREE.Group()
@@ -1325,6 +1505,7 @@ onMounted(() => {
   debrisGroup = new THREE.Group()
   scene.add(debrisGroup)
 
+  addNightSky()
   initPhysics()
   resetView()
   loadRoom()
@@ -1341,6 +1522,7 @@ onMounted(() => {
   sceneView.animateCallback = (delta) => {
     const dt = delta || 0.016
     elapsed += dt
+    controls?.update(dt)
     syncPhysics(dt)
     updateFlames(elapsed)
   }
@@ -1354,6 +1536,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerup', onPointerUp, true)
   window.removeEventListener('pointercancel', onPointerCancel, true)
   window.removeEventListener('blur', onPointerCancel)
+  window.removeEventListener('resize', updateTouchMode)
+  controls?.dispose?.()
+  controls = null
   flameSystem.reset()
   items.length = 0
   debris.length = 0
@@ -1405,6 +1590,43 @@ const showBar = computed(() => selected.value.length > 0)
           {{ t('chemLab3d.remove') }}
         </el-button>
         <el-button size="small" text @click="selected = []">{{ t('chemLab3d.cancel') }}</el-button>
+      </div>
+
+      <div class="cl__hint">{{ touchMode ? t('chemLab3d.touchHint') : t('chemLab3d.walkHint') }}</div>
+
+      <div class="cl__pad" :class="{ 'is-show': touchMode }" @contextmenu.prevent>
+        <button
+          class="cl__pad-btn is-up"
+          :aria-label="t('chemLab3d.moveForward')"
+          @pointerdown="holdMove('forward', true, $event)"
+          @pointerup="holdMove('forward', false, $event)"
+          @pointercancel="holdMove('forward', false, $event)"
+          @pointerleave="holdMove('forward', false, $event)"
+        >▲</button>
+        <button
+          class="cl__pad-btn is-left"
+          :aria-label="t('chemLab3d.moveLeft')"
+          @pointerdown="holdMove('left', true, $event)"
+          @pointerup="holdMove('left', false, $event)"
+          @pointercancel="holdMove('left', false, $event)"
+          @pointerleave="holdMove('left', false, $event)"
+        >◀</button>
+        <button
+          class="cl__pad-btn is-down"
+          :aria-label="t('chemLab3d.moveBack')"
+          @pointerdown="holdMove('back', true, $event)"
+          @pointerup="holdMove('back', false, $event)"
+          @pointercancel="holdMove('back', false, $event)"
+          @pointerleave="holdMove('back', false, $event)"
+        >▼</button>
+        <button
+          class="cl__pad-btn is-right"
+          :aria-label="t('chemLab3d.moveRight')"
+          @pointerdown="holdMove('right', true, $event)"
+          @pointerup="holdMove('right', false, $event)"
+          @pointercancel="holdMove('right', false, $event)"
+          @pointerleave="holdMove('right', false, $event)"
+        >▶</button>
       </div>
     </div>
   </div>
@@ -1538,6 +1760,71 @@ const showBar = computed(() => selected.value.length > 0)
   font-size: 12px;
   color: #a9bccb;
   white-space: nowrap;
+}
+.cl__hint {
+  position: absolute;
+  right: 16px;
+  bottom: 18px;
+  z-index: 5;
+  max-width: 230px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #9fb3c4;
+  background: rgba(10, 18, 25, 0.68);
+  border: 1px solid rgba(44, 61, 77, 0.72);
+  pointer-events: none;
+}
+.cl__pad {
+  position: absolute;
+  left: 18px;
+  bottom: 22px;
+  z-index: 10;
+  display: none;
+  grid-template-columns: repeat(3, 52px);
+  grid-template-rows: repeat(3, 52px);
+  gap: 6px;
+  pointer-events: auto;
+  touch-action: none;
+}
+.cl__pad.is-show {
+  display: grid;
+}
+@media (pointer: coarse), (max-width: 820px) {
+  .cl__pad {
+    display: grid;
+  }
+}
+.cl__pad-btn {
+  border: 1px solid rgba(94, 126, 145, 0.55);
+  border-radius: 14px;
+  color: #d9ecf5;
+  background: rgba(17, 31, 41, 0.72);
+  backdrop-filter: blur(8px);
+  font-size: 16px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cl__pad-btn:active {
+  background: rgba(46, 230, 200, 0.32);
+  border-color: #2ee6c8;
+}
+.cl__pad-btn.is-up { grid-column: 2; grid-row: 1; }
+.cl__pad-btn.is-left { grid-column: 1; grid-row: 2; }
+.cl__pad-btn.is-down { grid-column: 2; grid-row: 3; }
+.cl__pad-btn.is-right { grid-column: 3; grid-row: 2; }
+@media (pointer: coarse), (max-width: 768px) {
+  .cl__hint {
+    right: 12px;
+    bottom: 184px;
+    max-width: 44%;
+    font-size: 10px;
+  }
+  .cl__bar {
+    bottom: 178px;
+  }
 }
 .fade-enter-active,
 .fade-leave-active {

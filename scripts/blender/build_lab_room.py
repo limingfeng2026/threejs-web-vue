@@ -48,6 +48,51 @@ def material(name, color, roughness=0.6, metallic=0.0, alpha=1.0, emission=None)
     return mat
 
 
+def load_image(name, filename, colorspace='sRGB'):
+    """从 scripts/blender/textures 加载贴图并打包进 GLB。"""
+    path = os.path.join(os.path.dirname(__file__), 'textures', filename)
+    if not os.path.exists(path):
+        raise FileNotFoundError('缺少贴图文件: %s' % path)
+    img = bpy.data.images.load(path)
+    img.name = name
+    if colorspace:
+        img.colorspace_settings.name = colorspace
+    img.pack()
+    return img
+
+
+def marble_floor_material(repeats=6.0):
+    """用 ambientCG CC0 白色大理石贴图构建地面材质，repeats 控制平铺密度。"""
+    diff = load_image('marble_white_diff', 'marble_white_diff_2k.jpg', 'sRGB')
+    rough = load_image('marble_white_rough', 'marble_white_rough_2k.jpg', 'Non-Color')
+    mat = bpy.data.materials.new('MAT_floor_marble')
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get('Principled BSDF')
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+
+    # 地板顶面非正方形，按世界尺寸缩放 UV 保持方形平铺
+    floor_w = ROOM['maxX'] - ROOM['minX']
+    floor_d = ROOM['maxZ'] - ROOM['minZ']
+    coord = nodes.new('ShaderNodeTexCoord')
+    mapping = nodes.new('ShaderNodeMapping')
+    mapping.inputs['Scale'].default_value = (repeats, repeats * floor_d / floor_w, 1.0)
+    links.new(mapping.inputs['Vector'], coord.outputs['UV'])
+
+    diff_tex = nodes.new('ShaderNodeTexImage')
+    diff_tex.image = diff
+    links.new(diff_tex.inputs['Vector'], mapping.outputs['Vector'])
+    links.new(bsdf.inputs['Base Color'], diff_tex.outputs['Color'])
+
+    rough_tex = nodes.new('ShaderNodeTexImage')
+    rough_tex.image = rough
+    links.new(rough_tex.inputs['Vector'], mapping.outputs['Vector'])
+    links.new(bsdf.inputs['Roughness'], rough_tex.outputs['Color'])
+
+    bsdf.inputs['Metallic'].default_value = 0.0
+    return mat
+
+
 def p3(x, y, z):
     # glTF 导出时 Blender +Z 会转成 Three +Y，Three +Z 对应 Blender -Y。
     return (x, -z, y)
@@ -116,7 +161,24 @@ def build_room(mats):
     box('chem-ceiling', cx, ROOM['h'] + 0.02, cz, w, 0.04, d, mats['ceiling'])
 
     door_z = (door['z1'] + door['z2']) / 2
-    box('door', left_x + 0.035, 1.04, door_z, 0.05, 2.08, door['z2'] - door['z1'] - 0.08, mats['door'], 0.006)
+    door_w = door['z2'] - door['z1'] - 0.08
+    glass_h, glass_w = 0.48, 0.32
+    glass_y1, glass_y2 = 1.58 - glass_h / 2, 1.58 + glass_h / 2
+    door_top = 2.08
+
+    # 门板拆成玻璃洞四周的四块，避免实心门板挡在玻璃后面。
+    box('door-bottom', left_x + 0.035, glass_y1 / 2, door_z,
+        0.05, glass_y1, door_w, mats['door'], 0.006)
+    box('door-top-panel', left_x + 0.035, (glass_y2 + door_top) / 2, door_z,
+        0.05, door_top - glass_y2, door_w, mats['door'], 0.006)
+    stile_w = (door_w - glass_w) / 2
+    for side, zc in (
+        ('a', door_z - glass_w / 2 - stile_w / 2),
+        ('b', door_z + glass_w / 2 + stile_w / 2),
+    ):
+        box(f'door-stile-{side}', left_x + 0.035, (glass_y1 + glass_y2) / 2, zc,
+            0.05, glass_h, stile_w, mats['door'], 0.006)
+
     for z in (door['z1'], door['z2']):
         box('door-frame', left_x + 0.045, 1.11, z, 0.1, 2.22, 0.08, mats['frame'], 0.004)
     box('door-frame-top', left_x + 0.045, door['y2'] + 0.03, door_z,
@@ -235,7 +297,7 @@ def main():
     clear_scene()
     mats = {
         'wall': material('MAT_wall', (0.78, 0.83, 0.86), 0.94),
-        'floor': material('MAT_floor', (0.55, 0.60, 0.63), 0.32, 0.14),
+        'floor': marble_floor_material(),
         'ceiling': material('MAT_ceiling', (0.88, 0.91, 0.93), 0.9),
         'wood': material('MAT_lab_wood', (0.46, 0.28, 0.16), 0.62, 0.05),
         'bench': material('MAT_bench_top', (0.17, 0.23, 0.27), 0.24, 0.34),

@@ -15,7 +15,7 @@ export const RG_CAB = { w: 0.92, h: 1.12, d: 0.26, x: 3.455, y: 1.62, z: -0.43, 
 export const ROOM = { minX: -3.6, maxX: 3.6, minZ: -1.1, maxZ: 4.1, h: 3.6 }
 
 export const CAMERA_HOME = {
-  position: [-0.38, 1.86, 3.32],
-  target: [0.05, 1.36, -0.24],
-  fov: 62,
+  position: [0, 1.62, 2.72],
+  target: [0, 1.28, -0.55],
+  fov: 66,
 }
