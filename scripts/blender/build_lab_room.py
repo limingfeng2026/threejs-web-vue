@@ -61,10 +61,10 @@ def load_image(name, filename, colorspace='sRGB'):
     return img
 
 
-def marble_floor_material(repeats=6.0):
-    """用 ambientCG CC0 白色大理石贴图构建地面材质，repeats 控制平铺密度。"""
-    diff = load_image('marble_white_diff', 'marble_white_diff_2k.jpg', 'sRGB')
-    rough = load_image('marble_white_rough', 'marble_white_rough_2k.jpg', 'Non-Color')
+def marble_floor_material(repeats=3.0):
+    """用 ambientCG CC0 白色大理石地砖贴图构建地面材质，repeats 控制平铺密度。"""
+    diff = load_image('marble_white_tiles_diff', 'marble_white_tiles_diff_2k.jpg', 'sRGB')
+    rough = load_image('marble_white_tiles_rough', 'marble_white_tiles_rough_2k.jpg', 'Non-Color')
     mat = bpy.data.materials.new('MAT_floor_marble')
     mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get('Principled BSDF')
