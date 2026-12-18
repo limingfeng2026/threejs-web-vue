@@ -1,4 +1,4 @@
-import{B as e,F as t,Gt as n,H as r,Ht as i,I as a,Q as o,R as s,a as c,d as l,et as u,f as d,lt as f,m as p,t as m,tt as h,u as g,v as _,vt as v,y}from"./_plugin-vue_export-helper-DwdOwMIf.js";import{Lt as b,U as x,ar as ee,j as te,jr as ne,no as re,or as ie,ta as ae}from"./three.core-BF58tRDi.js";import{d as oe,g as S}from"./index-CbKD-_zS.js";import{i as se,t as ce}from"./SceneView-C_rhjVqJ.js";var le=`
+import{B as e,F as t,Gt as n,H as r,Ht as i,I as a,Q as o,R as s,a as c,d as l,et as u,f as d,lt as f,m as p,t as m,tt as h,u as g,v as _,vt as v,y}from"./_plugin-vue_export-helper-DwdOwMIf.js";import{Lt as b,U as x,ar as ee,j as te,jr as ne,no as re,or as ie,ta as ae}from"./three.core-BF58tRDi.js";import{d as oe,g as S}from"./index-D0xJL8Ta.js";import{i as se,t as ce}from"./SceneView-C_rhjVqJ.js";var le=`
 attribute float aBuildH;   // 每栋楼自身高度，用来把顶点高度归一化到 0~1
 attribute float aTint;     // 0~1 随机明暗，避免整片楼亮度一模一样
 varying float vH;
