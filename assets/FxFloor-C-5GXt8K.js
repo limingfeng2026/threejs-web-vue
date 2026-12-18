@@ -1,4 +1,4 @@
-import{B as e,F as t,Gt as n,H as r,Ht as i,I as a,Q as o,R as s,a as c,d as l,et as u,f as d,lt as f,m as p,t as m,tt as h,u as g,v as _,vt as v,y}from"./_plugin-vue_export-helper-DwdOwMIf.js";import{U as b,ar as x,jr as S,no as ee,ta as te}from"./three.core-BF58tRDi.js";import{d as ne,g as C}from"./index-DziRHZ8Y.js";import{i as re,t as ie}from"./SceneView-6PO612lC.js";var ae=`
+import{B as e,F as t,Gt as n,H as r,Ht as i,I as a,Q as o,R as s,a as c,d as l,et as u,f as d,lt as f,m as p,t as m,tt as h,u as g,v as _,vt as v,y}from"./_plugin-vue_export-helper-DwdOwMIf.js";import{U as b,ar as x,jr as S,no as ee,ta as te}from"./three.core-BF58tRDi.js";import{d as ne,g as C}from"./index-D5Au72E-.js";import{i as re,t as ie}from"./SceneView-6PO612lC.js";var ae=`
 #include <fog_pars_vertex>
 varying vec2 vXZ;
 void main() {
