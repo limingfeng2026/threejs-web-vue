@@ -1200,14 +1200,6 @@ function buildCabinet() {
     obj.userData.cabId = ins.id
     scene.add(obj)
 
-    const hit = new THREE.Mesh(
-      new THREE.BoxGeometry(CELL.w * 0.92, CELL.h * 0.82, CELL.d * 0.9),
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }),
-    )
-    hit.position.set(p.x, cellBottom + CELL.h * 0.48, CAB_Z + 0.01)
-    hit.userData.cabId = ins.id
-    hit.name = 'cabinet-hit'
-    scene.add(hit)
     // 3D 名牌贴在本格下方层板前沿，不随器材缩放
     const label = new THREE.Mesh(
       new THREE.PlaneGeometry(0.272, 0.068),
@@ -1222,7 +1214,7 @@ function buildCabinet() {
     label.renderOrder = 20
     label.raycast = () => {}
     scene.add(label)
-    cabinetItems.push({ id: ins.id, name: ins.name, obj, label, hit, out: 0, match: true })
+    cabinetItems.push({ id: ins.id, name: ins.name, obj, label, out: 0, match: true })
   })
 }
 
@@ -1352,7 +1344,6 @@ function setCabinetOut(id, delta) {
   const visible = c.out === 0 && c.match
   c.obj.visible = visible
   if (c.label) c.label.visible = visible
-  if (c.hit) c.hit.visible = visible
   if (c.out > 0 && cabSelObj === c.obj) setCabOutline(null)
 }
 
@@ -2115,8 +2106,7 @@ function pickReagentCabinet() {
 
 function pickCabinet() {
   ray.setFromCamera(ndc, camera)
-  const visible = cabinetItems.filter((c) => c.obj.visible)
-  const roots = visible.flatMap((c) => (c.hit ? [c.obj, c.hit] : [c.obj]))
+  const roots = cabinetItems.filter((c) => c.obj.visible).map((c) => c.obj)
   const hits = ray.intersectObjects(roots, true)
   if (!hits.length) return null
   let o = hits[0].object
@@ -2337,7 +2327,6 @@ function applySearch() {
     const visible = c.match && c.out === 0
     c.obj.visible = visible
     if (c.label) c.label.visible = visible
-    if (c.hit) c.hit.visible = visible
   })
 }
 
