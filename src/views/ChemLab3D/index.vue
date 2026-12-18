@@ -21,6 +21,7 @@ import {
 } from './lib/labels'
 import { createFlameSystem } from './lib/flame'
 import { createFpsController } from './lib/fpsControls'
+import experimentsData from './experiments.json'
 
 const { t } = useI18n()
 const container = ref(null)
@@ -37,6 +38,10 @@ const detectTouchMode = () => (
 )
 const touchMode = ref(detectTouchMode())
 const webglUnsupported = ref(false)
+const experiments = experimentsData.experiments
+const expOpen = ref(true)
+const instName = (id) => INST_MAP[id]?.name || id
+const rgName = (id) => RG_MAP[id]?.name || id
 
 let sceneView = null
 let scene = null
@@ -1706,6 +1711,37 @@ const showBar = computed(() => selected.value.length > 0)
         </div>
       </div>
 
+      <!-- 右上角：实验数据面板（读 experiments.json，后续加实验即多一条） -->
+      <aside class="cl__exp" :class="{ 'is-open': expOpen }">
+        <button class="cl__exp-tab" @click="expOpen = !expOpen">
+          {{ t('chemLab3d.experiments') }}
+        </button>
+        <div v-if="expOpen" class="cl__exp-body">
+          <template v-for="exp in experiments" :key="exp.id">
+            <div class="cl__exp-head">
+              <span class="cl__exp-name">{{ exp.name }}</span>
+              <span class="cl__exp-cat">{{ exp.category }}</span>
+            </div>
+            <p class="cl__exp-eq">{{ exp.equation }}</p>
+            <p class="cl__exp-desc">{{ exp.description }}</p>
+            <div class="cl__exp-sec">
+              <span class="cl__exp-k">{{ t('chemLab3d.apparatus') }}</span>
+              <span v-for="a in exp.apparatus" :key="a" class="cl__exp-chip">{{ instName(a) }}</span>
+            </div>
+            <div class="cl__exp-sec">
+              <span class="cl__exp-k">{{ t('chemLab3d.reagents') }}</span>
+              <span v-for="r in exp.reagents" :key="r" class="cl__exp-chip is-rg">{{ rgName(r) }}</span>
+            </div>
+            <div class="cl__exp-sec">
+              <span class="cl__exp-k">{{ t('chemLab3d.steps') }}</span>
+              <ol class="cl__exp-steps">
+                <li v-for="(s, i) in exp.steps" :key="i">{{ s }}</li>
+              </ol>
+            </div>
+          </template>
+        </div>
+      </aside>
+
       <transition name="fade">
         <div v-if="toast.on" class="cl__toast" :class="toast.kind">{{ toast.text }}</div>
       </transition>
@@ -2152,6 +2188,110 @@ const showBar = computed(() => selected.value.length > 0)
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
+}
+.cl__exp {
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  z-index: 12;
+  width: 266px;
+  pointer-events: auto;
+}
+.cl__exp-tab {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid rgba(46, 230, 200, 0.3);
+  border-radius: 12px;
+  background: rgba(12, 20, 28, 0.82);
+  color: #c8f6ee;
+  font-size: 13px;
+  letter-spacing: 0.5px;
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  text-align: left;
+}
+.cl__exp-body {
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(11, 20, 27, 0.92);
+  border: 1px solid #263744;
+  backdrop-filter: blur(12px);
+  max-height: calc(100vh - 140px);
+  overflow: auto;
+}
+.cl__exp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cl__exp-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: #eaf3f7;
+}
+.cl__exp-cat {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  background: rgba(46, 230, 200, 0.14);
+  color: #2ee6c8;
+}
+.cl__exp-eq {
+  margin: 9px 0 6px;
+  font-size: 13px;
+  color: #ffd98a;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+.cl__exp-desc {
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #9fb3c4;
+}
+.cl__exp-sec {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.cl__exp-k {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: #7e93a6;
+  letter-spacing: 0.5px;
+}
+.cl__exp-chip {
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  background: rgba(46, 230, 200, 0.12);
+  color: #bff5ec;
+  border: 1px solid rgba(46, 230, 200, 0.18);
+}
+.cl__exp-chip.is-rg {
+  background: rgba(255, 201, 77, 0.12);
+  color: #ffe1a1;
+  border-color: rgba(255, 201, 77, 0.2);
+}
+.cl__exp-steps {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: #b6c8d8;
+}
+@media (max-width: 820px) {
+  .cl__exp {
+    width: 220px;
+    right: 10px;
+    top: 10px;
+  }
+  .cl__exp-body {
+    max-height: calc(100vh - 120px);
+  }
 }
 </style>
 

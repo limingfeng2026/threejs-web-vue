@@ -29,7 +29,11 @@ export default {
     full: '已经装到上限，先倒掉一些',
     added: '已把 {rg} 加入 {name}',
     dragTip: '把 {name} 拖到容器上',
-    missVessel: '没落到容器上：拖到烧杯、试管、烧瓶上试试'
+    missVessel: '没落到容器上：拖到烧杯、试管、烧瓶上试试',
+    experiments: '化学实验',
+    apparatus: '所需器材',
+    reagents: '所需药品',
+    steps: '实验步骤'
   },
   sceneLoading: {
     title: '场景加载中',

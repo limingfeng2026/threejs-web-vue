@@ -29,7 +29,11 @@ export default {
     full: 'Already full — pour something out first',
     added: 'Added {rg} into {name}',
     dragTip: 'Drag {name} onto a vessel',
-    missVessel: 'Missed the vessel — drop it on a beaker, tube or flask'
+    missVessel: 'Missed the vessel — drop it on a beaker, tube or flask',
+    experiments: 'Experiments',
+    apparatus: 'Apparatus',
+    reagents: 'Reagents',
+    steps: 'Steps'
   },
   sceneLoading: {
     title: 'Loading scene',

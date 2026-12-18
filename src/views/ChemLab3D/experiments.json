@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "experiments": [
+    {
+      "id": "co2-prep",
+      "name": "二氧化碳的实验室制取",
+      "nameEn": "Lab Preparation of CO₂",
+      "category": "初中",
+      "equation": "CaCO₃ + 2HCl → CaCl₂ + H₂O + CO₂↑",
+      "description": "大理石（碳酸钙）与稀盐酸反应，固液不加热，向上排空气法收集，澄清石灰水检验。",
+      "apparatus": ["erlenmeyer", "stopper-2hole", "long-funnel", "delivery-tube", "gas-bottle", "glass-plate", "iron-stand"],
+      "reagents": ["caco3", "hcl", "caoh2"],
+      "steps": [
+        "检查装置气密性",
+        "向锥形瓶中加入大理石（块状）",
+        "从长颈漏斗注入稀盐酸，漏斗下端浸入液面以下",
+        "用向上排空气法收集二氧化碳",
+        "将燃着的木条放在集气瓶口验满",
+        "通入澄清石灰水检验（石灰水变浑浊）"
+      ],
+      "assemblies": [
+        { "parent": "erlenmeyer", "parentPort": "mouth", "child": "stopper-2hole", "childPort": "bottom", "insert": 0.008 },
+        { "parent": "stopper-2hole", "parentPort": "hole1", "child": "long-funnel", "childPort": "stem", "insert": 0.055 },
+        { "parent": "stopper-2hole", "parentPort": "hole2", "child": "delivery-tube", "childPort": "stopperEnd", "insert": 0.055 },
+        { "parent": "gas-bottle", "parentPort": "mouth", "child": "delivery-tube", "childPort": "outlet", "insert": 0.025 },
+        { "parent": "gas-bottle", "parentPort": "mouth", "child": "glass-plate", "childPort": "face", "insert": 0.0 }
+      ]
+    }
+  ],
+  "ports": {
+    "erlenmeyer": {
+      "mouth": { "pos": [0.5, 1.0, 0.5], "axis": [0, 1, 0] }
+    },
+    "stopper-2hole": {
+      "bottom": { "pos": [0.5, 0.0, 0.5], "axis": [0, -1, 0] },
+      "hole1": { "pos": [0.28, 1.0, 0.5], "axis": [0, 1, 0] },
+      "hole2": { "pos": [0.72, 1.0, 0.5], "axis": [0, 1, 0] }
+    },
+    "long-funnel": {
+      "stem": { "pos": [0.5, 0.0, 0.5], "axis": [0, -1, 0] }
+    },
+    "delivery-tube": {
+      "stopperEnd": { "pos": [0.0, 0.0, 0.5], "axis": [0, -1, 0] },
+      "outlet": { "pos": [1.0, 0.0, 0.5], "axis": [0, -1, 0] }
+    },
+    "gas-bottle": {
+      "mouth": { "pos": [0.5, 1.0, 0.5], "axis": [0, 1, 0] }
+    },
+    "glass-plate": {
+      "face": { "pos": [0.5, 0.0, 0.5], "axis": [0, -1, 0] }
+    }
+  }
+}
