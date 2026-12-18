@@ -165,76 +165,6 @@ const STICKER_CFG = {
 const MODEL_BASE = `${import.meta.env.BASE_URL}models/lab-app/`;
 const MODEL_URL = (id) => `${MODEL_BASE}${id}.glb`;
 
-const RULES = [
-  ['tripod', 'clay-triangle', '三脚架 + 泥三角', '泥三角托坩埚或蒸发皿'],
-  ['clay-triangle', 'crucible', '泥三角 + 坩埚', '坩埚坐在泥三角中央受热才稳'],
-  ['tripod', 'evap-dish', '三脚架 + 蒸发皿', '蒸发皿可直接加热，不用垫石棉网'],
-  ['tripod', 'crucible', '三脚架 + 坩埚', ''],
-  ['alcohol-lamp', 'test-tube', '酒精灯 + 试管', '试管可直接加热，先预热管底'],
-  ['alcohol-lamp', 'hard-tube', '酒精灯 + 硬质玻璃管', '加热时管口略向下倾斜'],
-  ['alcohol-lamp', 'crucible', '酒精灯 + 坩埚', '坩埚要用泥三角架起再加热'],
-  ['iron-stand', 'pear-sep', '铁架台固定分液漏斗', '分液漏斗上口要留通气'],
-  ['iron-stand', 'rbf', '铁架台 + 圆底烧瓶', '夹瓶颈上部，不能夹球体'],
-  ['iron-stand', 'straight-cond', '铁架台夹冷凝管', '夹中段偏上，别夹磨口'],
-  ['tube-clamp', 'test-tube', '试管夹夹持试管', '夹在距管口 1/3 处'],
-  ['dist-flask', 'thermometer', '蒸馏烧瓶插温度计', '水银球与支管口齐平'],
-  ['dist-flask', 'straight-cond', '蒸馏烧瓶 + 冷凝管', '冷凝水低进高出，先通水后加热'],
-  ['straight-cond', 'adapter', '冷凝管 + 牛角管', '接引管把馏出液导入接收瓶'],
-  ['adapter', 'erlenmeyer', '牛角管 + 锥形瓶', '常压蒸馏用锥形瓶接收'],
-  ['adapter', 'rbf', '牛角管 + 圆底烧瓶', '减压蒸馏用圆底烧瓶接收'],
-  ['rbf', 'bulb-cond', '圆底烧瓶 + 球形冷凝管', '回流装置，先通水后加热'],
-  ['rbf', 'coil-cond', '圆底烧瓶 + 蛇形冷凝管', '低沸点溶剂用蛇形冷凝管'],
-  ['two-neck', 'thermometer', '双颈烧瓶插温度计', ''],
-  ['three-neck', 'equal-funnel', '三颈烧瓶 + 恒压滴液漏斗', '中口搅拌，侧口加料与回流'],
-  ['two-neck', 'equal-funnel', '双颈烧瓶 + 恒压滴液漏斗', ''],
-  ['buechner', 'filter-flask', '布氏漏斗 + 吸滤瓶', '中间加橡皮垫圈'],
-  ['pear-sep', 'beaker', '梨形分液漏斗 + 烧杯', '下口紧靠烧杯内壁'],
-  ['funnel', 'beaker', '漏斗 + 烧杯', '一贴二低三靠'],
-  ['funnel', 'filter-flask', '漏斗 + 吸滤瓶', ''],
-  ['u-tube', 'dry-tube', 'U形管 + 球形干燥管', '串联干燥气体'],
-  ['kipp', 'dry-tube', '启普发生器 + 干燥管', '随开随用，气体先干燥'],
-  ['mortar', 'evap-dish', '研钵研磨后转入蒸发皿', ''],
-  ['dropper', 'test-tube', '胶头滴管向试管滴液', '滴管不能伸入试管内'],
-  ['drop-bottle', 'test-tube', '滴瓶滴加试剂', '滴管专用，不可交叉使用'],
-  ['thermometer', 'beaker', '温度计测水温', '水银球浸入液体不碰壁'],
-  ['vol-flask', 'beaker', '容量瓶定容', '加水至刻度线，凹液面最低处相切'],
-  ['cylinder', 'beaker', '量筒量取后倒入烧杯', '读数视线与凹液面最低处平齐'],
-  ['acid-burette', 'erlenmeyer', '酸式滴定管滴定锥形瓶', '尖嘴伸入瓶口下方'],
-  ['base-burette', 'erlenmeyer', '碱式滴定管滴定锥形瓶', ''],
-  ['pipette', 'vol-flask', '移液管移取后转入容量瓶', ''],
-  ['air-cond', 'dist-flask', '空气冷凝管接蒸馏烧瓶', '高沸点物质用空气冷凝'],
-  ['desiccator', 'crucible', '干燥器冷却坩埚', '热坩埚不能立刻盖严'],
-  ['jacket-funnel', 'beaker', '保温漏斗过滤', '保温过滤防晶体析出'],
-  ['wide-bottle', 'narrow-bottle', '广口瓶存固体，细口瓶存液体', ''],
-  ['tube-rack', 'test-tube', '试管架放置试管', ''],
-  ['crucible-tongs', 'crucible', '坩埚钳夹取坩埚', '夹取时夹住坩埚上沿'],
-  ['watch-glass', 'evap-dish', '表面皿盖蒸发皿', ''],
-  ['bulb-bubble', 'dry-tube', '多孔球泡 + 干燥管', '气体分散后更易干燥'],
-  ['three-neck', 'thermometer', '三颈烧瓶插温度计', ''],
-  ['side-arm-tube', 'dry-tube', '具支试管 + 干燥管', '支管接干燥管导出气体'],
-  ['two-neck', 'bulb-cond', '双颈烧瓶 + 球形冷凝管', '回流冷凝'],
-];
-const RULE_MAP = {};
-RULES.forEach((r) => {
-  RULE_MAP[[r[0], r[1]].sort().join('|')] = r;
-});
-
-const BLOCKS = [
-  ['alcohol-lamp', 'beaker', '烧杯不能直接架在酒精灯上，中间必须垫石棉网。'],
-  ['alcohol-lamp', 'erlenmeyer', '锥形瓶直接被火焰烧会局部受热炸裂，需垫石棉网。'],
-  ['alcohol-lamp', 'evap-dish', '蒸发皿要架在泥三角或三脚架上，不能压在灯焰上。'],
-  ['iron-stand', 'tripod', '铁架台和三脚架都是支撑主体，重复了。'],
-  ['tube-clamp', 'iron-stand', '试管夹是手持工具，不往铁架台上装。'],
-  ['cylinder', 'beaker', '量筒只能量体积，不能当容器用，也不能加热。'],
-  ['crucible-tongs', 'test-tube', '坩埚钳夹坩埚用的，夹试管容易夹碎。'],
-  ['mortar', 'beaker', '研钵是研磨工具，不参与组装装置。'],
-  ['vol-flask', 'rbf', '容量瓶只用于定容，不拿来当反应器。'],
-  ['thermometer', 'iron-stand', '温度计靠橡皮塞或蒸馏头固定，不用铁架台硬夹。'],
-  ['tube-rack', 'beaker', '试管架只放试管，装不了别的容器。'],
-];
-const BLOCK_MAP = {};
-BLOCKS.forEach((b) => { BLOCK_MAP[[b[0], b[1]].sort().join('|')] = b[2]; });
-
 const REAGENTS = [
   { id: 'hcl', name: '盐酸', f: 'HCl', cat: '酸', c: 0xdfeaf5 },
   { id: 'h2so4d', name: '稀硫酸', f: 'H₂SO₄', cat: '酸', c: 0xe6f3fb },
@@ -293,5 +223,5 @@ REACTIONS.forEach((r) => { REACTION_MAP[[r[0], r[1]].sort().join('|')] = r[2]; }
 
 export {
   INSTS, INST_MAP, CAT_LABEL, VESSEL_IDS, FLAME_IDS, REAL_SIZE, STICKER_IDS, STICKER_CFG, MODEL_URL,
-  RULES, RULE_MAP, BLOCKS, BLOCK_MAP, REAGENTS, RG_MAP, REACTIONS, REACTION_MAP,
+  REAGENTS, RG_MAP, REACTIONS, REACTION_MAP,
 };

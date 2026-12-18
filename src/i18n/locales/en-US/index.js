@@ -76,7 +76,7 @@ export default {
     },
     chemLab: {
       title: '3D Chemistry Lab',
-      desc: '50 Blender-built apparatuses with gravity physics and particle flames. Drag from the cabinet onto the bench and assemble a rig.'
+      desc: 'A Blender-built lab with draggable apparatus, gravity, shattering, particle flames and reagent reactions.'
     }
   },
   tags: {

@@ -77,7 +77,7 @@ export default {
     },
     chemLab: {
       title: '3D 化学实验室',
-      desc: '50 件 Blender 器材、物理重力、粒子火焰，从器材柜拖到台面组装装置。'
+      desc: 'Blender 静态实验室、可拖拽器材、重力破碎、粒子火焰与试剂反应。'
     }
   },
   tags: {

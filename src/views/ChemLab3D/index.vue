@@ -6,14 +6,13 @@ import * as CANNON from 'cannon-es'
 import SceneView from '@/components/SceneView/index.js'
 import {
   INSTS, INST_MAP, CAT_LABEL, VESSEL_IDS, REAL_SIZE, MODEL_URL,
-  RULE_MAP, BLOCK_MAP, REAGENTS, RG_MAP, REACTION_MAP,
+  REAGENTS, RG_MAP, REACTION_MAP,
 } from './labModel'
 import { V, grp, smoothGlassGeometry } from './lib/chemUtils'
 import {
   COLS, ROWS, CELL, SHELF_T, CAB, CAB_Y, CAB_Z,
-  BENCH, BENCH_TOP_T, BENCH_Y, RG_CAB, ROOM, CAMERA_HOME, cellPos,
+  BENCH, BENCH_TOP_T, BENCH_Y, RG_CAB, ROOM, CAMERA_HOME,
 } from './lib/layout'
-import { createRoomMaterials, createWindowViewTexture } from './lib/materials'
 import {
   cabinetLabelTexture,
   reagentLabelTexture,
@@ -21,13 +20,6 @@ import {
   attachNameSticker,
 } from './lib/labels'
 import { createFlameSystem } from './lib/flame'
-import {
-  addInstrumentPorts,
-  collectPorts,
-  findConnection,
-  alignMovingToPort,
-  setPortsOccupied,
-} from './lib/ports'
 
 const { t } = useI18n()
 const container = ref(null)
@@ -48,6 +40,9 @@ let debrisGroup = null
 const debris = []
 const breakQueue = []
 let cabinetItems = []
+let roomRoot = null
+let roomReady = false
+let modelsReady = false
 let drag = null
 let ray = new THREE.Raycaster()
 let ndc = new THREE.Vector2()
@@ -57,7 +52,7 @@ let uidN = 0
 const objectOf = new WeakMap()
 const HD_GLASS_IDS = new Set(INSTS.filter((i) => i.mat === 'glass').map((i) => i.id))
 
-const MAT = createRoomMaterials()
+const ROOM_URL = `${import.meta.env.BASE_URL}models/lab-app/lab-room.glb`
 
 /** 器材模型原型：id -> 已加载的 GLB 场景 */
 const proto = new Map()
@@ -75,132 +70,6 @@ function showToast(text, kind = '') {
   toastTimer = setTimeout(() => (toast.on = false), 3200)
 }
 
-/* ---------- 房间（四面墙） / 器材柜 / 实验台 ---------- */
-function buildRoom() {
-  const w = ROOM.maxX - ROOM.minX
-  const d = ROOM.maxZ - ROOM.minZ
-  const cx = (ROOM.minX + ROOM.maxX) / 2
-  const cz = (ROOM.minZ + ROOM.maxZ) / 2
-
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), MAT.floor)
-  floor.rotation.x = -Math.PI / 2
-  floor.position.set(cx, 0, cz)
-  floor.receiveShadow = true
-  floor.name = 'chem-floor'
-  scene.add(floor)
-
-  const addPlane = (sw, sh, mat, x, y, z, ry) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh), mat)
-    m.position.set(x, y, z)
-    m.rotation.y = ry
-    m.receiveShadow = true
-    scene.add(m)
-    return m
-  }
-  addPlane(w, ROOM.h, MAT.wall, cx, ROOM.h / 2, ROOM.minZ, 0)
-  addPlane(w, ROOM.h, MAT.wall, cx, ROOM.h / 2, ROOM.maxZ, Math.PI)
-  addPlane(d, ROOM.h, MAT.wall, ROOM.maxX, ROOM.h / 2, cz, -Math.PI / 2)
-
-  // 左墙按门、窗洞口拆成墙片，避免整面墙把洞口堵死
-  const leftX = ROOM.minX
-  const leftPiece = (z1, z2, y1, y2) => addPlane(
-    z2 - z1, y2 - y1, MAT.wall,
-    leftX, (y1 + y2) / 2, (z1 + z2) / 2, Math.PI / 2,
-  )
-  const door = { z1: 2.25, z2: 3.2, y2: 2.18 }
-  const win = { z1: -0.9, z2: 0.72, y1: 1.18, y2: 2.32 }
-  leftPiece(ROOM.minZ, win.z1, 0, ROOM.h)
-  leftPiece(win.z2, door.z1, 0, ROOM.h)
-  leftPiece(door.z2, ROOM.maxZ, 0, ROOM.h)
-  leftPiece(win.z1, win.z2, 0, win.y1)
-  leftPiece(win.z1, win.z2, win.y2, ROOM.h)
-  leftPiece(door.z1, door.z2, door.y2, ROOM.h)
-
-  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(w, d), MAT.ceiling)
-  ceiling.rotation.x = Math.PI / 2
-  ceiling.position.set(cx, ROOM.h, cz)
-  ceiling.receiveShadow = true
-  scene.add(ceiling)
-
-  const box = (bw, bh, bd, mat, x, y, z) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat)
-    m.position.set(x, y, z)
-    m.castShadow = true
-    m.receiveShadow = true
-    scene.add(m)
-    return m
-  }
-
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0xe8eef2, roughness: 0.42, metalness: 0.12 })
-  const doorMat = new THREE.MeshStandardMaterial({ color: 0x31546d, roughness: 0.48, metalness: 0.08 })
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0xb9dcf2, roughness: 0.08, metalness: 0,
-    transparent: true, opacity: 0.34, depthWrite: false,
-  })
-
-  // 门和门框
-  const doorZ = (door.z1 + door.z2) / 2
-  box(0.05, 2.08, door.z2 - door.z1 - 0.08, doorMat, leftX + 0.035, 1.04, doorZ)
-  box(0.1, 2.22, 0.08, frameMat, leftX + 0.045, 1.11, door.z1)
-  box(0.1, 2.22, 0.08, frameMat, leftX + 0.045, 1.11, door.z2)
-  box(0.1, 0.1, door.z2 - door.z1 + 0.14, frameMat, leftX + 0.045, door.y2 + 0.03, doorZ)
-  box(0.014, 0.48, 0.32, glassMat, leftX + 0.066, 1.58, doorZ)
-  box(0.04, 0.035, 0.15, MAT.metal, leftX + 0.085, 1.04, door.z1 + 0.18)
-
-  // 窗：外景、玻璃、窗框和中梃
-  const winZ = (win.z1 + win.z2) / 2
-  const winY = (win.y1 + win.y2) / 2
-  const outside = new THREE.Mesh(
-    new THREE.PlaneGeometry(win.z2 - win.z1 - 0.04, win.y2 - win.y1 - 0.04),
-    new THREE.MeshBasicMaterial({ map: createWindowViewTexture() }),
-  )
-  outside.rotation.y = Math.PI / 2
-  outside.position.set(leftX - 0.02, winY, winZ)
-  scene.add(outside)
-  box(0.014, win.y2 - win.y1 - 0.06, win.z2 - win.z1 - 0.06, glassMat, leftX + 0.03, winY, winZ)
-  box(0.09, 0.08, win.z2 - win.z1 + 0.14, frameMat, leftX + 0.05, win.y1, winZ)
-  box(0.09, 0.08, win.z2 - win.z1 + 0.14, frameMat, leftX + 0.05, win.y2, winZ)
-  box(0.09, win.y2 - win.y1 + 0.08, 0.08, frameMat, leftX + 0.05, winY, win.z1)
-  box(0.09, win.y2 - win.y1 + 0.08, 0.08, frameMat, leftX + 0.05, winY, win.z2)
-  box(0.075, win.y2 - win.y1 - 0.06, 0.045, frameMat, leftX + 0.055, winY, winZ)
-  box(0.075, 0.045, win.z2 - win.z1 - 0.06, frameMat, leftX + 0.055, winY, winZ)
-  box(0.18, 0.05, win.z2 - win.z1 + 0.2, frameMat, leftX + 0.08, win.y1 - 0.055, winZ)
-
-  // 腰线和踢脚线避开门洞
-  const stripeMat = new THREE.MeshBasicMaterial({ color: 0x6f8aa0, transparent: true, opacity: 0.42 })
-  const stripe = (sw, x, z, ry) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(sw, 0.018), stripeMat)
-    m.position.set(x, 0.92, z)
-    m.rotation.y = ry
-    scene.add(m)
-  }
-  stripe(w, cx, ROOM.minZ + 0.002, 0)
-  stripe(w, cx, ROOM.maxZ - 0.002, Math.PI)
-  stripe(d, ROOM.maxX - 0.002, cz, -Math.PI / 2)
-  stripe(door.z1 - ROOM.minZ, leftX + 0.002, (ROOM.minZ + door.z1) / 2, Math.PI / 2)
-  stripe(ROOM.maxZ - door.z2, leftX + 0.002, (door.z2 + ROOM.maxZ) / 2, Math.PI / 2)
-
-  const skirtMat = new THREE.MeshStandardMaterial({ color: 0x5d6d78, roughness: 0.62, metalness: 0.1 })
-  const skirt = (sw, x, z, ry) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.12, 0.02), skirtMat)
-    m.position.set(x, 0.06, z)
-    m.rotation.y = ry
-    scene.add(m)
-  }
-  skirt(w, cx, ROOM.minZ + 0.01, 0)
-  skirt(w, cx, ROOM.maxZ - 0.01, 0)
-  skirt(d, ROOM.maxX - 0.01, cz, -Math.PI / 2)
-  skirt(door.z1 - ROOM.minZ, leftX + 0.01, (ROOM.minZ + door.z1) / 2, Math.PI / 2)
-  skirt(ROOM.maxZ - door.z2, leftX + 0.01, (door.z2 + ROOM.maxZ) / 2, Math.PI / 2)
-
-  // 顶灯灯片，屋顶放大后保留空间层次
-  const lampMat = new THREE.MeshBasicMaterial({ color: 0xf4fbff })
-  box(1.15, 0.025, 0.3, lampMat, cx, ROOM.h - 0.025, 0.55)
-  box(1.15, 0.025, 0.3, lampMat, cx, ROOM.h - 0.025, 2.35)
-
-  return floor
-}
-
 /* ---------- 器材模型（Blender 导出的 GLB） ---------- */
 const reagentCapMatCache = new Map()
 const reagentContentMatCache = new Map()
@@ -209,117 +78,8 @@ const RG_CAP_COLORS = {
   '单质/氧化物': 0x59636e, 有机: 0xc78a2d, 其他: 0x6b8e9e,
 }
 
-function disposeItemBody(item) {
-  if (!item?.body || !world) return
-  if (item.onCollide) item.body.removeEventListener('collide', item.onCollide)
-  world.removeBody(item.body)
-  item.body = null
-}
-
-function makeAssemblyHost(fixed) {
-  if (fixed.isAssembly) return fixed
-  const root = grp()
-  root.name = 'chem-assembly'
-  itemsGroup.add(root)
-  root.attach(fixed.obj)
-  disposeItemBody(fixed)
-
-  const asm = {
-    uid: 'g' + ++uidN,
-    name: '',
-    parts: fixed.parts.slice(),
-    contents: [],
-    obj: root,
-    members: [fixed],
-    children: [fixed.uid],
-    connections: [],
-    isAssembly: true,
-    body: null,
-    pivot: null,
-    flames: null,
-    breakable: false,
-    broken: false,
-    breakQueued: false,
-  }
-  const idx = items.indexOf(fixed)
-  if (idx >= 0) items[idx] = asm
-  else items.push(asm)
-  objectOf.set(root, asm)
-  objectOf.set(fixed.obj, asm)
-  return asm
-}
-
-function mergeAssembly(plan, label) {
-  const { fixedRoot, movingRoot, fixedPort, movingPort } = plan
-  alignMovingToPort(plan)
-
-  const asm = makeAssemblyHost(fixedRoot)
-  disposeItemBody(movingRoot)
-  asm.obj.attach(movingRoot.obj)
-
-  if (movingRoot.isAssembly) {
-    asm.members.push(...movingRoot.members)
-  } else {
-    asm.members.push(movingRoot)
-  }
-  const mi = items.indexOf(movingRoot)
-  if (mi >= 0) items.splice(mi, 1)
-
-  asm.members.forEach((m) => {
-    objectOf.set(m.obj, asm)
-    m.body = null
-  })
-  asm.parts = [...new Set(asm.members.flatMap((m) => m.parts))]
-  asm.children = asm.members.map((m) => m.uid)
-  asm.name = asm.members.map((m) => m.name).join(' + ')
-  asm.connections.push({
-    a: fixedPort.id,
-    b: movingPort.id,
-    label,
-  })
-
-  disposeItemBody(asm)
-  fixedPort.object.userData.port.occupied = true
-  movingPort.object.userData.port.occupied = true
-
-  attachBody(asm)
-  selected.value = [asm.uid]
-  syncOutline()
-  return asm
-}
-
-function splitAssembly(asm) {
-  if (!asm?.isAssembly) return false
-  disposeItemBody(asm)
-  itemsGroup.updateMatrixWorld(true)
-  const members = asm.members.slice()
-
-  members.forEach((m) => {
-    setPortsOccupied(m, false)
-    itemsGroup.attach(m.obj)
-    objectOf.set(m.obj, m)
-    m.body = null
-    if (!items.includes(m)) items.push(m)
-    attachBody(m)
-  })
-
-  const idx = items.indexOf(asm)
-  if (idx >= 0) items.splice(idx, 1)
-  objectOf.delete(asm.obj)
-  asm.obj.removeFromParent()
-  selected.value = []
-  syncOutline()
-  return true
-}
-
-function reagentVesselOwner(item, hitObject = null) {
-  if (!item?.isAssembly) return vesselPartOf(item) ? item : null
-  let member = null
-  if (hitObject) {
-    member = item.members.find((m) => m.obj === hitObject || m.obj.contains(hitObject))
-  }
-  if (member && vesselPartOf(member)) return member
-  return item.members.find((m) => vesselPartOf(m)) || null
+function reagentVesselOwner(item) {
+  return vesselPartOf(item) ? item : null
 }
 
 function makeInstrument(id, withSticker = true, openCap = false) {
@@ -331,7 +91,8 @@ function makeInstrument(id, withSticker = true, openCap = false) {
   if (openCap) {
     const caps = []
     g.traverse((o) => {
-      if (o.name === 'cap' || o.name.startsWith('cap_')) caps.push(o)
+      const name = typeof o.name === 'string' ? o.name : ''
+      if (name === 'cap' || name.startsWith('cap_')) caps.push(o)
     })
     caps.forEach((o) => o.parent && o.parent.remove(o))
   }
@@ -355,7 +116,6 @@ function makeInstrument(id, withSticker = true, openCap = false) {
     cz: (b.min.z + b.max.z) / 2,
   }
   g.userData.bbox = b
-  addInstrumentPorts(g, id, g.userData.box)
 
   if (withSticker) attachNameSticker(g, id, g.userData.box)
   return g
@@ -479,7 +239,8 @@ function loadModels() {
     loading.n = n
     if (n < INSTS.length) return
     loading.done = true
-    buildCabinet()
+    modelsReady = true
+    tryPopulateDynamic()
   }
   INSTS.forEach((ins) => {
     sceneView.loadGLB(
@@ -491,60 +252,97 @@ function loadModels() {
   })
 }
 
-function buildCabinet() {
-  const g = grp()
-  const t2 = SHELF_T
-  const back = new THREE.Mesh(
-    new THREE.BoxGeometry(CAB.w, CAB.h, 0.02),
-    new THREE.MeshStandardMaterial({ color: 0x241a15, roughness: 0.9 }),
-  )
-  back.position.set(0, CAB_Y, CAB_Z - CELL.d / 2)
-  g.add(back)
+function tryPopulateDynamic() {
+  if (!roomReady || !modelsReady) return
+  populateCabinet()
+  populateReagentCabinet()
+}
 
-  for (let c = 0; c <= COLS; c++) {
-    const x = -CAB.w / 2 + t2 / 2 + c * CELL.w
-    const p = new THREE.Mesh(new THREE.BoxGeometry(t2, CAB.h, CELL.d), MAT.wood)
-    p.position.set(x, CAB_Y, CAB_Z)
-    g.add(p)
+function addRoomReflections() {
+  const floor = roomRoot?.getObjectByName('chem-floor')
+  const benchTop = roomRoot?.getObjectByName('chem-bench-top')
+  if (floor) {
+    sceneView.addFloorReflection(floor, {
+      name: 'FloorReflection',
+      color: 0xd6e8f4,
+      reflectStrength: 0.32,
+      fresnelPower: 2.35,
+      blur: 2.4,
+      edgeFade: 0.24,
+      textureSize: 1024,
+      reflectGap: 0.002,
+    })
   }
-  for (let r = 0; r <= ROWS; r++) {
-    const y = CAB_Y + CAB.h / 2 - t2 / 2 - r * CELL.h
-    const shelf = new THREE.Mesh(new THREE.BoxGeometry(CAB.w, t2, CELL.d), MAT.wood)
-    shelf.position.set(0, y, CAB_Z)
-    g.add(shelf)
+  if (benchTop) {
+    sceneView.addFloorReflection(benchTop, {
+      name: 'BenchTopReflection',
+      color: 0xdcebf5,
+      reflectStrength: 0.2,
+      fresnelPower: 2.8,
+      blur: 1.7,
+      edgeFade: 0.1,
+      textureSize: 512,
+      reflectGap: 0.0015,
+      receiveShadow: true,
+    })
   }
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(CAB.w + 0.06, 0.03, CELL.d + 0.08), MAT.wood)
-  cap.position.set(0, CAB_Y + CAB.h / 2 + 0.02, CAB_Z)
-  g.add(cap)
+}
 
-  // 两侧立板，让柜体看起来是贴墙的家具而不是悬空的架子
-  for (const sx of [-1, 1]) {
-    const side = new THREE.Mesh(new THREE.BoxGeometry(0.03, CAB.h + 0.04, CELL.d + 0.02), MAT.wood)
-    side.position.set(sx * (CAB.w / 2 + 0.015), CAB_Y, CAB_Z)
-    g.add(side)
-  }
-  scene.add(g)
+function loadRoom() {
+  return new Promise((resolve) => {
+    sceneView.loadGLB(
+      ROOM_URL,
+      (gltf) => {
+        roomRoot = gltf.scene
+        roomRoot.traverse((o) => {
+          if (o.isMesh) {
+            o.castShadow = true
+            o.receiveShadow = true
+          }
+        })
+        scene.add(roomRoot)
+        addRoomReflections()
+        roomReady = true
+        tryPopulateDynamic()
+        resolve()
+      },
+      undefined,
+      () => {
+        roomReady = true
+        resolve()
+      },
+    )
+  })
+}
+
+function populateCabinet() {
+  if (!roomRoot || cabinetItems.length) return
+  const anchorPos = new THREE.Vector3()
 
   INSTS.forEach((ins, i) => {
     const col = i % COLS
     const row = Math.floor(i / COLS)
-    const p = cellPos(col, row)
+    const cellAnchor = roomRoot.getObjectByName(`cab-cell-${row}-${col}`)
+    const labelAnchor = roomRoot.getObjectByName(`cab-label-${row}-${col}`)
+    if (!cellAnchor) return
+
+    cellAnchor.getWorldPosition(anchorPos)
     const obj = makeInstrument(ins.id)
-    const b = obj.userData.bbox
-    const h = Math.max(b.max.y - b.min.y, 0.001)
-    const w = Math.max(b.max.x - b.min.x, b.max.z - b.min.z, 0.001)
-    // 小件（温度计、橡皮塞）别被放大成巨物
-    const s = Math.min(2.1, Math.min((CELL.h * 0.64) / h, (CELL.w * 0.72) / w))
-    obj.scale.setScalar(s)
+    const b = obj.userData.box
+    const h = Math.max(b.h, 0.001)
+    const w = Math.max(b.w, b.d, 0.001)
+    obj.scale.setScalar(Math.min((CELL.h * 0.72) / h, (CELL.w * 0.78) / w))
     obj.updateMatrixWorld(true)
+
     const bb = new THREE.Box3().setFromObject(obj)
-    const cellBottom = CAB_Y + CAB.h / 2 - CELL.h * (row + 1)
-    obj.position.set(p.x - (bb.min.x + bb.max.x) / 2, cellBottom + 0.012 - bb.min.y, p.z)
-    obj.userData.cell = { col, row }
+    obj.position.set(
+      anchorPos.x - (bb.min.x + bb.max.x) / 2,
+      anchorPos.y + 0.004 - bb.min.y,
+      anchorPos.z - (bb.min.z + bb.max.z) / 2,
+    )
     obj.userData.cabId = ins.id
     scene.add(obj)
 
-    // 3D 名牌贴在本格下方层板前沿，不随器材缩放
     const label = new THREE.Mesh(
       new THREE.PlaneGeometry(0.272, 0.068),
       new THREE.MeshBasicMaterial({
@@ -554,10 +352,11 @@ function buildCabinet() {
         toneMapped: false,
       }),
     )
-    label.position.set(p.x, cellBottom - t2 * 0.5, CAB_Z + CELL.d / 2 + 0.018)
+    if (labelAnchor) label.position.copy(labelAnchor.getWorldPosition(new THREE.Vector3()))
     label.renderOrder = 20
     label.raycast = () => {}
     scene.add(label)
+
     const cab = { id: ins.id, name: ins.name, obj, label, out: 0, match: true }
     bindCabinetPick(cab)
     cabinetItems.push(cab)
@@ -631,55 +430,40 @@ function createReagentBottle(r) {
   return bottle
 }
 
-function buildReagentCabinet() {
-  const g = grp()
-  const { w: W, h: H, d: D, rows, cols } = RG_CAB
-  const t = SHELF_T
-  const innerMat = new THREE.MeshStandardMaterial({ color: 0x2b211b, roughness: 0.82 })
+let reagentShelfPopulated = false
 
-  const board = (bw, bh, bd, x, y, z, mat = MAT.wood) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat)
-    m.position.set(x, y, z)
-    m.castShadow = true
-    m.receiveShadow = true
-    g.add(m)
-  }
+function populateReagentCabinet() {
+  if (!roomRoot || reagentShelfPopulated) return
+  reagentShelfPopulated = true
+  const pos = new THREE.Vector3()
 
-  board(W, H, 0.02, 0, 0, -D / 2, innerMat)
-  board(W, t, D, 0, -H / 2 + t / 2, 0)
-  board(W, t, D, 0, H / 2 - t / 2, 0)
-  board(t, H, D, -W / 2 + t / 2, 0, 0)
-  board(t, H, D, W / 2 - t / 2, 0, 0)
-
-  const cellH = (H - t * 2) / rows
-  for (let r = 1; r < rows; r++) {
-    board(W, t, D, 0, -H / 2 + t / 2 + r * cellH, 0)
-  }
-
-  const cellW = (W - t * 2) / cols
-  REAGENTS.slice(0, rows * cols).forEach((r, i) => {
-    const row = Math.floor(i / cols)
-    const col = i % cols
-    const x = -W / 2 + t + cellW * (col + 0.5)
-    const surfaceY = -H / 2 + t + row * cellH
+  REAGENTS.slice(0, RG_CAB.rows * RG_CAB.cols).forEach((r, i) => {
+    const slot = roomRoot.getObjectByName(`rg-slot-${i}`)
+    if (!slot) return
+    slot.getWorldPosition(pos)
     const bottle = createReagentBottle(r)
-    bottle.position.set(x, surfaceY + 0.002, D / 2 - 0.052)
+    bottle.position.copy(pos)
+    bottle.rotation.y = -Math.PI / 2
     bindReagentShelfPick(bottle, r.id)
-    g.add(bottle)
+    scene.add(bottle)
   })
 
-  const title = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.38, 0.095),
-    new THREE.MeshBasicMaterial({ map: cabinetLabelTexture('药品试剂柜'), transparent: true, toneMapped: false }),
-  )
-  title.position.set(0, H / 2 + 0.058, D / 2 + 0.014)
-  title.renderOrder = 6
-  g.add(title)
-
-  g.position.set(RG_CAB.x, RG_CAB.y, RG_CAB.z)
-  g.rotation.y = -Math.PI / 2
-  scene.add(g)
-  return g
+  const titleAnchor = roomRoot.getObjectByName('rg-title')
+  if (titleAnchor) {
+    const title = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.38, 0.095),
+      new THREE.MeshBasicMaterial({
+        map: cabinetLabelTexture('药品试剂柜'),
+        transparent: true,
+        toneMapped: false,
+      }),
+    )
+    title.position.copy(titleAnchor.getWorldPosition(new THREE.Vector3()))
+    title.rotation.y = -Math.PI / 2
+    title.renderOrder = 6
+    title.raycast = () => {}
+    scene.add(title)
+  }
 }
 
 /** out 计数：从柜里取走一件就隐藏该格，放回去（拆除/丢弃）再显示 */
@@ -691,61 +475,6 @@ function setCabinetOut(id, delta) {
   c.obj.visible = visible
   if (c.label) c.label.visible = visible
   if (c.out > 0 && cabSelObj === c.obj) setCabOutline(null)
-}
-
-function buildBench() {
-  const g = grp()
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(BENCH.w, 0.06, BENCH.d), MAT.benchTop)
-  slab.position.set(0, BENCH.h - 0.03, BENCH.z)
-  slab.castShadow = true
-  slab.receiveShadow = true
-  g.add(slab)
-
-  const top = new THREE.Mesh(
-    new THREE.BoxGeometry(BENCH.w + 0.04, BENCH_TOP_T, BENCH.d + 0.04),
-    MAT.benchTop,
-  )
-  top.position.set(0, BENCH.h + BENCH_TOP_T / 2, BENCH.z)
-  top.castShadow = true
-  top.receiveShadow = true
-  top.name = 'chem-bench-top'
-  g.add(top)
-
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x18242d, roughness: 0.28, metalness: 0.55 })
-  const trimY = BENCH.h + BENCH_TOP_T * 0.55
-  const trimH = BENCH_TOP_T * 0.72
-  const frontTrim = new THREE.Mesh(new THREE.BoxGeometry(BENCH.w + 0.08, trimH, 0.026), trimMat)
-  frontTrim.position.set(0, trimY, BENCH.z + BENCH.d / 2 + 0.032)
-  g.add(frontTrim)
-  const backTrim = frontTrim.clone()
-  backTrim.position.z = BENCH.z - BENCH.d / 2 - 0.032
-  g.add(backTrim)
-  for (const sx of [-1, 1]) {
-    const sideTrim = new THREE.Mesh(new THREE.BoxGeometry(0.026, trimH, BENCH.d + 0.08), trimMat)
-    sideTrim.position.set(sx * (BENCH.w / 2 + 0.032), trimY, BENCH.z)
-    g.add(sideTrim)
-  }
-
-  const legGeo = new THREE.BoxGeometry(0.045, BENCH.h - 0.06, 0.045)
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const leg = new THREE.Mesh(legGeo, MAT.metal)
-    leg.position.set(
-      sx * (BENCH.w / 2 - 0.14),
-      (BENCH.h - 0.06) / 2,
-      BENCH.z + sz * (BENCH.d / 2 - 0.1),
-    )
-    leg.castShadow = true
-    g.add(leg)
-  }
-
-  const lip = new THREE.Mesh(
-    new THREE.BoxGeometry(BENCH.w, 0.07, 0.02),
-    new THREE.MeshStandardMaterial({ color: 0x33454f, roughness: 0.52, metalness: 0.18 }),
-  )
-  lip.position.set(0, BENCH_Y + 0.035, BENCH.z - BENCH.d / 2 + 0.012)
-  g.add(lip)
-  scene.add(g)
-  return top
 }
 
 /* ---------- 物理：cannon-es 重力与碰撞 ---------- */
@@ -1054,52 +783,6 @@ const attachFlame = (item) => flameSystem.attach(item)
 const clearFlames = (object) => flameSystem.clear(object)
 const updateFlames = (time) => flameSystem.update(time)
 
-/* ---------- 器材组合摆放 ---------- */
-const ORDER = { support: 0, heat: 1, vessel: 2, sep: 3, connect: 3, measure: 4, tool: 4 }
-
-/** 组装：支撑/热源打底，其余按顺序坐在当前顶面上，整体再归一化到台面尺度 */
-function buildDevice(parts) {
-  const inner = new THREE.Group()
-  const list = parts
-    .map((id, i) => ({ id, i, cat: INST_MAP[id].cat }))
-    .sort((a, b) => ORDER[a.cat] - ORDER[b.cat] || a.i - b.i)
-  let surf = 0
-  let placed = 0
-
-  list.forEach(({ id, cat }) => {
-    const o = makeInstrument(id, true, true)
-    const bx = o.userData.box
-    let x = 0
-    let y = surf - bx.minY
-    if (cat === 'support' || cat === 'heat') {
-      if (placed === 0) {
-        y = -bx.minY
-        surf = bx.h
-      } else {
-        x = 0.12 * placed
-        y = -bx.minY
-      }
-    } else {
-      x = 0.05 * placed
-    }
-    o.position.set(x, y, 0)
-    inner.add(o)
-    placed++
-  })
-
-  // 原型已按真实尺寸归一化，组装只居中/落底，不再整体缩放
-  inner.updateMatrixWorld(true)
-
-  const b2 = new THREE.Box3().setFromObject(inner)
-  inner.position.x -= (b2.min.x + b2.max.x) / 2
-  inner.position.y -= b2.min.y
-  inner.position.z -= (b2.min.z + b2.max.z) / 2
-
-  const holder = new THREE.Group()
-  holder.add(inner)
-  return holder
-}
-
 function refreshLiquid(item) {
   const old = item.obj.getObjectByName('liquid')
   if (old) old.parent.remove(old)
@@ -1140,8 +823,8 @@ function refreshLiquid(item) {
   node.add(mesh)
 }
 
-function addItem(partIds, name, x, z) {
-  const obj = buildDevice(partIds)
+function addItem(partId, name, x, z) {
+  const obj = makeInstrument(partId, true, true)
   obj.position.set(x, BENCH_Y, z)
   obj.traverse((o) => {
     if (o.isMesh) {
@@ -1151,7 +834,7 @@ function addItem(partIds, name, x, z) {
   })
   itemsGroup.add(obj)
   const item = {
-    uid: 'i' + ++uidN, name, parts: partIds.slice(), obj, contents: [], children: null, hl: null,
+    uid: 'i' + ++uidN, name, parts: [partId], obj, contents: [],
     body: null, pivot: null, flames: null, breakable: false, broken: false, breakQueued: false,
   }
   items.push(item)
@@ -1179,7 +862,7 @@ function addReagentItem(rid, centerPoint) {
   obj.position.add(centerPoint.clone().sub(center))
 
   const item = {
-    uid: 'r' + ++uidN, name: rg.name, parts: [], obj, contents: [], children: null, hl: null,
+    uid: 'r' + ++uidN, name: rg.name, parts: [], obj, contents: [],
     body: null, pivot: null, flames: null, reagentId: rid,
     breakable: false, broken: false, breakQueued: false,
   }
@@ -1206,7 +889,6 @@ function removeItem(item, keepCabinet = false) {
   if (i >= 0) items.splice(i, 1)
   selected.value = selected.value.filter((u) => u !== item.uid)
   syncOutline()
-  // 拆掉的器材放回柜子；组装成新装置时零件仍被占用，不放回
   if (!keepCabinet) item.parts.forEach((p) => setCabinetOut(p, -1))
 }
 
@@ -1241,78 +923,15 @@ function highlight(item, on) {
 }
 
 function toggleSelect(item) {
-  const i = selected.value.indexOf(item.uid)
-  if (i >= 0) {
-    selected.value.splice(i, 1)
-    syncOutline()
-    return
-  }
-  if (selected.value.length >= 2) selected.value.shift()
-  selected.value.push(item.uid)
+  selected.value = selected.value.includes(item.uid) ? [] : [item.uid]
   syncOutline()
 }
 
 const selectedItems = computed(() => selected.value.map((u) => items.find((i) => i.uid === u)).filter(Boolean))
 const selText = computed(() => {
-  const n = selectedItems.value
-  if (!n.length) return ''
-  if (n.length === 2) {
-    return t('chemLab3d.selectedTwo', { a: n[0].name, b: n[1].name })
-  }
-  if (n[0].isAssembly) {
-    return t('chemLab3d.selectedGroup', { n: n[0].members?.length || 0 })
-  }
-  return t('chemLab3d.selectedOne', { a: n[0].name })
-})
-
-/* ---------- 组装 / 拆除 ---------- */
-function findRule(a, b) {
-  for (const p of a.parts) for (const q of b.parts) {
-    const r = RULE_MAP[[p, q].sort().join('|')]
-    if (r) return r
-  }
-  return null
-}
-
-function findBlock(a, b) {
-  for (const p of a.parts) for (const q of b.parts) {
-    const m = BLOCK_MAP[[p, q].sort().join('|')]
-    if (m) return m
-  }
-  return null
-}
-
-function doAssemble() {
-  if (selected.value.length !== 2) return
-  const a = selectedItems.value[0]
-  const b = selectedItems.value[1]
-  if (!a || !b) return
-
-  const block = findBlock(a, b)
-  if (block) {
-    showToast(t('chemLab3d.blockTip', { msg: block }), 'warn')
-    return
-  }
-
-  const plan = findConnection(a, b)
-  if (!plan) {
-    showToast(t('chemLab3d.noPort', { a: a.name, b: b.name }), 'warn')
-    return
-  }
-
-  const rule = findRule(a, b)
-  const label = rule?.[2] || t('chemLab3d.jointGround')
-  mergeAssembly(plan, label)
-  showToast(rule?.[3] ? `${label} —— ${rule[3]}` : t('chemLab3d.assembledOk', { label }), 'ok')
-}
-
-function doSplit() {
-  if (selected.value.length !== 1) return
   const item = selectedItems.value[0]
-  if (!item?.isAssembly) return
-  splitAssembly(item)
-  showToast(t('chemLab3d.splitDone'), 'ok')
-}
+  return item ? t('chemLab3d.selectedOne', { a: item.name }) : ''
+})
 
 function doDrop() {
   const item = selectedItems.value[0]
@@ -1322,7 +941,6 @@ function doDrop() {
 }
 
 /* ---------- 拾取与自由拖拽 ---------- */
-let pickObject = null
 const dragDir = new THREE.Vector3()
 let downEmpty = false
 let downXY = [0, 0]
@@ -1333,16 +951,13 @@ function toNDC(e) {
 }
 
 function pickItem(exclude = null) {
-  pickObject = null
   ray.setFromCamera(ndc, camera)
   const hits = ray.intersectObjects(itemsGroup.children, true)
   for (const hit of hits) {
     let o = hit.object
     while (o && !objectOf.has(o)) o = o.parent
     const item = o ? objectOf.get(o) : null
-    if (!item || item === exclude) continue
-    pickObject = hit.object
-    return item
+    if (item && item !== exclude) return item
   }
   return null
 }
@@ -1454,7 +1069,7 @@ function startItemDrag(item, point, e, wasSelected = selected.value.includes(ite
 
 function spawnCabinetItem(cab) {
   const from = new THREE.Box3().setFromObject(cab.obj).getCenter(new THREE.Vector3())
-  const item = addItem([cab.id], cab.name, from.x, from.z)
+  const item = addItem(cab.id, cab.name, from.x, from.z)
   item.obj.position.copy(from)
   item.obj.updateMatrixWorld(true)
 
@@ -1561,7 +1176,7 @@ function finishPointer(e) {
     if (d.moved && d.item.reagentId && e) {
       toNDC(e)
       const target = pickItem(d.item)
-      const vesselTarget = reagentVesselOwner(target, pickObject)
+      const vesselTarget = reagentVesselOwner(target)
       if (vesselTarget && addReagent(vesselTarget, d.item.reagentId)) {
         removeItem(d.item)
         selected.value = []
@@ -1710,34 +1325,9 @@ onMounted(() => {
   debrisGroup = new THREE.Group()
   scene.add(debrisGroup)
 
-  const floorMesh = buildRoom()
-  const benchTopMesh = buildBench()
-  buildReagentCabinet()
   initPhysics()
   resetView()
-
-  sceneView.addFloorReflection(floorMesh, {
-    name: 'FloorReflection',
-    color: 0xd6e8f4,
-    reflectStrength: 0.32,
-    fresnelPower: 2.35,
-    blur: 2.4,
-    edgeFade: 0.24,
-    textureSize: 1024,
-    reflectGap: 0.002,
-  })
-  sceneView.addFloorReflection(benchTopMesh, {
-    name: 'BenchTopReflection',
-    color: 0xdcebf5,
-    reflectStrength: 0.2,
-    fresnelPower: 2.8,
-    blur: 1.7,
-    edgeFade: 0.1,
-    textureSize: 512,
-    reflectGap: 0.0015,
-    receiveShadow: true,
-  })
-
+  loadRoom()
   loadModels()
 
   const dom = renderer.domElement
@@ -1776,10 +1366,6 @@ onBeforeUnmount(() => {
 })
 
 const showBar = computed(() => selected.value.length > 0)
-const selOneAssembled = computed(() => {
-  const one = selectedItems.value[0]
-  return selected.value.length === 1 && !!one?.isAssembly
-})
 </script>
 
 <template>
@@ -1815,13 +1401,7 @@ const selOneAssembled = computed(() => {
 
       <div v-if="showBar" class="cl__bar">
         <span class="cl__selinfo">{{ selText }}</span>
-        <el-button v-if="selected.length === 2" type="primary" size="small" @click="doAssemble">
-          {{ t('chemLab3d.assemble') }}
-        </el-button>
-        <el-button v-if="selOneAssembled" type="warning" size="small" @click="doSplit">
-          {{ t('chemLab3d.split') }}
-        </el-button>
-        <el-button v-if="selected.length === 1 && !selOneAssembled" size="small" @click="doDrop">
+        <el-button type="danger" size="small" @click="doDrop">
           {{ t('chemLab3d.remove') }}
         </el-button>
         <el-button size="small" text @click="selected = []">{{ t('chemLab3d.cancel') }}</el-button>
