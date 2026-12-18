@@ -12,6 +12,15 @@ var _lastMouseX = -99999     // ★ 上次鼠标 X
 var _lastMouseY = -99999     // ★ 上次鼠标 Y
 var _skipThreshold = 1       // ★ 像素阈值，小于此值视为没移动
 
+function isObjectVisible(object) {
+    let current = object
+    while (current) {
+        if (current.visible === false) return false
+        current = current.parent
+    }
+    return true
+}
+
 class Event {
     constructor(element, scene, camera, isRayAll = true) {
         this.element = element
@@ -98,13 +107,13 @@ class Event {
         // 通过摄像机和鼠标位置更新射线
         this.raycaster.setFromCamera(this.mouse, this.camera)
         // 计算物体和射线的焦点
-        var intersects = this.raycaster.intersectObjects(list, true).filter(item => item.object.visible)
+        var intersects = this.raycaster.intersectObjects(list, true).filter(item => isObjectVisible(item.object))
         if (intersects.length > 0) {
             const target = intersects[0].object
             const obj = this.getEventObj(target, mousedownList)
 
             if (!!obj && obj.type === clickType) {
-                obj.callBack(obj.object, target, intersects[0].point)
+                obj.callBack(obj.object, target, intersects[0].point, evt)
             }
         }
     }
@@ -135,16 +144,16 @@ class Event {
         this.mouse.y = -(my / this.height) * 2 + 1
         const list = this.isRayAll ? this.scene.children : mouseHoverList.map(item => item.object)
         this.raycaster.setFromCamera(this.mouse, this.camera)
-        var intersects = this.raycaster.intersectObjects(list.filter(item => item.visible), true)
+        var intersects = this.raycaster.intersectObjects(list, true).filter(item => isObjectVisible(item.object))
         if (intersects.length > 0) {
             const target = intersects[0].object
             const active = this.getEventObj(target, mouseHoverList)
             if (!!active && active.type === 'hover') {
                 if (lastObj === null || lastObj.object.uuid !== active.object.uuid) {
-                    if (lastObj !== null && lastObj.callBack1 !== undefined) lastObj.callBack1(lastObj.object, lastTarget)
+                    if (lastObj !== null && lastObj.callBack1 !== undefined) lastObj.callBack1(lastObj.object, lastTarget, event)
                     lastObj = active;
                     lastTarget = target;
-                    active.callBack(active.object, target)
+                    active.callBack(active.object, target, intersects[0].point, event)
                 }
             } else if (lastObj !== null) {
                 if (lastObj.callBack1 !== undefined) lastObj.callBack1(lastObj.object, lastTarget)

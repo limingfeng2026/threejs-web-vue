@@ -142,7 +142,7 @@ panLimit: {
 
 **导出**：`setCenter(model)`、`exportModel/exportGLTF/exportScene/exportModelByName(object, format, fileName)`。
 
-**事件**：`addEventListener(type, listener) / removeEventListener / dispatchEvent`。点位拾取经 `objEvent`，事件类型如 `hover / click`。
+**事件**：对象拾取用 `object.on(type, callback, leaveCallback?)`，支持 `mousedown / mouseup / click / dblclick / hover`；回调为 `(registeredObject, hitMesh, point, nativeEvent?)`，移除用 `object.off(type)` 或 `object.offAll()`。全局事件使用 `addEventListener(type, listener) / removeEventListener / dispatchEvent`。
 
 **可直接读写的实例属性**：`scene, camera, renderer, controls, dirLight, ambLight, hemisphereLight, floor, floorReflectors, outlinePass, textLayer, mixers, animateCallback, resizeCallback, loadedCallback`。
 

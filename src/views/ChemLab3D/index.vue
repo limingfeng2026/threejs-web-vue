@@ -45,7 +45,6 @@ let renderer = null
 let softwareGL = false
 let itemsGroup = null
 let debrisGroup = null
-let reagentCabGroup = null
 const debris = []
 const breakQueue = []
 let cabinetItems = []
@@ -559,7 +558,9 @@ function buildCabinet() {
     label.renderOrder = 20
     label.raycast = () => {}
     scene.add(label)
-    cabinetItems.push({ id: ins.id, name: ins.name, obj, label, out: 0, match: true })
+    const cab = { id: ins.id, name: ins.name, obj, label, out: 0, match: true }
+    bindCabinetPick(cab)
+    cabinetItems.push(cab)
   })
 }
 
@@ -632,7 +633,6 @@ function createReagentBottle(r) {
 
 function buildReagentCabinet() {
   const g = grp()
-  reagentCabGroup = g
   const { w: W, h: H, d: D, rows, cols } = RG_CAB
   const t = SHELF_T
   const innerMat = new THREE.MeshStandardMaterial({ color: 0x2b211b, roughness: 0.82 })
@@ -664,6 +664,7 @@ function buildReagentCabinet() {
     const surfaceY = -H / 2 + t + row * cellH
     const bottle = createReagentBottle(r)
     bottle.position.set(x, surfaceY + 0.002, D / 2 - 0.052)
+    bindReagentShelfPick(bottle, r.id)
     g.add(bottle)
   })
 
@@ -1155,6 +1156,7 @@ function addItem(partIds, name, x, z) {
   }
   items.push(item)
   objectOf.set(obj, item)
+  bindItemPick(obj)
   refreshLiquid(item)
   attachBody(item)
   attachFlame(item)
@@ -1183,6 +1185,7 @@ function addReagentItem(rid, centerPoint) {
   }
   items.push(item)
   objectOf.set(obj, item)
+  bindItemPick(obj)
   attachBody(item)
   return item
 }
@@ -1195,6 +1198,9 @@ function removeItem(item, keepCabinet = false) {
   }
   item.body = null
   highlight(item, false)
+  item.obj.traverse((o) => {
+    if (o.userData?.__chemPickBound && typeof o.offAll === 'function') o.offAll()
+  })
   itemsGroup.remove(item.obj)
   const i = items.indexOf(item)
   if (i >= 0) items.splice(i, 1)
@@ -1316,7 +1322,6 @@ function doDrop() {
 }
 
 /* ---------- 拾取与自由拖拽 ---------- */
-const pickPoint = new THREE.Vector3()
 let pickObject = null
 const dragDir = new THREE.Vector3()
 let downEmpty = false
@@ -1336,32 +1341,79 @@ function pickItem(exclude = null) {
     while (o && !objectOf.has(o)) o = o.parent
     const item = o ? objectOf.get(o) : null
     if (!item || item === exclude) continue
-    pickPoint.copy(hit.point)
     pickObject = hit.object
     return item
   }
   return null
 }
 
-function pickReagentCabinet() {
-  if (!reagentCabGroup) return null
-  ray.setFromCamera(ndc, camera)
-  const hits = ray.intersectObjects(reagentCabGroup.children, true)
-  if (!hits.length) return null
-  let o = hits[0].object
-  while (o && !o.userData.reagentId) o = o.parent
-  return o ? { id: o.userData.reagentId, obj: o } : null
+function isWorldVisible(obj) {
+  let o = obj
+  while (o) {
+    if (!o.visible) return false
+    o = o.parent
+  }
+  return true
 }
 
-function pickCabinet() {
-  ray.setFromCamera(ndc, camera)
-  const roots = cabinetItems.filter((c) => c.obj.visible).map((c) => c.obj)
-  const hits = ray.intersectObjects(roots, true)
-  if (!hits.length) return null
-  let o = hits[0].object
-  while (o && !o.userData?.cabId) o = o.parent
-  const cabId = o?.userData?.cabId
-  return cabinetItems.find((c) => c.id === cabId && c.obj.visible) || null
+function itemFromHit(hit) {
+  let o = hit
+  while (o && !objectOf.has(o)) o = o.parent
+  return o ? objectOf.get(o) : null
+}
+
+// 直接订阅真实模型网格；SceneView 内部完成递归射线检测，不额外加拾取盒
+function bindObjectDown(root, handler) {
+  if (!root || root.userData.__chemPickBound || typeof root.on !== 'function') return
+  root.userData.__chemPickBound = true
+  root.on('mousedown', (eventRoot, hit, point, event) => {
+    if (!isWorldVisible(root) || !event) return
+    downEmpty = false
+    handler(hit, point, event)
+  })
+}
+
+function bindItemPick(root) {
+  bindObjectDown(root, (hit, point, event) => {
+    const item = itemFromHit(hit)
+    if (!item) return
+    controls.enabled = false
+    setCabOutline(null)
+    const wasSelected = selected.value.includes(item.uid)
+    if (!wasSelected) toggleSelect(item)
+    startItemDrag(item, point, event, wasSelected)
+  })
+}
+
+function beginCabinetDown(cab, event) {
+  controls.enabled = false
+  selected.value = []
+  syncOutline()
+  setCabOutline(cab.id)
+  drag = { kind: 'cabinet-pending', cab, startX: event.clientX, startY: event.clientY }
+}
+
+function bindCabinetPick(cab) {
+  bindObjectDown(cab.obj, (_hit, _point, event) => beginCabinetDown(cab, event))
+}
+
+function beginReagentShelfDown(reagentId, source, event) {
+  controls.enabled = false
+  selected.value = []
+  syncOutline()
+  cabSelObj = source
+  syncOutline()
+  drag = {
+    kind: 'rg-pending',
+    rgId: reagentId,
+    source,
+    startX: event.clientX,
+    startY: event.clientY,
+  }
+}
+
+function bindReagentShelfPick(root, reagentId) {
+  bindObjectDown(root, (_hit, _point, event) => beginReagentShelfDown(reagentId, root, event))
 }
 
 function planePoint(plane) {
@@ -1427,42 +1479,9 @@ function spawnCabinetItem(cab) {
 function onPointerDown(e) {
   if (e.button !== 0) return
   ensureAudio()
-  toNDC(e)
-  downEmpty = false
-  downXY = [e.clientX, e.clientY]
-
-  const hit = pickItem()
-  if (hit) {
-    controls.enabled = false
-    setCabOutline(null)
-    const wasSelected = selected.value.includes(hit.uid)
-    if (!wasSelected) toggleSelect(hit)
-    startItemDrag(hit, pickPoint, e, wasSelected)
-    return
-  }
-
-  const cab = pickCabinet()
-  if (cab) {
-    controls.enabled = false
-    selected.value = []
-    syncOutline()
-    setCabOutline(cab.id)
-    drag = { kind: 'cabinet-pending', cab, startX: e.clientX, startY: e.clientY }
-    return
-  }
-
-  const reagent = pickReagentCabinet()
-  if (reagent) {
-    controls.enabled = false
-    selected.value = []
-    syncOutline()
-    cabSelObj = reagent.obj
-    syncOutline()
-    drag = { kind: 'rg-pending', rgId: reagent.id, source: reagent.obj, startX: e.clientX, startY: e.clientY }
-    return
-  }
-
+  // 具体命中由 SceneView 的 Object3D 事件回调处理；这里只记录空白点击用于取消选中
   downEmpty = true
+  downXY = [e.clientX, e.clientY]
 }
 
 function onPointerMove(e) {
