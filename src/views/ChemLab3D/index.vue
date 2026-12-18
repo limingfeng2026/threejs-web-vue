@@ -251,14 +251,23 @@ function loadModels() {
     modelsReady = true
     tryPopulateDynamic()
   }
-  INSTS.forEach((ins) => {
-    sceneView.loadGLB(
-      MODEL_URL(ins.id),
-      (gltf) => tick(ins.id, gltf.scene),
-      undefined,
-      () => tick(ins.id, new THREE.Group()),
-    )
-  })
+  // 分批加载：避免几十个请求同时轰炸 CDN，也降低手机峰值内存/GPU 压力
+  const queue = [...INSTS]
+  let inflight = 0
+  const MAX_CONCURRENT = 6
+  const next = () => {
+    while (inflight < MAX_CONCURRENT && queue.length) {
+      const ins = queue.shift()
+      inflight++
+      sceneView.loadGLB(
+        MODEL_URL(ins.id),
+        (gltf) => { inflight--; tick(ins.id, gltf.scene); next() },
+        undefined,
+        () => { inflight--; tick(ins.id, new THREE.Group()); next() },
+      )
+    }
+  }
+  next()
 }
 
 function tryPopulateDynamic() {
@@ -1517,8 +1526,8 @@ onMounted(() => {
   addNightSky()
   initPhysics()
   resetView()
-  loadRoom()
-  loadModels()
+  // 先加载房间（含灯光/反射），房间就绪后再批量加载器材，避免首屏一片黑
+  loadRoom().then(() => loadModels())
 
   const dom = renderer.domElement
   dom.addEventListener('pointerdown', onPointerDown, true)
