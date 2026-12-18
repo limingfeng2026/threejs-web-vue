@@ -1359,10 +1359,9 @@ function pickCabinet() {
   const hits = ray.intersectObjects(roots, true)
   if (!hits.length) return null
   let o = hits[0].object
-  let cabId = o.userData?.cabId
   while (o && !o.userData?.cabId) o = o.parent
-  if (!cabId) cabId = o?.userData?.cabId
-  return visible.find((c) => c.id === cabId) || null
+  const cabId = o?.userData?.cabId
+  return cabinetItems.find((c) => c.id === cabId && c.obj.visible) || null
 }
 
 function planePoint(plane) {
