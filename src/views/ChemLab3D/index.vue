@@ -485,6 +485,17 @@ function roundRect(ctx, x, y, w, h, r) {
 /** 贴纸沿真实网格投影，只留极小抬升避免 z-fighting */
 const DECAL_OFFSET = 0.00055
 const decalRay = new THREE.Raycaster()
+
+function isDecalHitObject(object) {
+  if (!object?.isMesh || object.name === 'pick-proxy' || object.name.includes('sticker')) return false
+  let node = object
+  while (node) {
+    if (!node.visible) return false
+    node = node.parent
+  }
+  return true
+}
+
 function conformingStickerGeo(g, box, labelW, labelH, yCenter, zRatio) {
   const NX = 20
   const NY = 12
@@ -503,7 +514,7 @@ function conformingStickerGeo(g, box, labelW, labelH, yCenter, zRatio) {
       const x = box.cx - labelW / 2 + ux * labelW
       decalRay.set(new THREE.Vector3(x, y, originZ), new THREE.Vector3(0, 0, -1))
       decalRay.far = box.d + 0.8
-      const hs = decalRay.intersectObjects(g.children, true)
+      const hs = decalRay.intersectObjects(g.children, true).filter((hit) => isDecalHitObject(hit.object))
       let px = x
       let py = y
       let pz = fallbackZ
@@ -2286,20 +2297,26 @@ function finishPointer(e) {
   if (d.kind === 'cabinet-pending' || d.kind === 'rg-pending') return
   if (d.kind !== 'item') return
 
-  if (!d.moved && d.wasSel) toggleSelect(d.item)
-  if (d.moved && d.item.reagentId && e) {
-    toNDC(e)
-    const target = pickItem(d.item)
-    const vesselTarget = reagentVesselOwner(target, pickObject)
-    if (vesselTarget && addReagent(vesselTarget, d.item.reagentId)) {
-      removeItem(d.item)
-      selected.value = []
-      syncOutline()
-      return
+  let consumed = false
+  try {
+    if (!d.moved && d.wasSel) toggleSelect(d.item)
+    if (d.moved && d.item.reagentId && e) {
+      toNDC(e)
+      const target = pickItem(d.item)
+      const vesselTarget = reagentVesselOwner(target, pickObject)
+      if (vesselTarget && addReagent(vesselTarget, d.item.reagentId)) {
+        removeItem(d.item)
+        selected.value = []
+        syncOutline()
+        consumed = true
+      }
+    }
+  } finally {
+    if (!consumed && d.item?.body) {
+      syncBodyFromObject(d.item)
+      setCarried(d.item, false)
     }
   }
-  syncBodyFromObject(d.item)
-  setCarried(d.item, false)
 }
 
 function onPointerUp(e) {
@@ -2471,6 +2488,7 @@ onMounted(() => {
   window.addEventListener('pointermove', onPointerMove, true)
   window.addEventListener('pointerup', onPointerUp, true)
   window.addEventListener('pointercancel', onPointerCancel, true)
+  window.addEventListener('blur', onPointerCancel)
 
   let elapsed = 0
   sceneView.animateCallback = (delta) => {
@@ -2488,6 +2506,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointermove', onPointerMove, true)
   window.removeEventListener('pointerup', onPointerUp, true)
   window.removeEventListener('pointercancel', onPointerCancel, true)
+  window.removeEventListener('blur', onPointerCancel)
   flames.length = 0
   items.length = 0
   debris.length = 0
