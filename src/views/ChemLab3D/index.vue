@@ -150,6 +150,18 @@ const floorTex = canvasTex(512, (ctx, s) => {
   ctx.strokeRect(1.5, 1.5, s - 3, s - 3)
 }, 7, 10)
 
+const ceilingTex = canvasTex(512, (ctx, s) => {
+  ctx.fillStyle = '#e7edf1'
+  ctx.fillRect(0, 0, s, s)
+  noiseDots(ctx, s, 5000, 0.035, true)
+  ctx.strokeStyle = 'rgba(126,143,154,.42)'
+  ctx.lineWidth = 5
+  ctx.strokeRect(2.5, 2.5, s - 5, s - 5)
+  ctx.strokeStyle = 'rgba(255,255,255,.55)'
+  ctx.lineWidth = 1.5
+  ctx.strokeRect(7, 7, s - 14, s - 14)
+}, 6, 4)
+
 const benchTex = canvasTex(512, (ctx, s) => {
   ctx.fillStyle = '#2c3a45'
   ctx.fillRect(0, 0, s, s)
@@ -171,7 +183,13 @@ const MAT = {
   benchTop: new THREE.MeshStandardMaterial({ map: benchTex, roughness: 0.24, metalness: 0.34 }),
   wall: new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.94, metalness: 0.02 }),
   floor: new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.32, metalness: 0.14 }),
-  ceiling: new THREE.MeshStandardMaterial({ color: 0xe8eef2, roughness: 0.9, metalness: 0.02 }),
+  ceiling: new THREE.MeshStandardMaterial({
+    map: ceilingTex,
+    color: 0xffffff,
+    roughness: 0.9,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  }),
   metal: new THREE.MeshStandardMaterial({ color: 0x9aa7b2, roughness: 0.3, metalness: 0.82 }),
 }
 
@@ -487,7 +505,7 @@ const DECAL_OFFSET = 0.00055
 const decalRay = new THREE.Raycaster()
 
 function isDecalHitObject(object) {
-  if (!object?.isMesh || object.name === 'pick-proxy' || object.name.includes('sticker')) return false
+  if (!object?.isMesh || object.name.includes('sticker')) return false
   let node = object
   while (node) {
     if (!node.visible) return false
@@ -994,23 +1012,6 @@ function makeInstrument(id, withSticker = true, openCap = false) {
   }
   g.userData.bbox = b
   addInstrumentPorts(g, id, g.userData.box)
-
-  const pickProxy = new THREE.Mesh(
-    new THREE.BoxGeometry(
-      Math.max(g.userData.box.w * 1.12, 0.025),
-      g.userData.box.h * 1.02,
-      Math.max(g.userData.box.d * 1.12, 0.025),
-    ),
-    new THREE.MeshBasicMaterial(),
-  )
-  pickProxy.name = 'pick-proxy'
-  pickProxy.visible = false
-  pickProxy.position.set(
-    g.userData.box.cx,
-    g.userData.box.minY + g.userData.box.h / 2,
-    g.userData.box.cz,
-  )
-  g.add(pickProxy)
 
   if (withSticker) attachNameSticker(g, id, g.userData.box)
   return g
@@ -2395,10 +2396,10 @@ onMounted(() => {
       maxDistance: 4.05,
       minDistance: 0.05,
       minPolarAngle: THREE.MathUtils.degToRad(18),
-      maxPolarAngle: THREE.MathUtils.degToRad(86),
+      maxPolarAngle: THREE.MathUtils.degToRad(98),
       panLimit: {
         enabled: true,
-        min: { x: -2.35, y: 0.2, z: -0.78 },
+        min: { x: -2.35, y: 0.68, z: -0.78 },
         max: { x: 2.35, y: 3.25, z: 3.15 },
       },
     },
