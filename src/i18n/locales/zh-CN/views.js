@@ -5,6 +5,7 @@ export default {
     title: '3D 化学实验室',
     subtitle: '器材柜 → 实验台 → 投料反应',
     searchApparatus: '搜索器材：烧瓶 / 冷凝管 / 铁架台',
+    searchPlaceholder: '搜索器材 / 药品…',
     resetView: '重置视角',
     walkHint: 'WASD / 方向键移动，拖动空白画面转向',
     touchHint: '左侧按钮移动，右侧拖动画面转向',

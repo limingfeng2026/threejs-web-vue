@@ -5,6 +5,7 @@ export default {
     title: '3D Chemistry Lab',
     subtitle: 'Cabinet → bench → reactions',
     searchApparatus: 'Search apparatus: flask / condenser / stand',
+    searchPlaceholder: 'Search apparatus / reagents…',
     resetView: 'Reset view',
     walkHint: 'WASD / arrow keys to move; drag empty space to look',
     touchHint: 'Use the left pad to move; drag the right side to look',

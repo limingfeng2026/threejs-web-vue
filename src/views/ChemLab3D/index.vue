@@ -28,6 +28,7 @@ const toast = reactive({ text: '', kind: '', on: false })
 const selected = ref([])
 const query = ref('')
 const searchEl = ref(null)
+const searchOpen = ref(false)
 const detectTouchMode = () => (
   window.matchMedia?.('(pointer: coarse)').matches
   || navigator.maxTouchPoints > 0
@@ -49,6 +50,7 @@ let debrisGroup = null
 const debris = []
 const breakQueue = []
 let cabinetItems = []
+const rgBottles = new Map()
 let roomRoot = null
 let roomReady = false
 let modelsReady = false
@@ -580,6 +582,7 @@ function populateReagentCabinet() {
     bottle.rotation.y = -Math.PI / 2
     bindReagentShelfPick(bottle, r.id)
     scene.add(bottle)
+    rgBottles.set(r.id, bottle)
   })
 
   const titleAnchor = roomRoot.getObjectByName('rg-title')
@@ -1335,15 +1338,102 @@ function onPointerCancel() {
 }
 
 /* ---------- 搜索 ---------- */
+const searchResults = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return []
+  const apps = INSTS
+    .filter((i) => i.name.includes(q) || i.en.toLowerCase().includes(q) || (CAT_LABEL[i.cat] || '').includes(q))
+    .map((i) => ({ type: 'app', id: i.id, name: i.name }))
+  const rgs = REAGENTS
+    .filter((r) => r.name.includes(q) || (r.f || '').toLowerCase().includes(q) || r.cat.includes(q))
+    .map((r) => ({ type: 'rg', id: r.id, name: r.name }))
+  return [...apps, ...rgs].slice(0, 8)
+})
+
 function applySearch() {
+  searchOpen.value = !!query.value.trim()
   const q = query.value.trim().toLowerCase()
   cabinetItems.forEach((c) => {
     const ins = INST_MAP[c.id]
-    c.match = !q || ins.name.includes(q) || CAT_LABEL[ins.cat].includes(q)
+    c.match = !q || ins.name.includes(q) || ins.en.toLowerCase().includes(q) || CAT_LABEL[ins.cat].includes(q)
     const visible = c.match && c.out === 0
     c.obj.visible = visible
     if (c.label) c.label.visible = visible
   })
+}
+
+function pickResult(r) {
+  const id = r.id
+  query.value = ''
+  applySearch()
+  const target = r.type === 'app'
+    ? (cabinetItems.find((c) => c.id === id)?.obj || null)
+    : (rgBottles.get(id) || null)
+  if (target) {
+    target.visible = true
+    flashObject(target)
+    lookAtObject(target)
+  }
+  searchEl.value?.blur()
+}
+
+function pickFirst() {
+  if (searchResults.value.length) pickResult(searchResults.value[0])
+}
+
+/* ---------- 搜索高亮（发射光脉冲，移动端无后处理也可见） ---------- */
+let flashCancel = null
+
+function flashObject(root, ms = 2600) {
+  if (flashCancel) flashCancel()
+  flashCancel = null
+  if (!root) return
+  const swaps = []
+  root.traverse((o) => {
+    if (!o.isMesh || !o.material) return
+    const isArr = Array.isArray(o.material)
+    const mats = isArr ? o.material : [o.material]
+    let changed = false
+    const cloned = mats.map((m) => {
+      if (!m || !m.emissive) return m
+      const c = m.clone()
+      c.emissive = new THREE.Color(0xffc94d)
+      c.emissiveIntensity = 0.3
+      changed = true
+      return c
+    })
+    if (!changed) return
+    swaps.push({ o, isArr, mats })
+    o.material = isArr ? cloned : cloned[0]
+  })
+  if (!swaps.length) return
+
+  const t0 = performance.now()
+  let raf = 0
+  const finish = () => {
+    cancelAnimationFrame(raf)
+    swaps.forEach(({ o, isArr, mats }) => { o.material = isArr ? mats : mats[0] })
+    flashCancel = null
+  }
+  const tick = () => {
+    const k = (performance.now() - t0) / ms
+    if (k >= 1) { finish(); return }
+    const pulse = 0.3 + 0.55 * (0.5 + 0.5 * Math.sin(k * Math.PI * 6))
+    swaps.forEach(({ o }) => {
+      const cur = Array.isArray(o.material) ? o.material : [o.material]
+      cur.forEach((m) => { if (m && m.emissiveIntensity !== undefined) m.emissiveIntensity = pulse })
+    })
+    raf = requestAnimationFrame(tick)
+  }
+  flashCancel = finish
+  tick()
+}
+
+function lookAtObject(obj) {
+  if (!camera || !controls || !obj) return
+  const p = new THREE.Vector3()
+  obj.getWorldPosition(p)
+  controls.reset(camera.position.toArray(), p.toArray())
 }
 
 /* ---------- 试剂投料 ---------- */
@@ -1574,22 +1664,45 @@ const showBar = computed(() => selected.value.length > 0)
 <template>
   <div class="cl">
     <div ref="container" class="cl__stage">
+      <!-- 顶部居中搜索 -->
       <div class="cl__top">
-        <div class="cl__brand">
-          {{ t('chemLab3d.title') }}
-          <small>{{ t('chemLab3d.subtitle') }}</small>
-        </div>
-        <el-input
-          ref="searchEl"
-          v-model="query"
-          class="cl__search"
-          size="small"
-          :placeholder="t('chemLab3d.searchApparatus')"
-          clearable
-          @input="applySearch"
-        />
-        <div class="cl__top-btns">
-          <el-button size="small" @click="resetView">{{ t('chemLab3d.resetView') }}</el-button>
+        <div class="cl__brand">{{ t('chemLab3d.title') }}</div>
+        <div class="cl__searchwrap" :class="{ 'is-open': searchOpen && searchResults.length }">
+          <svg class="cl__search-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <line x1="16.2" y1="16.2" x2="21" y2="21" />
+          </svg>
+          <input
+            ref="searchEl"
+            v-model="query"
+            class="cl__search"
+            type="text"
+            :placeholder="t('chemLab3d.searchPlaceholder')"
+            autocomplete="off"
+            spellcheck="false"
+            @input="applySearch"
+            @focus="searchOpen = true"
+            @blur="searchOpen = false"
+            @keydown.enter.prevent="pickFirst"
+            @keydown.esc="searchOpen = false"
+          />
+          <button
+            v-if="query"
+            class="cl__search-clear"
+            aria-label="clear"
+            @pointerdown.prevent="query = ''; applySearch()"
+          >×</button>
+          <div v-if="searchOpen && searchResults.length" class="cl__search-list">
+            <button
+              v-for="r in searchResults"
+              :key="r.type + r.id"
+              class="cl__search-item"
+              @pointerdown.prevent="pickResult(r)"
+            >
+              <span class="cl__search-tag" :class="'is-' + r.type">{{ r.type === 'rg' ? '药' : '器' }}</span>
+              <span class="cl__search-name">{{ r.name }}</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1614,8 +1727,13 @@ const showBar = computed(() => selected.value.length > 0)
         <el-button size="small" text @click="selected = []">{{ t('chemLab3d.cancel') }}</el-button>
       </div>
 
+      <!-- 底部中间：重置视角 -->
+      <button class="cl__reset" @click="resetView">{{ t('chemLab3d.resetView') }}</button>
+
+      <!-- 右下角说明 -->
       <div class="cl__hint">{{ touchMode ? t('chemLab3d.touchHint') : t('chemLab3d.walkHint') }}</div>
 
+      <!-- 左下角方向键 -->
       <div class="cl__pad" :class="{ 'is-show': touchMode }" @contextmenu.prevent>
         <button
           class="cl__pad-btn is-up"
@@ -1679,38 +1797,154 @@ const showBar = computed(() => selected.value.length > 0)
   left: 0;
   right: 0;
   top: 0;
-  z-index: 6;
+  z-index: 12;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
+  justify-content: center;
+  gap: 12px;
+  padding: 14px 16px;
   pointer-events: none;
 }
 .cl__top > * {
   pointer-events: auto;
 }
 .cl__brand {
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 7px;
   font-size: 13px;
   font-weight: 600;
+  letter-spacing: 0.5px;
   padding: 7px 12px;
   border-radius: 10px;
-  background: rgba(10, 16, 22, 0.72);
-  border: 1px solid #1b2531;
-  backdrop-filter: blur(8px);
+  background: rgba(10, 16, 22, 0.62);
+  border: 1px solid rgba(46, 230, 200, 0.18);
+  color: #d7f6ef;
+  backdrop-filter: blur(10px);
 }
-.cl__brand small {
-  font-size: 11px;
-  font-weight: 400;
-  color: #7e8fa1;
+.cl__brand::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2ee6c8;
+  box-shadow: 0 0 8px #2ee6c8;
+}
+.cl__searchwrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: min(420px, 62vw);
+  height: 40px;
+  border-radius: 999px;
+  background: rgba(12, 20, 28, 0.78);
+  border: 1px solid rgba(94, 126, 145, 0.32);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.cl__searchwrap.is-open,
+.cl__searchwrap:focus-within {
+  border-color: rgba(46, 230, 200, 0.65);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4), 0 0 0 3px rgba(46, 230, 200, 0.12);
+}
+.cl__search-ico {
+  flex: none;
+  margin-left: 14px;
+  stroke: #7e93a6;
+  stroke-width: 2;
+  fill: none;
+  stroke-linecap: round;
+}
+.cl__searchwrap:focus-within .cl__search-ico {
+  stroke: #2ee6c8;
 }
 .cl__search {
-  max-width: 280px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 12px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #eaf3f7;
+  font-size: 14px;
 }
-.cl__top-btns {
-  margin-left: auto;
+.cl__search::placeholder {
+  color: #7e93a6;
+}
+.cl__search-clear {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 8px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(94, 126, 145, 0.25);
+  color: #aebfcd;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.cl__search-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 20;
+  overflow: hidden;
+  border-radius: 14px;
+  padding: 6px;
+  background: rgba(13, 22, 30, 0.96);
+  border: 1px solid rgba(94, 126, 145, 0.28);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+}
+.cl__search-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #dce8f0;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.cl__search-item:hover,
+.cl__search-item:active {
+  background: rgba(46, 230, 200, 0.12);
+}
+.cl__search-tag {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.cl__search-tag.is-app {
+  background: rgba(46, 230, 200, 0.16);
+  color: #2ee6c8;
+}
+.cl__search-tag.is-rg {
+  background: rgba(255, 201, 77, 0.16);
+  color: #ffc94d;
+}
+.cl__search-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .cl__toast {
   position: absolute;
@@ -1781,7 +2015,7 @@ const showBar = computed(() => selected.value.length > 0)
 .cl__bar {
   position: absolute;
   left: 50%;
-  bottom: 18px;
+  bottom: 84px;
   transform: translateX(-50%);
   z-index: 8;
   display: flex;
@@ -1802,17 +2036,40 @@ const showBar = computed(() => selected.value.length > 0)
 .cl__hint {
   position: absolute;
   right: 16px;
-  bottom: 18px;
-  z-index: 5;
-  max-width: 230px;
-  padding: 7px 10px;
-  border-radius: 9px;
+  bottom: 16px;
+  z-index: 6;
+  max-width: 240px;
+  padding: 7px 11px;
+  border-radius: 10px;
   font-size: 11px;
   line-height: 1.45;
   color: #9fb3c4;
-  background: rgba(10, 18, 25, 0.68);
-  border: 1px solid rgba(44, 61, 77, 0.72);
+  background: rgba(10, 18, 25, 0.66);
+  border: 1px solid rgba(44, 61, 77, 0.7);
   pointer-events: none;
+}
+.cl__reset {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 10;
+  padding: 9px 18px;
+  border: 1px solid rgba(46, 230, 200, 0.3);
+  border-radius: 999px;
+  background: rgba(12, 20, 28, 0.78);
+  color: #c8f6ee;
+  font-size: 12.5px;
+  letter-spacing: 0.5px;
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  transition: background 0.2s, border-color 0.2s;
+}
+.cl__reset:hover,
+.cl__reset:active {
+  background: rgba(46, 230, 200, 0.16);
+  border-color: rgba(46, 230, 200, 0.6);
 }
 .cl__pad {
   position: absolute;
@@ -1856,12 +2113,36 @@ const showBar = computed(() => selected.value.length > 0)
 @media (pointer: coarse), (max-width: 768px) {
   .cl__hint {
     right: 12px;
-    bottom: 184px;
-    max-width: 44%;
+    bottom: 12px;
+    max-width: 46%;
     font-size: 10px;
   }
+  .cl__searchwrap {
+    width: min(420px, 86vw);
+  }
+  .cl__brand {
+    display: none;
+  }
   .cl__bar {
-    bottom: 178px;
+    bottom: 78px;
+  }
+}
+@media (max-width: 480px) {
+  .cl__pad {
+    grid-template-columns: repeat(3, 44px);
+    grid-template-rows: repeat(3, 44px);
+    gap: 5px;
+    left: 12px;
+    bottom: 12px;
+  }
+  .cl__pad-btn {
+    border-radius: 12px;
+    font-size: 14px;
+  }
+  .cl__reset {
+    bottom: 16px;
+    padding: 8px 14px;
+    font-size: 11.5px;
   }
 }
 .fade-enter-active,
