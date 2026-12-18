@@ -3,13 +3,24 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import * as THREE from 'three'
 import { useI18n } from 'vue-i18n'
 import * as CANNON from 'cannon-es'
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import SceneView from '@/components/SceneView/index.js'
 import {
-  INSTS, INST_MAP, CAT_LABEL, VESSEL_IDS, FLAME_IDS, REAL_SIZE,
-  STICKER_IDS, STICKER_CFG, MODEL_URL,
+  INSTS, INST_MAP, CAT_LABEL, VESSEL_IDS, REAL_SIZE, MODEL_URL,
   RULE_MAP, BLOCK_MAP, REAGENTS, RG_MAP, REACTION_MAP,
 } from './labModel'
+import { V, grp, smoothGlassGeometry } from './lib/chemUtils'
+import {
+  COLS, ROWS, CELL, SHELF_T, CAB, CAB_Y, CAB_Z,
+  BENCH, BENCH_TOP_T, BENCH_Y, RG_CAB, ROOM, CAMERA_HOME, cellPos,
+} from './lib/layout'
+import { createRoomMaterials, createWindowViewTexture } from './lib/materials'
+import {
+  cabinetLabelTexture,
+  reagentLabelTexture,
+  attachSurfaceLabel,
+  attachNameSticker,
+} from './lib/labels'
+import { createFlameSystem } from './lib/flame'
 
 const { t } = useI18n()
 const container = ref(null)
@@ -40,158 +51,7 @@ let uidN = 0
 const objectOf = new WeakMap()
 const HD_GLASS_IDS = new Set(INSTS.filter((i) => i.mat === 'glass').map((i) => i.id))
 
-/** 旧 GLB 多为低分段非索引几何，焊接后重算法线可减轻玻璃折面感 */
-function smoothGlassGeometry(o) {
-  const g = o.geometry
-  if (!g || g.userData.smoothGlass) return
-  try {
-    const merged = mergeVertices(g, 1e-5)
-    merged.computeVertexNormals()
-    merged.userData.smoothGlass = true
-    o.geometry = merged
-  } catch {
-    g.userData.smoothGlass = true
-  }
-}
-
-const COLS = 10
-const ROWS = 5
-const CELL = { w: 0.3, h: 0.245, d: 0.22 }
-const SHELF_T = 0.024
-const CAB = { w: COLS * CELL.w + 0.12, h: ROWS * CELL.h + 0.12 }
-const CAB_Y = 1.95
-const CAB_Z = -0.72
-const BENCH = { w: 3.4, d: 0.78, h: 0.88, z: -0.55 }
-const BENCH_TOP_T = 0.04
-const RG_CAB = { w: 0.92, h: 1.12, d: 0.26, x: 3.455, y: 1.62, z: -0.43, rows: 5, cols: 6 }
-const BENCH_Y = BENCH.h + BENCH_TOP_T
-/** 房间内壁边界：相机与观察目标都不能越界 */
-const ROOM = { minX: -3.6, maxX: 3.6, minZ: -1.1, maxZ: 4.1, h: 3.6 }
-
-const V = (x, y, z) => new THREE.Vector3(x, y, z)
-const grp = () => new THREE.Group()
-
-/** 程序化 PBR 底纹：木纹 / 墙面颗粒 / 台面防火板，避免大块纯色的塑料感 */
-function canvasTex(size, draw, repeatX = 1, repeatY = 1) {
-  const cv = document.createElement('canvas')
-  cv.width = cv.height = size
-  const ctx = cv.getContext('2d')
-  draw(ctx, size)
-  const tex = new THREE.CanvasTexture(cv)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-  tex.repeat.set(repeatX, repeatY)
-  tex.anisotropy = 8
-  return tex
-}
-
-function noiseDots(ctx, s, n, alpha, light = true) {
-  for (let i = 0; i < n; i++) {
-    const v = light ? 255 : 0
-    ctx.fillStyle = `rgba(${v},${v},${v},${Math.random() * alpha})`
-    ctx.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 2, 1 + Math.random() * 2)
-  }
-}
-
-const woodTex = canvasTex(512, (ctx, s) => {
-  const grad = ctx.createLinearGradient(0, 0, s, 0)
-  grad.addColorStop(0, '#6e452b')
-  grad.addColorStop(0.5, '#83573a')
-  grad.addColorStop(1, '#6b4228')
-  ctx.fillStyle = grad
-  ctx.fillRect(0, 0, s, s)
-  // 纵向木纹：深浅波浪线
-  for (let i = 0; i < 90; i++) {
-    const x = Math.random() * s
-    ctx.strokeStyle = `rgba(${40 + Math.random() * 40},${24 + Math.random() * 22},${12 + Math.random() * 14},${0.12 + Math.random() * 0.22})`
-    ctx.lineWidth = 0.6 + Math.random() * 2.4
-    ctx.beginPath()
-    ctx.moveTo(x, 0)
-    for (let y = 0; y <= s; y += 32) {
-      ctx.lineTo(x + Math.sin(y * 0.02 + i) * (4 + Math.random() * 5), y)
-    }
-    ctx.stroke()
-  }
-  // 少量木节
-  for (let k = 0; k < 5; k++) {
-    const x = Math.random() * s
-    const y = Math.random() * s
-    for (let r = 14; r > 2; r -= 3) {
-      ctx.strokeStyle = `rgba(46,26,14,${0.1 + (14 - r) * 0.012})`
-      ctx.beginPath()
-      ctx.ellipse(x, y, r * 0.7, r * 1.5, 0, 0, Math.PI * 2)
-      ctx.stroke()
-    }
-  }
-  noiseDots(ctx, s, 2600, 0.05, false)
-}, 1.6, 1.6)
-
-const wallTex = canvasTex(512, (ctx, s) => {
-  ctx.fillStyle = '#d4dde3'
-  ctx.fillRect(0, 0, s, s)
-  noiseDots(ctx, s, 9000, 0.045, true)
-  noiseDots(ctx, s, 7000, 0.05, false)
-  // 轻微竖向墙板分缝
-  ctx.strokeStyle = 'rgba(120,138,150,0.10)'
-  ctx.lineWidth = 2
-  for (let x = 0; x <= s; x += 128) {
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, s); ctx.stroke()
-  }
-}, 6, 2.4)
-
-const floorTex = canvasTex(512, (ctx, s) => {
-  ctx.fillStyle = '#8b98a1'
-  ctx.fillRect(0, 0, s, s)
-  noiseDots(ctx, s, 14000, 0.05, true)
-  noiseDots(ctx, s, 10000, 0.06, false)
-  // PVC 地胶板缝
-  ctx.strokeStyle = 'rgba(60,72,80,0.18)'
-  ctx.lineWidth = 3
-  ctx.strokeRect(1.5, 1.5, s - 3, s - 3)
-}, 7, 10)
-
-const ceilingTex = canvasTex(512, (ctx, s) => {
-  ctx.fillStyle = '#e7edf1'
-  ctx.fillRect(0, 0, s, s)
-  noiseDots(ctx, s, 5000, 0.035, true)
-  ctx.strokeStyle = 'rgba(126,143,154,.42)'
-  ctx.lineWidth = 5
-  ctx.strokeRect(2.5, 2.5, s - 5, s - 5)
-  ctx.strokeStyle = 'rgba(255,255,255,.55)'
-  ctx.lineWidth = 1.5
-  ctx.strokeRect(7, 7, s - 14, s - 14)
-}, 6, 4)
-
-const benchTex = canvasTex(512, (ctx, s) => {
-  ctx.fillStyle = '#2c3a45'
-  ctx.fillRect(0, 0, s, s)
-  // 防火板细密颗粒与横向拉丝
-  noiseDots(ctx, s, 12000, 0.06, true)
-  for (let i = 0; i < 220; i++) {
-    ctx.strokeStyle = `rgba(180,205,220,${Math.random() * 0.05})`
-    ctx.lineWidth = 1
-    const y = Math.random() * s
-    ctx.beginPath()
-    ctx.moveTo(0, y)
-    ctx.lineTo(s, y + (Math.random() - 0.5) * 4)
-    ctx.stroke()
-  }
-}, 3, 1)
-
-const MAT = {
-  wood: new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.62, metalness: 0.05 }),
-  benchTop: new THREE.MeshStandardMaterial({ map: benchTex, roughness: 0.24, metalness: 0.34 }),
-  wall: new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.94, metalness: 0.02 }),
-  floor: new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.32, metalness: 0.14 }),
-  ceiling: new THREE.MeshStandardMaterial({
-    map: ceilingTex,
-    color: 0xffffff,
-    roughness: 0.9,
-    metalness: 0.02,
-    side: THREE.DoubleSide,
-  }),
-  metal: new THREE.MeshStandardMaterial({ color: 0x9aa7b2, roughness: 0.3, metalness: 0.82 }),
-}
+const MAT = createRoomMaterials()
 
 /** 器材模型原型：id -> 已加载的 GLB 场景 */
 const proto = new Map()
@@ -210,32 +70,6 @@ function showToast(text, kind = '') {
 }
 
 /* ---------- 房间（四面墙） / 器材柜 / 实验台 ---------- */
-function windowViewTexture() {
-  const cv = document.createElement('canvas')
-  cv.width = 512
-  cv.height = 320
-  const ctx = cv.getContext('2d')
-  const sky = ctx.createLinearGradient(0, 0, 0, 320)
-  sky.addColorStop(0, '#9fc9e8')
-  sky.addColorStop(0.62, '#dcecf6')
-  sky.addColorStop(1, '#b9cfbd')
-  ctx.fillStyle = sky
-  ctx.fillRect(0, 0, 512, 320)
-  ctx.fillStyle = 'rgba(255,255,255,.72)'
-  for (const [x, y, rx] of [[92, 72, 46], [260, 54, 58], [402, 96, 42]]) {
-    ctx.beginPath()
-    ctx.ellipse(x, y, rx, 18, 0, 0, Math.PI * 2)
-    ctx.fill()
-  }
-  ctx.fillStyle = '#8fa6ad'
-  for (let x = 18; x < 512; x += 58) ctx.fillRect(x, 178 + (x % 3) * 12, 38, 92)
-  ctx.fillStyle = '#78957c'
-  ctx.fillRect(0, 260, 512, 60)
-  const tex = new THREE.CanvasTexture(cv)
-  tex.colorSpace = THREE.SRGBColorSpace
-  return tex
-}
-
 function buildRoom() {
   const w = ROOM.maxX - ROOM.minX
   const d = ROOM.maxZ - ROOM.minZ
@@ -312,7 +146,7 @@ function buildRoom() {
   const winY = (win.y1 + win.y2) / 2
   const outside = new THREE.Mesh(
     new THREE.PlaneGeometry(win.z2 - win.z1 - 0.04, win.y2 - win.y1 - 0.04),
-    new THREE.MeshBasicMaterial({ map: windowViewTexture() }),
+    new THREE.MeshBasicMaterial({ map: createWindowViewTexture() }),
   )
   outside.rotation.y = Math.PI / 2
   outside.position.set(leftX - 0.02, winY, winZ)
@@ -361,269 +195,12 @@ function buildRoom() {
   return floor
 }
 
-function cellPos(col, row) {
-  return V(
-    -CAB.w / 2 + CELL.w * (col + 0.5) + 0.012,
-    CAB_Y + CAB.h / 2 - CELL.h * (row + 1),
-    CAB_Z + 0.01,
-  )
-}
-
 /* ---------- 器材模型（Blender 导出的 GLB） ---------- */
-/** 名称贴纸纹理缓存：同一种器材共用一张 CanvasTexture */
-const stickerTexCache = new Map()
-const cabLabelTexCache = new Map()
-const reagentLabelTexCache = new Map()
 const reagentCapMatCache = new Map()
 const reagentContentMatCache = new Map()
 const RG_CAP_COLORS = {
   酸: 0xb8403a, 碱: 0x2f6ea8, 盐: 0xd8d2c2, 指示剂: 0x7a42a8,
   '单质/氧化物': 0x59636e, 有机: 0xc78a2d, 其他: 0x6b8e9e,
-}
-
-function stickerTexture(name) {
-  if (stickerTexCache.has(name)) return stickerTexCache.get(name)
-  const W = 330
-  const H = 230
-  const cv = document.createElement('canvas')
-  cv.width = W
-  cv.height = H
-  const ctx = cv.getContext('2d')
-  // 33×23mm 红框标签：白底 + 外层切角红框 + 内层圆角框
-  ctx.clearRect(0, 0, W, H)
-  ctx.fillStyle = '#fbfaf4'
-  roundRect(ctx, 10, 10, W - 20, H - 20, 26)
-  ctx.fill()
-  ctx.lineJoin = 'round'
-  ctx.strokeStyle = '#e0453c'
-  ctx.lineWidth = 12
-  roundRect(ctx, 16, 16, W - 32, H - 32, 22)
-  ctx.stroke()
-  ctx.lineWidth = 5
-  roundRect(ctx, 34, 34, W - 68, H - 68, 14)
-  ctx.stroke()
-  // 名称居中，字多就缩
-  ctx.fillStyle = '#c5362e'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  let fs = 78
-  do {
-    ctx.font = `700 ${fs}px "Microsoft YaHei", "PingFang SC", sans-serif`
-    fs -= 4
-  } while (ctx.measureText(name).width > W - 110 && fs > 34)
-  ctx.fillText(name, W / 2, H / 2 + 4)
-  const tex = new THREE.CanvasTexture(cv)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 4
-  stickerTexCache.set(name, tex)
-  return tex
-}
-
-function cabinetLabelTexture(name) {
-  if (cabLabelTexCache.has(name)) return cabLabelTexCache.get(name)
-  const W = 640
-  const H = 160
-  const cv = document.createElement('canvas')
-  cv.width = W
-  cv.height = H
-  const ctx = cv.getContext('2d')
-  ctx.clearRect(0, 0, W, H)
-  ctx.fillStyle = '#f8fcff'
-  roundRect(ctx, 8, 10, W - 16, H - 20, 28)
-  ctx.fill()
-  ctx.lineJoin = 'round'
-  ctx.strokeStyle = '#08a999'
-  ctx.lineWidth = 12
-  roundRect(ctx, 16, 18, W - 32, H - 36, 24)
-  ctx.stroke()
-  ctx.fillStyle = '#0d2433'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  let fs = 98
-  do {
-    ctx.font = `800 ${fs}px "Microsoft YaHei", "PingFang SC", sans-serif`
-    fs -= 4
-  } while (ctx.measureText(name).width > W - 70 && fs > 52)
-  ctx.fillText(name, W / 2, H / 2 + 5)
-  const tex = new THREE.CanvasTexture(cv)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 8
-  cabLabelTexCache.set(name, tex)
-  return tex
-}
-
-function reagentLabelTexture(r) {
-  if (reagentLabelTexCache.has(r.id)) return reagentLabelTexCache.get(r.id)
-  const W = 256
-  const H = 160
-  const cv = document.createElement('canvas')
-  cv.width = W
-  cv.height = H
-  const ctx = cv.getContext('2d')
-  ctx.clearRect(0, 0, W, H)
-  ctx.fillStyle = '#fbfaf2'
-  roundRect(ctx, 8, 8, W - 16, H - 16, 18)
-  ctx.fill()
-  ctx.fillStyle = '#2378b8'
-  roundRect(ctx, 8, 8, W - 16, 34, 18)
-  ctx.fill()
-  ctx.fillRect(8, 26, W - 16, 16)
-  ctx.fillStyle = '#ffffff'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.font = '700 24px "Microsoft YaHei", sans-serif'
-  ctx.fillText(r.cat, W / 2, 26)
-  ctx.fillStyle = '#172635'
-  let fs = r.f.length > 7 ? 34 : 44
-  do {
-    ctx.font = `800 ${fs}px "Microsoft YaHei", sans-serif`
-    fs -= 3
-  } while (ctx.measureText(r.f).width > W - 34 && fs > 22)
-  ctx.fillText(r.f, W / 2, 88)
-  ctx.fillStyle = '#536777'
-  ctx.font = '600 22px "Microsoft YaHei", sans-serif'
-  ctx.fillText(r.name.length > 6 ? r.name.slice(0, 6) : r.name, W / 2, 128)
-  const tex = new THREE.CanvasTexture(cv)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 8
-  reagentLabelTexCache.set(r.id, tex)
-  return tex
-}
-
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.arcTo(x + w, y, x + w, y + h, r)
-  ctx.arcTo(x + w, y + h, x, y + h, r)
-  ctx.arcTo(x, y + h, x, y, r)
-  ctx.arcTo(x, y, x + w, y, r)
-  ctx.closePath()
-}
-
-/** 贴纸沿真实网格投影，只留极小抬升避免 z-fighting */
-const DECAL_OFFSET = 0.00055
-const decalRay = new THREE.Raycaster()
-
-function isDecalHitObject(object) {
-  if (!object?.isMesh || object.name.includes('sticker')) return false
-  let node = object
-  while (node) {
-    if (!node.visible) return false
-    node = node.parent
-  }
-  return true
-}
-
-function conformingStickerGeo(g, box, labelW, labelH, yCenter, zRatio) {
-  const NX = 20
-  const NY = 12
-  const positions = []
-  const uvs = []
-  const indices = []
-  const originZ = box.cz + box.d / 2 + 0.4
-  let hits = 0
-  const fallbackZ = box.cz + box.d * 0.5 * zRatio + DECAL_OFFSET
-
-  for (let iy = 0; iy <= NY; iy++) {
-    const vy = iy / NY
-    const y = yCenter + labelH / 2 - vy * labelH
-    for (let ix = 0; ix <= NX; ix++) {
-      const ux = ix / NX
-      const x = box.cx - labelW / 2 + ux * labelW
-      decalRay.set(new THREE.Vector3(x, y, originZ), new THREE.Vector3(0, 0, -1))
-      decalRay.far = box.d + 0.8
-      const hs = decalRay.intersectObjects(g.children, true).filter((hit) => isDecalHitObject(hit.object))
-      let px = x
-      let py = y
-      let pz = fallbackZ
-      if (hs.length) {
-        const hit = hs[0]
-        const n = hit.face
-          ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
-          : new THREE.Vector3(0, 0, 1)
-        if (n.z < 0) n.negate()
-        const p = hit.point.clone().addScaledVector(n, DECAL_OFFSET)
-        g.worldToLocal(p)
-        px = p.x; py = p.y; pz = p.z
-        hits++
-      }
-      positions.push(px, py, pz)
-      uvs.push(ux, 1 - vy)
-    }
-  }
-  const total = (NX + 1) * (NY + 1)
-  if (hits / total < 0.8) return null
-
-  for (let iy = 0; iy < NY; iy++) {
-    for (let ix = 0; ix < NX; ix++) {
-      const a = iy * (NX + 1) + ix
-      const b = a + 1
-      const c = a + NX + 1
-      const d = c + 1
-      indices.push(a, c, b, b, c, d)
-    }
-  }
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  geo.setIndex(indices)
-  geo.computeVertexNormals()
-  return geo
-}
-
-function stickerMaterial(texture) {
-  return new THREE.MeshBasicMaterial({
-    map: texture,
-    side: THREE.DoubleSide,
-    alphaTest: 0.08,
-    polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -4,
-  })
-}
-
-function attachSurfaceLabel(g, box, texture, opts) {
-  const {
-    width, height, y, zr = 0.8, name = 'surface-sticker', renderOrder = 12,
-  } = opts
-  g.updateMatrixWorld(true)
-  let geo = conformingStickerGeo(g, box, width, height, y, zr)
-  let curvedFallback = false
-  let fallbackZ = box.cz
-  if (!geo) {
-    curvedFallback = true
-    const surfaceZ = box.cz + box.d * 0.5 * zr
-    const radius = Math.max(box.d * 0.5 * zr, width * 0.42)
-    const arc = Math.min(1.2, width / radius)
-    geo = new THREE.CylinderGeometry(radius, radius, height, 24, 1, true, -arc / 2, arc)
-    fallbackZ = surfaceZ - radius + DECAL_OFFSET
-  }
-  const label = new THREE.Mesh(geo, stickerMaterial(texture))
-  label.name = name
-  if (curvedFallback) label.position.set(box.cx, y, fallbackZ)
-  label.renderOrder = renderOrder
-  label.raycast = () => {}
-  g.add(label)
-  return label
-}
-
-function attachNameSticker(g, id, box) {
-  if (!STICKER_IDS.has(id)) return
-  const cfg = STICKER_CFG[id] || {}
-  const yRatio = cfg.y ?? 0.45
-  const zRatio = cfg.zr ?? 0.8
-  const wRatio = cfg.w ?? 0.6
-  const maxW = cfg.mw ?? 0.05
-  const labelW = Math.min(box.w * wRatio, maxW)
-  const labelH = labelW * 23 / 33
-  const yCenter = box.minY + box.h * yRatio
-  attachSurfaceLabel(g, box, stickerTexture(INST_MAP[id].name), {
-    width: labelW,
-    height: labelH,
-    y: yCenter,
-    zr: zRatio,
-    name: 'name-sticker',
-  })
 }
 
 /* ---------- 磨口/管口装配锚点 ---------- */
@@ -1702,107 +1279,11 @@ function processBreakQueue() {
   }
 }
 
-/* ---------- 火焰：three.js 粒子 ---------- */
-const flames = []
-const FLAME_VERT = `
-uniform float uTime; uniform float uH; uniform float uR; uniform float uScale;
-attribute float aSeed; attribute float aSpeed; attribute float aAngle;
-varying float vT; varying float vFlicker;
-void main() {
-  float t = fract(uTime * aSpeed + aSeed);
-  vT = t;
-  // 细长火焰轮廓：根部收、下三分之一略鼓、向上持续收尖
-  float taper = pow(1.0 - t, 0.72);
-  float bulge = 0.35 + 0.95 * sin(3.14159 * min(t * 1.12, 1.0));
-  float r = uR * taper * bulge * (0.55 + 0.45 * fract(aSeed * 7.31));
-  float wob = sin(uTime * 6.0 + aSeed * 31.0) * uR * 0.22 * (0.3 + t);
-  vec3 p = vec3(cos(aAngle) * r + wob, t * uH, sin(aAngle) * r + wob * 0.6);
-  vFlicker = 0.82 + 0.18 * sin(uTime * 15.0 + aSeed * 47.0);
-  vec4 mv = modelViewMatrix * vec4(p, 1.0);
-  gl_PointSize = uScale * (0.62 + 0.5 * (1.0 - t)) * vFlicker / max(-mv.z, 0.05);
-  gl_Position = projectionMatrix * mv;
-}`
-const FLAME_FRAG = `
-uniform float uIntensity; varying float vT; varying float vFlicker;
-void main() {
-  float d = length(gl_PointCoord - vec2(0.5));
-  float edge = smoothstep(0.5, 0.04, d);
-  float rootIn = mix(0.58, 1.0, smoothstep(0.0, 0.12, vT));
-  float tipFade = 1.0 - smoothstep(0.88, 1.0, vT);
-  float a = edge * rootIn * tipFade * vFlicker * uIntensity;
-  // 蓝根 → 白橙内焰 → 橙色外焰 → 顶部深橙
-  vec3 blue = vec3(0.20, 0.40, 1.0);
-  vec3 whiteOrange = vec3(1.0, 0.78, 0.46);
-  vec3 orange = vec3(1.0, 0.50, 0.16);
-  vec3 deepOrange = vec3(0.78, 0.16, 0.025);
-  vec3 col = mix(blue, whiteOrange, smoothstep(0.05, 0.24, vT));
-  col = mix(col, orange, smoothstep(0.28, 0.60, vT));
-  col = mix(col, deepOrange, smoothstep(0.62, 0.96, vT));
-  gl_FragColor = vec4(col, a);
-}`
-
-function createFlame(parent, x, y, z, h, r) {
-  const N = 170
-  const geo = new THREE.BufferGeometry()
-  const seed = new Float32Array(N)
-  const speed = new Float32Array(N)
-  const angle = new Float32Array(N)
-  for (let i = 0; i < N; i++) {
-    seed[i] = Math.random()
-    speed[i] = 0.6 + Math.random() * 0.5
-    angle[i] = Math.random() * Math.PI * 2
-  }
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3))
-  geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1))
-  geo.setAttribute('aSpeed', new THREE.BufferAttribute(speed, 1))
-  geo.setAttribute('aAngle', new THREE.BufferAttribute(angle, 1))
-  const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uH: { value: h },
-      uR: { value: r },
-      uScale: { value: 30 * Math.max(h, 0.04) / 0.09 },
-      uIntensity: { value: 0.95 },
-    },
-    vertexShader: FLAME_VERT,
-    fragmentShader: FLAME_FRAG,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  })
-  const pts = new THREE.Points(geo, mat)
-  pts.position.set(x, y, z)
-  pts.frustumCulled = false
-  pts.raycast = () => {} // 火焰粒子不参与拾取，否则一点就选中灯
-  parent.add(pts)
-  flames.push({ mat })
-  return pts
-}
-
-/** 加热器顶上挂一团粒子火焰（在 GLB 局部坐标里，跟着器材走） */
-function attachFlame(item) {
-  const lit = item.parts.find((p) => FLAME_IDS.has(p))
-  if (!lit) return
-  const node = item.obj.getObjectByName(lit)
-  if (!node || !node.userData.box) return
-  const bx = node.userData.box
-  createFlame(node, bx.cx, bx.maxY - bx.h * 0.02, bx.cz, bx.h * 0.62, bx.w * 0.075)
-}
-
-function clearFlames(obj) {
-  obj.traverse((o) => {
-    if (o.isPoints) {
-      const i = flames.findIndex((f) => f.mat === o.material)
-      if (i >= 0) flames.splice(i, 1)
-      o.geometry.dispose()
-      o.material.dispose()
-    }
-  })
-}
-
-function updateFlames(t) {
-  for (const f of flames) f.mat.uniforms.uTime.value = t
-}
+/* ---------- 火焰粒子 ---------- */
+const flameSystem = createFlameSystem()
+const attachFlame = (item) => flameSystem.attach(item)
+const clearFlames = (object) => flameSystem.clear(object)
+const updateFlames = (time) => flameSystem.update(time)
 
 /* ---------- 器材组合摆放 ---------- */
 const ORDER = { support: 0, heat: 1, vessel: 2, sep: 3, connect: 3, measure: 4, tool: 4 }
@@ -2361,8 +1842,8 @@ function addReagent(item, rid) {
 
 /* ---------- 初始化 ---------- */
 function resetView() {
-  camera.position.set(-0.38, 1.86, 3.32)
-  controls.target.set(0.05, 1.36, -0.24)
+  camera.position.set(...CAMERA_HOME.position)
+  controls.target.set(...CAMERA_HOME.target)
   controls.update()
 }
 
@@ -2420,7 +1901,7 @@ onMounted(() => {
   } catch {
     softwareGL = false
   }
-  camera.fov = 62
+  camera.fov = CAMERA_HOME.fov
   camera.updateProjectionMatrix()
   // 只在正面 ±75° 内环绕，避免绕到柜子背面或被墙挡
   controls.minAzimuthAngle = -Math.PI * 0.42
@@ -2497,7 +1978,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerup', onPointerUp, true)
   window.removeEventListener('pointercancel', onPointerCancel, true)
   window.removeEventListener('blur', onPointerCancel)
-  flames.length = 0
+  flameSystem.reset()
   items.length = 0
   debris.length = 0
   breakQueue.length = 0
