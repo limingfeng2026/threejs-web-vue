@@ -523,7 +523,7 @@ function conformingStickerGeo(g, box, labelW, labelH, yCenter, zRatio) {
     }
   }
   const total = (NX + 1) * (NY + 1)
-  if (hits / total < 0.72) return null
+  if (hits / total < 0.8) return null
 
   for (let iy = 0; iy < NY; iy++) {
     for (let ix = 0; ix < NX; ix++) {
@@ -560,15 +560,18 @@ function attachSurfaceLabel(g, box, texture, opts) {
   g.updateMatrixWorld(true)
   let geo = conformingStickerGeo(g, box, width, height, y, zr)
   let curvedFallback = false
+  let fallbackZ = box.cz
   if (!geo) {
     curvedFallback = true
+    const surfaceZ = box.cz + box.d * 0.5 * zr
     const radius = Math.max(box.d * 0.5 * zr, width * 0.42)
     const arc = Math.min(1.2, width / radius)
     geo = new THREE.CylinderGeometry(radius, radius, height, 24, 1, true, -arc / 2, arc)
+    fallbackZ = surfaceZ - radius + DECAL_OFFSET
   }
   const label = new THREE.Mesh(geo, stickerMaterial(texture))
   label.name = name
-  if (curvedFallback) label.position.set(box.cx, y, box.cz + DECAL_OFFSET)
+  if (curvedFallback) label.position.set(box.cx, y, fallbackZ)
   label.renderOrder = renderOrder
   label.raycast = () => {}
   g.add(label)
@@ -946,13 +949,13 @@ function reagentVesselOwner(item, hitObject = null) {
   return item.members.find((m) => vesselPartOf(m)) || null
 }
 
-function makeInstrument(id, withSticker = false, openCap = false) {
+function makeInstrument(id, withSticker = true, openCap = false) {
   const src = proto.get(id)
   const g = src ? src.clone(true) : new THREE.Group()
   g.name = id
   g.updateMatrixWorld(true)
-  // 柜内模型带盖；拖出/上台时去盖，包围盒与液位按去盖后的器身计算
-  if (withSticker || openCap) {
+  // 玻璃器材拖出上台时去盖，包围盒与液位按去盖后的器身计算
+  if (openCap) {
     const caps = []
     g.traverse((o) => {
       if (o.name === 'cap' || o.name.startsWith('cap_')) caps.push(o)
@@ -1557,12 +1560,14 @@ function setCarried(item, on) {
   if (!item || !item.body) return
   if (on) {
     item.body.type = CANNON.Body.KINEMATIC
+    item.body.updateMassProperties()
     item.body.velocity.setZero()
     item.body.angularVelocity.setZero()
     item.body.quaternion.set(item.obj.quaternion.x, item.obj.quaternion.y, item.obj.quaternion.z, item.obj.quaternion.w)
     item.body.wakeUp()
   } else {
     item.body.type = CANNON.Body.DYNAMIC
+    item.body.updateMassProperties()
     item.body.velocity.setZero()
     item.body.angularVelocity.setZero()
     item.body.wakeUp()
@@ -1908,7 +1913,6 @@ function addReagentItem(rid, centerPoint) {
   const rg = RG_MAP[rid]
   if (!rg) return null
   const obj = createReagentBottle(rg)
-  obj.getObjectByName('cap')?.removeFromParent()
   obj.traverse((o) => {
     if (o.isMesh) {
       o.castShadow = true
