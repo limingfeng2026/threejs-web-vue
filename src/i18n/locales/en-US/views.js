@@ -8,6 +8,7 @@ export default {
     resetView: 'Reset view',
     walkHint: 'WASD / arrow keys to move; drag empty space to look',
     touchHint: 'Use the left pad to move; drag the right side to look',
+    webglUnsupported: 'WebGL2 is not supported in this browser. Please open the 3D lab in your system browser.',
     moveForward: 'Move forward',
     moveBack: 'Move backward',
     moveLeft: 'Move left',

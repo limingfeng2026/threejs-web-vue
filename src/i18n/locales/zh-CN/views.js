@@ -8,6 +8,7 @@ export default {
     resetView: '重置视角',
     walkHint: 'WASD / 方向键移动，拖动空白画面转向',
     touchHint: '左侧按钮移动，右侧拖动画面转向',
+    webglUnsupported: '当前浏览器不支持 WebGL2，3D 实验室无法显示，请换用系统自带浏览器打开',
     moveForward: '向前移动',
     moveBack: '向后移动',
     moveLeft: '向左移动',

@@ -267,6 +267,8 @@ function tryPopulateDynamic() {
 }
 
 function addRoomReflections() {
+  // 移动端关闭平面反射（每帧多张 RT 很吃 GPU，是手机黑屏/卡顿的高危项）
+  if (detectTouchMode()) return
   const floor = roomRoot?.getObjectByName('chem-floor')
   const benchTop = roomRoot?.getObjectByName('chem-bench-top')
   if (floor) {
@@ -1411,6 +1413,12 @@ function resetView() {
 
 /** 相机活动范围交给 controls 的 panLimit 管，逐帧夹紧会白白吃掉性能 */
 onMounted(() => {
+  // 部分手机 WebView / 旧浏览器缺少 WebGL2，three r187 无法渲染，提示避免黑屏
+  if (!document.createElement('canvas').getContext('webgl2')) {
+    showToast(t('chemLab3d.webglUnsupported'), 'err')
+    return
+  }
+  const isMobile = detectTouchMode()
   sceneView = new SceneView(container.value, {
     bgColor: 0x0a1118,
     environment: true,
@@ -1420,7 +1428,7 @@ onMounted(() => {
     shadowMapType: THREE.PCFShadowMap,
     floor: { enabled: false },
     camera: { fov: 58, near: 0.01, far: 30 },
-    quality: { maxPixelRatio: 1.5 },
+    quality: { maxPixelRatio: isMobile ? 1 : 1.5 },
     fog: { enabled: true, color: 0x0a1118, near: 5.5, far: 15 },
     ambLight: { enabled: true, color: 0x9fb4c8, intensity: 0.16 },
     hemiLight: {
@@ -1451,7 +1459,7 @@ onMounted(() => {
     },
     control: { enabled: false },
     postProcessing: {
-      enabled: true,
+      enabled: !isMobile,
       smaa: { enabled: true },
       bloom: { enabled: false },
       vignette: { enabled: true, offset: 1.35, darkness: 0.38 },
