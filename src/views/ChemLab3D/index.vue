@@ -35,6 +35,7 @@ const detectTouchMode = () => (
   || window.innerWidth <= 820
 )
 const touchMode = ref(detectTouchMode())
+const webglUnsupported = ref(false)
 
 let sceneView = null
 let scene = null
@@ -184,8 +185,8 @@ function loadModels() {
       const matName = (m.name || '').toLowerCase()
       const brassLike = /brass|gold|copper|bronze|铜|金/.test(matName)
       if (m.transmission > 0.4 && !HD_GLASS_IDS.has(id)) smoothGlassGeometry(o)
-      if (m.transmission > 0.4 && softwareGL) {
-        // 软件渲染（无头/远程桌面）透射会死白，退回低透明 + 清漆模拟
+      if (m.transmission > 0.4 && (softwareGL || detectTouchMode())) {
+        // 软件渲染/移动端：透射很贵且部分手机 GPU 会黑屏，退回低透明 + 清漆模拟
         m.transmission = 0
         m.transparent = true
         m.opacity = 0.3
@@ -334,7 +335,7 @@ function tuneRoomMaterials(root) {
         mat.roughness = 0.03
         mat.metalness = 0
         mat.envMapIntensity = 1.3
-        if ('transmission' in mat && !softwareGL) {
+        if ('transmission' in mat && !softwareGL && !detectTouchMode()) {
           mat.transmission = 0.3
           mat.thickness = 0.01
           mat.ior = 1.45
@@ -1413,9 +1414,9 @@ function resetView() {
 
 /** 相机活动范围交给 controls 的 panLimit 管，逐帧夹紧会白白吃掉性能 */
 onMounted(() => {
-  // 部分手机 WebView / 旧浏览器缺少 WebGL2，three r187 无法渲染，提示避免黑屏
+  // 部分手机 WebView / 旧浏览器缺少 WebGL2，three r187 无法渲染，直接给出常驻提示避免黑屏
   if (!document.createElement('canvas').getContext('webgl2')) {
-    showToast(t('chemLab3d.webglUnsupported'), 'err')
+    webglUnsupported.value = true
     return
   }
   const isMobile = detectTouchMode()
@@ -1587,9 +1588,13 @@ const showBar = computed(() => selected.value.length > 0)
         <div v-if="toast.on" class="cl__toast" :class="toast.kind">{{ toast.text }}</div>
       </transition>
 
-      <div v-if="!loading.done" class="cl__loading">
+      <div v-if="!loading.done && !webglUnsupported" class="cl__loading">
         <i class="cl__spin" />
         {{ t('chemLab3d.loadingModel', { n: loading.n, total: loading.total }) }}
+      </div>
+
+      <div v-if="webglUnsupported" class="cl__webgl-err">
+        {{ t('chemLab3d.webglUnsupported') }}
       </div>
 
       <div v-if="showBar" class="cl__bar">
@@ -1742,6 +1747,22 @@ const showBar = computed(() => selected.value.length > 0)
 }
 @keyframes cl-spin {
   to { transform: rotate(360deg); }
+}
+.cl__webgl-err {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10;
+  max-width: min(86%, 420px);
+  padding: 16px 18px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  text-align: center;
+  color: #ffd9d2;
+  background: rgba(38, 15, 15, 0.96);
+  border: 1px solid #7a2d24;
 }
 .cl__toast.ok {
   background: rgba(13, 43, 38, 0.95);
