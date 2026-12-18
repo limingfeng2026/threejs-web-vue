@@ -1,4 +1,4 @@
-export const COLS = 10
+export const COLS = 11
 export const ROWS = 5
 export const CELL = { w: 0.3, h: 0.245, d: 0.22 }
 export const SHELF_T = 0.024

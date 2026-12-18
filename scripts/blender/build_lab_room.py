@@ -8,7 +8,7 @@ import bpy
 OUT = sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else \
     os.path.join(os.path.dirname(__file__), '..', '..', 'public', 'models', 'lab-app', 'lab-room.glb')
 
-COLS, ROWS = 10, 5
+COLS, ROWS = 11, 5
 CELL_W, CELL_H, CELL_D = 0.30, 0.245, 0.22
 SHELF_T = 0.024
 CAB_W = COLS * CELL_W + SHELF_T

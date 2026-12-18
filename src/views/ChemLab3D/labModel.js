@@ -53,6 +53,10 @@ const INSTS = [
   { id: 'clay-triangle', name: '泥三角', en: 'Clay Triangle', cat: 'support', mat: 'clay' },
   { id: 'tripod', name: '三脚架', en: 'Tripod', cat: 'support', mat: 'iron' },
   { id: 'crucible-tongs', name: '坩埚钳', en: 'Crucible Tongs', cat: 'tool', mat: 'iron' },
+  { id: 'stopper-2hole', name: '双孔橡胶塞', en: 'Two-hole Rubber Stopper', cat: 'connect', mat: 'rubber' },
+  { id: 'delivery-tube', name: '导气管', en: 'Delivery Tube', cat: 'connect', mat: 'glass' },
+  { id: 'gas-bottle', name: '集气瓶', en: 'Gas Collecting Bottle', cat: 'vessel', mat: 'glass' },
+  { id: 'glass-plate', name: '玻璃片', en: 'Glass Plate', cat: 'tool', mat: 'glass' },
 ];
 const INST_MAP = Object.fromEntries(INSTS.map((i) => [i.id, i]));
 const CAT_LABEL = {
@@ -62,7 +66,7 @@ const CAT_LABEL = {
 /** 能盛液的容器（液体按模型自身包围盒贴进去） */
 const VESSEL_IDS = new Set([
   'test-tube', 'side-arm-tube', 'beaker', 'erlenmeyer', 'filter-flask', 'rbf', 'fbf', 'dist-flask',
-  'two-neck', 'three-neck', 'evap-dish', 'crucible', 'wide-bottle', 'narrow-bottle', 'kipp', 'hard-tube',
+  'two-neck', 'three-neck', 'evap-dish', 'crucible', 'wide-bottle', 'narrow-bottle', 'kipp', 'hard-tube', 'gas-bottle',
 ]);
 
 /** 带火焰的加热器，火焰粒子在 three.js 里生成，不在 GLB 里 */
@@ -125,6 +129,10 @@ const REAL_SIZE = {
   'clay-triangle': 0.13,
   tripod: 0.15,
   'crucible-tongs': 0.25,
+  'stopper-2hole': 0.03,
+  'delivery-tube': 0.2,
+  'gas-bottle': 0.09,
+  'glass-plate': 0.07,
 };
 
 /** 可贴名称标签的器件：有平整/微弧正面、标签不会小到糊掉 */
