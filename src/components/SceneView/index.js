@@ -321,7 +321,7 @@ class SceneView {
             this.scene.add(this.dirLight);
             this.scene.add(this.dirLight.target);
 
-            this.renderer.shadowMap.needsUpdate = true;
+            this.renderer?.shadowMap && (this.renderer.shadowMap.needsUpdate = true);
         }
     }
 

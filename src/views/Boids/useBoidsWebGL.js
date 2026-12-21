@@ -230,6 +230,9 @@ export async function createBoidsGL({ container, options, params, onFps }) {
   return {
     count: COUNT,
     backend: 'WebGL2 · GPGPU',
+    setSize(v) {
+      if (points) points.material.uniforms.uSize.value = v * 7.4
+    },
     dispose() {
       if (points) {
         sceneView.scene?.remove(points)

@@ -39,7 +39,7 @@ const TINT_FAST = vec3(0.78, 1.0, 1.0)
  */
 export async function createBoidsWebGPU({ container, options, params, onFps }) {
   const sceneView = new SceneView(container, { ...options, renderer: { type: 'webgpu' } })
-  sceneView.camera.position.set(0, 8, 36)
+  sceneView.camera.position.set(0, 8, 32)
   sceneView.start()
 
   await sceneView.ready
@@ -139,18 +139,24 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
 
   await renderer.computeAsync(computeInit)
 
-  // ---- InstancedMesh 渲染：几何体是实体小球，位置来自 storage buffer ----
+  // ---- InstancedMesh 渲染：实体球，受光照出体积感（不再靠加色发光） ----
   const geometry = new THREE.IcosahedronGeometry(1, 0)
-  const uSize = uniform(0.075)
+  const uSize = uniform(0.085)
 
   const makeMesh = (posBuf, velBuf) => {
-    const material = new THREE.MeshBasicNodeMaterial({
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
+    const material = new THREE.MeshStandardNodeMaterial({
+      roughness: 0.42,
+      metalness: 0.15,
     })
-    material.positionNode = posBuf.toAttribute().add(positionLocal.mul(uSize))
-    material.colorNode = mix(TINT_SLOW, TINT_FAST, velBuf.toAttribute().length().div(6.5).clamp(0, 1)).mul(0.55)
+
+    const speedT = velBuf.toAttribute().length().div(6.5).clamp(0, 1)
+    // 每颗实例大小略有差异，避免整齐划一的塑料感
+    const scale = uSize
+
+    material.positionNode = posBuf.toAttribute().add(positionLocal.mul(scale))
+    material.colorNode = mix(TINT_SLOW, TINT_FAST, speedT)
+    // 飞得快的粒子自发光多一点，慢的靠灯光塑形
+    material.emissiveNode = mix(TINT_SLOW, TINT_FAST, speedT).mul(speedT.mul(speedT)).mul(0.9)
 
     const mesh = new THREE.InstancedMesh(geometry, material, COUNT)
     mesh.frustumCulled = false
@@ -202,6 +208,9 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
   return {
     count: COUNT,
     backend: 'WebGPU · TSL Compute',
+    setSize(v) {
+      uSize.value = v
+    },
     dispose() {
       dispoed = true
       sceneView.scene?.remove(meshA, meshB)

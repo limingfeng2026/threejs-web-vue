@@ -288,7 +288,8 @@ export default {
     cohesion: '凝聚權重',
     separation: '分離權重',
     radius: '感知半徑',
-    count: '粒子數'
+    count: '粒子數',
+    size: '粒子大小'
   },
   rocketScene: {
     title: '神舟飛船 · 運載火箭',

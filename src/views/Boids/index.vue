@@ -37,6 +37,13 @@
         </div>
         <el-slider v-model="params.perception" :min="0.6" :max="3" :step="0.1" size="small" />
       </div>
+      <div class="row">
+        <div class="row-head">
+          <span>{{ t('boids.size') }}</span>
+          <i>{{ size.toFixed(3) }}</i>
+        </div>
+        <el-slider v-model="size" :min="0.04" :max="0.2" :step="0.005" size="small" />
+      </div>
       <div class="stat">
         <span>{{ t('boids.count') }} {{ count }}</span>
         <span>{{ fps }} FPS</span>
@@ -46,7 +53,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 // 有 WebGPU 走 TSL 计算着色器版，否则回落到 GPUComputationRenderer 版
@@ -57,6 +64,7 @@ const count = ref(0)
 const fps = ref(0)
 const backend = ref('BOOTING')
 
+const size = ref(0.085)
 const params = reactive({
   alignment: 2.6,
   cohesion: 0.18,
@@ -74,9 +82,16 @@ const options = {
   camera: { fov: 55, near: 0.1, far: 400 },
   floor: { enabled: false },
   floorReflection: { enabled: false },
-  ambLight: { enabled: true, color: 0xa9d8ff, intensity: 1.1 },
-  dirLight: { enabled: false },
-  hemiLight: { enabled: false },
+  ambLight: { enabled: true, color: 0x9dc0ff, intensity: 0.32 },
+  hemiLight: { enabled: true, skyColor: 0xaacfff, groundColor: 0x1a2b47, intensity: 1.1 },
+  // 实体球需要方向光才有明暗过渡，纯环境光会糊成一片剪影
+  dirLight: {
+    enabled: true,
+    color: 0xffffff,
+    intensity: 3.2,
+    position: { x: 22, y: 34, z: 18 },
+    castShadow: false,
+  },
   fog: { enabled: true, color: 0x05080f, near: 26, far: 60 },
   control: {
     enabled: true,
@@ -113,7 +128,10 @@ onMounted(async () => {
   }
   count.value = handle.count
   backend.value = handle.backend
+  handle.setSize?.(size.value)
 })
+
+watch(size, (v) => handle?.setSize?.(v))
 
 onBeforeUnmount(() => {
   alive = false

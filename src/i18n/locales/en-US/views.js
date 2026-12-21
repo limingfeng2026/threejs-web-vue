@@ -293,7 +293,8 @@ export default {
     cohesion: 'Cohesion',
     separation: 'Separation',
     radius: 'Perception radius',
-    count: 'Particles'
+    count: 'Particles',
+    size: 'Particle size'
   },
   rocketScene: {
     title: 'Shenzhou Spacecraft · Launch Vehicle',
