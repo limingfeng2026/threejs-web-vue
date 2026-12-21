@@ -71,15 +71,32 @@ const VELOCITY_SHADER = /* glsl */ `
   }
 `
 
-// 位置着色器：只做一步积分
+// 位置着色器：积分 + 重叠消除（球与球不允许互相穿插）
 const POSITION_SHADER = /* glsl */ `
   uniform float uDelta;
+  uniform float uMinDist;
+
+  const int GRID = ${GRID};
 
   void main() {
     vec2 uv = gl_FragCoord.xy / resolution.xy;
     vec3 pos = texture2D(texturePosition, uv).xyz;
     vec3 vel = texture2D(textureVelocity, uv).xyz;
-    gl_FragColor = vec4(pos + vel * uDelta, 1.0);
+    vec3 next = pos + vel * uDelta;
+    ivec2 me = ivec2(gl_FragCoord.xy);
+    vec3 push = vec3(0.0);
+
+    for (int y = 0; y < GRID; y++) {
+      for (int x = 0; x < GRID; x++) {
+        if (x == me.x && y == me.y) continue;
+        vec2 nuv = (vec2(float(x), float(y)) + 0.5) / resolution.xy;
+        vec3 dp = next - texture2D(texturePosition, nuv).xyz;
+        float d = length(dp);
+        if (d < uMinDist && d > 0.0001) push += (dp / d) * (uMinDist - d) * 0.5;
+      }
+    }
+
+    gl_FragColor = vec4(next + push, 1.0);
   }
 `
 
@@ -167,6 +184,7 @@ export async function createBoidsGL({ container, options, params, onFps }) {
     vu.uMaxSpeed = { value: MAX_SPEED }
     vu.uMinSpeed = { value: MIN_SPEED }
     posVar.material.uniforms.uDelta = { value: 0 }
+    posVar.material.uniforms.uMinDist = { value: 0.17 }
 
     if (gpu.init()) return
 
@@ -232,6 +250,7 @@ export async function createBoidsGL({ container, options, params, onFps }) {
     backend: 'WebGL2 · GPGPU',
     setSize(v) {
       if (points) points.material.uniforms.uSize.value = v * 7.4
+      if (posVar) posVar.material.uniforms.uMinDist.value = v * 2
     },
     dispose() {
       if (points) {

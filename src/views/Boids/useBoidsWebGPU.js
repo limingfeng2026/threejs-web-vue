@@ -57,6 +57,9 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
   const uCohesion = uniform(params.cohesion)
   const uSeparation = uniform(params.separation)
   const uPerceptionSq = uniform(PERCEPTION_SQ_INIT)
+  const uSize = uniform(0.085)
+  // 硬约束：最小圆心距 = 两倍半径，球与球不允许互相穿插
+  const uMinDist = uniform(0.17)
 
   // 初始分布：球内均匀采样 + 随机速度
   const computeInit = Fn(() => {
@@ -125,11 +128,23 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
       velWrite.element(i).assign(vel)
     })().compute(COUNT)
 
-  // 位置：一步欧拉积分（读新速度）
+  // 位置：欧拉积分 + 重叠消除（硬约束，不允许两个球壳互相穿插）
   const buildPosition = (posRead, velRead, posWrite) =>
     Fn(() => {
       const i = instanceIndex
-      posWrite.element(i).assign(posRead.element(i).add(velRead.element(i).mul(uDelta)))
+      const next = posRead.element(i).add(velRead.element(i).mul(uDelta)).toVar()
+      const push = vec3(0).toVar()
+
+      Loop(COUNT, ({ i: j }) => {
+        const dp = next.sub(posRead.element(j)).toVar()
+        const d = dp.length().toVar()
+        // 圆心距小于两倍半径就各退一半，一次迭代消掉大部分穿透
+        If(d.lessThan(uMinDist).and(d.greaterThan(1e-4)), () => {
+          push.addAssign(dp.div(d).mul(uMinDist.sub(d)).mul(0.5))
+        })
+      })
+
+      posWrite.element(i).assign(next.add(push))
     })().compute(COUNT)
 
   const passVelAB = buildVelocity(posA, velA, velB)
@@ -141,7 +156,6 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
 
   // ---- InstancedMesh 渲染：实体球，受光照出体积感（不再靠加色发光） ----
   const geometry = new THREE.IcosahedronGeometry(1, 0)
-  const uSize = uniform(0.085)
 
   const makeMesh = (posBuf, velBuf) => {
     const material = new THREE.MeshStandardNodeMaterial({
@@ -210,6 +224,7 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
     backend: 'WebGPU · TSL Compute',
     setSize(v) {
       uSize.value = v
+      uMinDist.value = v * 2
     },
     dispose() {
       dispoed = true
