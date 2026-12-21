@@ -94,22 +94,6 @@ export default {
       title: 'Emergence · Excitable Waves',
       desc: '16k cells only talk to four neighbours and need a rest before firing again. Target waves, spirals and colliding pairs all grow on their own.'
     },
-    granular: {
-      title: 'Emergence · Granular Pile-Up',
-      desc: '800 grains only fall, get pushed apart and get rubbed still. Pile angle, layering and shaking collapse are habits of the crowd.'
-    },
-    species: {
-      title: 'Emergence · Two-Species Segregation',
-      desc: 'Amber chases cyan, cyan flees amber, same kind only keeps distance. No code says "split", but droplets and membranes appear.'
-    },
-    neuron: {
-      title: 'Emergence · Critical Brain',
-      desc: '3,000 neurons only accumulate potential and fire; synapses need a rest after use. The network slides to criticality on its own: sparse twinkles, then a whole chain lights up.'
-    },
-    reaction: {
-      title: 'Emergence · Reaction-Diffusion',
-      desc: 'Two chemicals, two equations. Coral, cell division and mazes grow on their own; nudging F and k switches species.'
-    },
     slime: {
       title: 'Emergence · Physarum Roads',
       desc: '9,000 particles only smell three directions ahead. Trunk roads get trampled thicker while detours fade away — with no map at all.'

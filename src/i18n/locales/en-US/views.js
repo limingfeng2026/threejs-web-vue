@@ -325,44 +325,6 @@ export default {
     spark: 'Random spark',
     cells: 'Cells'
   },
-  granular: {
-    title: 'Emergence · Granular Pile-Up',
-    desc: '800 grains do three things: fall, get pushed apart, get rubbed still. Friction grows with how many neighbours you touch, so the denser the pack the harder it moves. Cones, layers and shaking collapse follow.',
-    gravity: 'Gravity',
-    friction: 'Friction',
-    shake: 'Shake',
-    count: 'Grains'
-  },
-  species: {
-    title: 'Emergence · Two-Species Segregation',
-    desc: 'Two groups interact asymmetrically: amber chases cyan, cyan flees amber, same kind only keeps its distance. Not one line mentions splitting, yet droplets, stripes and thin membranes appear.',
-    hunter: 'Chaser',
-    prey: 'Runner',
-    chase: 'Chase power',
-    repel: 'Same-kind repel',
-    noise: 'Jitter',
-    count: 'Particles'
-  },
-  neuron: {
-    title: 'Emergence · Critical Brain',
-    desc: 'Over 3,000 neurons scatter across a plane; each one only accumulates potential and fires, then rests four frames. Synapses weaken right after use, and about one in six is inhibitory and keeps braking. Nobody tunes it to criticality — it slides there itself: sparse twinkles, then a whole chain lighting up. That is a neuronal avalanche.',
-    noise: 'Spontaneous noise',
-    weight: 'Synapse weight',
-    deplete: 'Synaptic depletion',
-    nodes: 'Neurons / synapses',
-    rate: 'Firings / sec',
-    inhibitory: 'Purple = inhibitory'
-  },
-  reaction: {
-    title: 'Emergence · Reaction-Diffusion',
-    desc: 'Two chemicals: one keeps being fed in, the other eats it, and both only spread toward lower concentration. From those two equations come coral, cell division, worms and mazes. F is the feed rate, k the kill rate — nudge a decimal and you get another species.',
-    feed: 'Feed rate F',
-    kill: 'Kill rate k',
-    cells: 'Cells',
-    speed: 'Speed',
-    steps: 'Steps',
-    drop: 'Drop a seed'
-  },
   slime: {
     title: 'Emergence · Physarum Roads',
     desc: '9,000 particles do three things: smell three points ahead, turn slightly toward the strongest, leave a trace behind. Traces diffuse and fade, so heavily used paths harden into trunks while detours vanish — no plan, no map.',

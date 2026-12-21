@@ -93,30 +93,6 @@ const routes = [
     meta: { titleKey: 'automata.title', scene: true },
   },
   {
-    path: '/granular',
-    name: 'GranularCollapse',
-    component: () => import('@/views/Granular/index.vue'),
-    meta: { titleKey: 'granular.title', scene: true },
-  },
-  {
-    path: '/species',
-    name: 'TwoSpeciesSeparation',
-    component: () => import('@/views/Species/index.vue'),
-    meta: { titleKey: 'species.title', scene: true },
-  },
-  {
-    path: '/neuron',
-    name: 'NeuronCritical',
-    component: () => import('@/views/Neuron/index.vue'),
-    meta: { titleKey: 'neuron.title', scene: true },
-  },
-  {
-    path: '/reaction',
-    name: 'ReactionDiffusion',
-    component: () => import('@/views/Reaction/index.vue'),
-    meta: { titleKey: 'reaction.title', scene: true },
-  },
-  {
     path: '/slime',
     name: 'PhysarumNetwork',
     component: () => import('@/views/Slime/index.vue'),

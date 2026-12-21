@@ -141,30 +141,6 @@ export const projectList = [
     thumbnail: thumb('automata.jpg'),
   },
   {
-    path: '/granular',
-    key: 'granular',
-    tags: ['emergent', 'particle'],
-    thumbnail: thumb('granular.jpg'),
-  },
-  {
-    path: '/species',
-    key: 'species',
-    tags: ['emergent', 'particle'],
-    thumbnail: thumb('species.jpg'),
-  },
-  {
-    path: '/neuron',
-    key: 'neuron',
-    tags: ['emergent', 'particle'],
-    thumbnail: thumb('neuron.jpg'),
-  },
-  {
-    path: '/reaction',
-    key: 'reaction',
-    tags: ['emergent', 'particle'],
-    thumbnail: thumb('reaction.jpg'),
-  },
-  {
     path: '/slime',
     key: 'slime',
     tags: ['emergent', 'particle'],
