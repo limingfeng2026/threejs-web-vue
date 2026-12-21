@@ -39,7 +39,7 @@ const TINT_FAST = vec3(0.78, 1.0, 1.0)
  */
 export async function createBoidsWebGPU({ container, options, params, onFps }) {
   const sceneView = new SceneView(container, { ...options, renderer: { type: 'webgpu' } })
-  sceneView.camera.position.set(0, 8, 32)
+  sceneView.camera.position.set(0, 8, 34)
   sceneView.start()
 
   await sceneView.ready
@@ -59,9 +59,9 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
   const uPerceptionSq = uniform(PERCEPTION_SQ_INIT)
   const uMinSpeed = uniform(MIN_SPEED)
   const uMaxSpeed = uniform(MAX_SPEED)
-  const uSize = uniform(0.085)
+  const uSize = uniform(0.22)
   // 硬约束：最小圆心距 = 两倍半径，球与球不允许互相穿插
-  const uMinDist = uniform(0.17)
+  const uMinDist = uniform(0.44)
   // 单帧重叠修正上限：不加限会把消除重叠变成一股比飞行速度还大的推力，整群糊成气体
   const uMaxPush = uniform(0.015)
 
@@ -164,12 +164,13 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
   await renderer.computeAsync(computeInit)
 
   // ---- InstancedMesh 渲染：实体球，受光照出体积感（不再靠加色发光） ----
-  const geometry = new THREE.IcosahedronGeometry(1, 0)
+  const geometry = new THREE.IcosahedronGeometry(1, 1)
 
   const makeMesh = (posBuf, velBuf) => {
     const material = new THREE.MeshStandardNodeMaterial({
-      roughness: 0.42,
-      metalness: 0.15,
+      flatShading: true,
+      roughness: 0.26,
+      metalness: 0.35,
     })
 
     const speedT = velBuf.toAttribute().length().div(uMaxSpeed).clamp(0, 1)

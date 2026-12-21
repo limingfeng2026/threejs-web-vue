@@ -49,7 +49,7 @@
           <span>{{ t('boids.size') }}</span>
           <i>{{ size.toFixed(3) }}</i>
         </div>
-        <el-slider v-model="size" :min="0.04" :max="0.2" :step="0.005" size="small" />
+        <el-slider v-model="size" :min="0.05" :max="0.45" :step="0.005" size="small" />
       </div>
       <div class="stat">
         <span>{{ t('boids.count') }} {{ count }}</span>
@@ -72,7 +72,7 @@ const fps = ref(0)
 const backend = ref('BOOTING')
 
 const speed = ref(1)
-const size = ref(0.085)
+const size = ref(0.22)
 const params = reactive({
   alignment: 2.6,
   cohesion: 0.18,
