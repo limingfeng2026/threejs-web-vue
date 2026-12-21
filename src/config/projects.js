@@ -128,6 +128,30 @@ export const projectList = [
     tags: ['emergent', 'particle'],
     thumbnail: thumb('chemo.jpg'),
   },
+  {
+    path: '/clusters',
+    key: 'clusters',
+    tags: ['emergent', 'particle'],
+    thumbnail: thumb('clusters.jpg'),
+  },
+  {
+    path: '/automata',
+    key: 'automata',
+    tags: ['emergent', 'particle'],
+    thumbnail: thumb('automata.jpg'),
+  },
+  {
+    path: '/granular',
+    key: 'granular',
+    tags: ['emergent', 'particle'],
+    thumbnail: thumb('granular.jpg'),
+  },
+  {
+    path: '/species',
+    key: 'species',
+    tags: ['emergent', 'particle'],
+    thumbnail: thumb('species.jpg'),
+  },
 ]
 
 // 项目的归属分类：由 tags 推导，不从项目上手写

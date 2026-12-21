@@ -81,6 +81,30 @@ const routes = [
     meta: { titleKey: 'chemo.title', scene: true },
   },
   {
+    path: '/clusters',
+    name: 'ThresholdClusters',
+    component: () => import('@/views/Clusters/index.vue'),
+    meta: { titleKey: 'clusters.title', scene: true },
+  },
+  {
+    path: '/automata',
+    name: 'ExcitableAutomata',
+    component: () => import('@/views/Automata/index.vue'),
+    meta: { titleKey: 'automata.title', scene: true },
+  },
+  {
+    path: '/granular',
+    name: 'GranularCollapse',
+    component: () => import('@/views/Granular/index.vue'),
+    meta: { titleKey: 'granular.title', scene: true },
+  },
+  {
+    path: '/species',
+    name: 'TwoSpeciesSeparation',
+    component: () => import('@/views/Species/index.vue'),
+    meta: { titleKey: 'species.title', scene: true },
+  },
+  {
     path: '/chem-lab',
     name: 'ChemLab3D',
     component: () => import('@/views/ChemLab3D/index.vue'),

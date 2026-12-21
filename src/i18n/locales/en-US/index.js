@@ -85,6 +85,22 @@ export default {
     chemo: {
       title: 'Stigmergy · Ant Trails',
       desc: '4,096 ants that never see each other react only to pheromone on the ground: carriers reinforce the trail, searchers follow it. No global plan, yet main highways emerge by themselves.',
+    },
+    clusters: {
+      title: 'Emergence · Threshold Clustering',
+      desc: 'Each particle does one thing: push when too close, pull a little when a bit farther, ignore the rest. Nobody orders a queue, yet hex lattices and bands appear.'
+    },
+    automata: {
+      title: 'Emergence · Excitable Waves',
+      desc: '16k cells only talk to four neighbours and need a rest before firing again. Target waves, spirals and colliding pairs all grow on their own.'
+    },
+    granular: {
+      title: 'Emergence · Granular Pile-Up',
+      desc: '800 grains only fall, get pushed apart and get rubbed still. Pile angle, layering and shaking collapse are habits of the crowd.'
+    },
+    species: {
+      title: 'Emergence · Two-Species Segregation',
+      desc: 'Amber chases cyan, cyan flees amber, same kind only keeps distance. No code says "split", but droplets and membranes appear.'
     }
   },
   tags: {

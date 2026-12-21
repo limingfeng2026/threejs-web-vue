@@ -309,6 +309,40 @@ export default {
     gain: 'Heatmap gain',
     count: 'Ants'
   },
+  clusters: {
+    title: 'Emergence · Threshold Clustering',
+    desc: 'One rule only: push apart when too close, pull back gently a bit farther out, ignore the rest. Add a little noise and 900 particles settle into hex lattices, bands or clumps — nobody ever ordered a queue.',
+    core: 'Repel radius',
+    attract: 'Attraction',
+    noise: 'Jitter',
+    count: 'Particles'
+  },
+  automata: {
+    title: 'Emergence · Excitable Waves',
+    desc: '16k cells, each talking only to its four neighbours: getting fired makes you excited, and you must rest before firing again. Target waves, spirals and colliding pairs that annihilate all appear without anyone drawing them.',
+    recover: 'Recovery',
+    diffusion: 'Diffusion',
+    spark: 'Random spark',
+    cells: 'Cells'
+  },
+  granular: {
+    title: 'Emergence · Granular Pile-Up',
+    desc: '800 grains do three things: fall, get pushed apart, get rubbed still. Friction grows with how many neighbours you touch, so the denser the pack the harder it moves. Cones, layers and shaking collapse follow.',
+    gravity: 'Gravity',
+    friction: 'Friction',
+    shake: 'Shake',
+    count: 'Grains'
+  },
+  species: {
+    title: 'Emergence · Two-Species Segregation',
+    desc: 'Two groups interact asymmetrically: amber chases cyan, cyan flees amber, same kind only keeps its distance. Not one line mentions splitting, yet droplets, stripes and thin membranes appear.',
+    hunter: 'Chaser',
+    prey: 'Runner',
+    chase: 'Chase power',
+    repel: 'Same-kind repel',
+    noise: 'Jitter',
+    count: 'Particles'
+  },
   rocketScene: {
     title: 'Shenzhou Spacecraft · Launch Vehicle',
     sub: 'Stage breakdown · ignition and liftoff · exhaust plume',
