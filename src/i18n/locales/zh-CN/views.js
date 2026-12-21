@@ -354,6 +354,8 @@ export default {
     feed: '补给速率 F',
     kill: '消耗速率 k',
     cells: '格子数',
+    speed: '演化速度',
+    steps: '已演化步数',
     drop: '随机撒一滴'
   },
   slime: {

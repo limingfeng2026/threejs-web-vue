@@ -23,8 +23,16 @@
         </div>
         <el-slider v-model="params.kill" :min="0.038" :max="0.07" :step="0.0005" size="small" />
       </div>
+      <div class="em-row">
+        <div class="em-row-head">
+          <span>{{ t('reaction.speed') }}</span>
+          <i>{{ params.speed }}x</i>
+        </div>
+        <el-slider v-model="params.speed" :min="1" :max="20" :step="1" size="small" />
+      </div>
       <div class="em-stat">
         <span>{{ t('reaction.cells') }} {{ count }}</span>
+        <span>{{ t('reaction.steps') }} {{ steps }}</span>
         <span>{{ fps }} FPS</span>
       </div>
       <el-button class="em-drop" size="small" @click="drop">{{ t('reaction.drop') }}</el-button>
@@ -41,10 +49,11 @@ const { t } = useI18n()
 const container = ref(null)
 const count = ref(0)
 const fps = ref(0)
+const steps = ref(0)
 const backend = ref('BOOTING')
 
 // F 是补给速度、k 是消耗速度，两个数一动就换一个物种
-const params = reactive({ feed: 0.037, kill: 0.06 })
+const params = reactive({ feed: 0.037, kill: 0.06, speed: 8 })
 
 const options = {
   mode: '',
@@ -85,6 +94,7 @@ onMounted(async () => {
     options,
     params,
     onFps: (v) => (fps.value = v),
+    onSteps: (v) => (steps.value = v),
   })
   if (!alive) return handle.dispose?.()
   count.value = handle.count

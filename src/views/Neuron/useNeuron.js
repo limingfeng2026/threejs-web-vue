@@ -5,17 +5,17 @@
 import * as THREE from 'three'
 import SceneView from '@/components/SceneView/index.js'
 
-const N = 3200
+const N = 1600
 const SIDE = 19
 const REFR = 4
-const MAX_OUT = 6
+const MAX_OUT = 3
 const INH_RATIO = 0.16
 const DECAY = 0.94
 const TH = 0.6
 
 export function createNeuron({ container, options, params, onFps, onAvalanche, onRate }) {
   const sceneView = new SceneView(container, options)
-  sceneView.camera.position.set(0, 24, 13.5)
+  sceneView.camera.position.set(0, 22, 14)
   sceneView.controls?.update()
   sceneView.start()
 
@@ -25,9 +25,14 @@ export function createNeuron({ container, options, params, onFps, onAvalanche, o
   const v = new Float32Array(N)
   const refr = new Uint8Array(N)
   const inh = new Uint8Array(N)
+  // 抖动网格排布，一眼看得出这是一片神经元阵列而不是一坨随机点
+  const GX = 48
+  const GY = Math.ceil(N / GX)
   for (let i = 0; i < N; i++) {
-    px[i] = (Math.random() - 0.5) * SIDE
-    py[i] = (Math.random() - 0.5) * SIDE
+    const gx = i % GX
+    const gy = (i / GX) | 0
+    px[i] = (gx / (GX - 1) - 0.5) * SIDE + (Math.random() - 0.5) * ((SIDE / GX) * 0.45)
+    py[i] = (gy / (GY - 1) - 0.5) * SIDE + (Math.random() - 0.5) * ((SIDE / GY) * 0.45)
     inh[i] = Math.random() < INH_RATIO ? 1 : 0
   }
 
@@ -54,8 +59,8 @@ export function createNeuron({ container, options, params, onFps, onAvalanche, o
       pick[b + 1] = key
     }
     for (let m = 0; m < k; m++) {
-      // 七成走最近的那几个，三成故意长程连线
-      const j = m < k - 1 ? pick[1 + ((Math.random() * 6) | 0)] : (Math.random() * N) | 0
+      // 绝大多数只连身边的邻居，长程连线只留一点点当“高速公路”
+      const j = Math.random() < 0.05 ? (Math.random() * N) | 0 : pick[1 + ((Math.random() * 6) | 0)]
       if (j !== i && edgeCount < outTo.length) outTo[edgeCount++] = j
     }
   }
@@ -66,7 +71,7 @@ export function createNeuron({ container, options, params, onFps, onAvalanche, o
   const glow = new Float32Array(E)
 
   // ---- 节点 ----
-  const nodeGeo = new THREE.IcosahedronGeometry(0.09, 0)
+  const nodeGeo = new THREE.IcosahedronGeometry(0.11, 0)
   const nodeMat = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.05, flatShading: true })
   const nodes = new THREE.InstancedMesh(nodeGeo, nodeMat, N)
   nodes.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
@@ -111,7 +116,7 @@ export function createNeuron({ container, options, params, onFps, onAvalanche, o
   lineGeo.setAttribute('color', new THREE.BufferAttribute(lineCol, 3))
   const lines = new THREE.LineSegments(
     lineGeo,
-    new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.62, blending: THREE.AdditiveBlending, depthWrite: false })
+    new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false })
   )
   sceneView.scene.add(lines)
 
@@ -151,7 +156,7 @@ export function createNeuron({ container, options, params, onFps, onAvalanche, o
       if (avail[e] < 1) {
         avail[e] = Math.min(1, avail[e] + 0.02)
       }
-      if (glow[e] > 0) glow[e] *= 0.8
+      if (glow[e] > 0) glow[e] *= 0.86
     }
 
     rateAcc += firedThisStep
@@ -196,7 +201,7 @@ export function createNeuron({ container, options, params, onFps, onAvalanche, o
     for (let e = 0; e < E; e++) {
       const g = glow[e]
       const o = e * 6
-      const c = 0.012 + g
+      const c = 0.003 + g
       lineCol[o] = 0.05 * c
       lineCol[o + 1] = 0.55 * c
       lineCol[o + 2] = 0.75 * c

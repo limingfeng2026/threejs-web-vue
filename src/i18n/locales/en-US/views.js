@@ -359,6 +359,8 @@ export default {
     feed: 'Feed rate F',
     kill: 'Kill rate k',
     cells: 'Cells',
+    speed: 'Speed',
+    steps: 'Steps',
     drop: 'Drop a seed'
   },
   slime: {

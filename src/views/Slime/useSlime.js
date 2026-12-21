@@ -74,7 +74,7 @@ export function createSlime({ container, options, params, onFps }) {
   const paint = () => {
     const d = img.data
     for (let i = 0; i < FIELD * FIELD; i++) {
-      const t = Math.min(1, field[i] * 0.95)
+      const t = Math.min(1, field[i] * 0.62)
       const g = t * t
       d[i * 4] = 6 + g * 66
       d[i * 4 + 1] = 16 + g * 196
@@ -152,6 +152,8 @@ export function createSlime({ container, options, params, onFps }) {
   sceneView.animateCallback = (delta) => {
     if (disposed) return
     const dt = Math.min(delta || 0.016, 0.033)
+    // 两步一帧，网络重组才看得出来
+    step()
     step()
     paint()
     fpsFrames++

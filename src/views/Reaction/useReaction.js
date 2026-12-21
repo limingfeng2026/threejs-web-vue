@@ -108,14 +108,16 @@ export function createReaction({ container, options, params, onFps }) {
   sceneView.animateCallback = (delta) => {
     if (disposed) return
     const dt = Math.min(delta || 0.016, 0.04)
-    // 每帧最多推两步，慢机器上自动降速而不是卡死
-    const sub = dt > 0.02 ? 2 : 1
-    for (let s = 0; s < sub; s++) step()
+    // 反应扩散的真实时间尺度很慢，靠每帧多推进几步才看得出在长
+    const steps = Math.max(1, Math.min(24, Math.round(params.speed || 8)))
+    for (let s = 0; s < steps; s++) step()
+    totalSteps += steps
     paint()
     fpsFrames++
     fpsTime += dt
     if (fpsTime >= 0.5) {
       onFps?.(Math.round(fpsFrames / fpsTime))
+      onSteps?.(totalSteps)
       fpsFrames = 0
       fpsTime = 0
     }

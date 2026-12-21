@@ -57,7 +57,7 @@ const fps = ref(0)
 const backend = ref('BOOTING')
 
 // 转弯角度决定网络的“织法”，痕迹保留率决定路网有多粗
-const params = reactive({ turn: 0.55, speed: 1.6, keep: 0.94, deposit: 0.85 })
+const params = reactive({ turn: 0.55, speed: 2.2, keep: 0.90, deposit: 0.9 })
 
 const options = {
   mode: '',
