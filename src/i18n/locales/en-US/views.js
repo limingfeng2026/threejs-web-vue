@@ -343,6 +343,33 @@ export default {
     noise: 'Jitter',
     count: 'Particles'
   },
+  neuron: {
+    title: 'Emergence · Critical Brain',
+    desc: 'Over 3,000 neurons scatter across a plane; each one only accumulates potential and fires, then rests four frames. Synapses weaken right after use, and about one in six is inhibitory and keeps braking. Nobody tunes it to criticality — it slides there itself: sparse twinkles, then a whole chain lighting up. That is a neuronal avalanche.',
+    noise: 'Spontaneous noise',
+    weight: 'Synapse weight',
+    deplete: 'Synaptic depletion',
+    nodes: 'Neurons / synapses',
+    rate: 'Firings / sec',
+    inhibitory: 'Purple = inhibitory'
+  },
+  reaction: {
+    title: 'Emergence · Reaction-Diffusion',
+    desc: 'Two chemicals: one keeps being fed in, the other eats it, and both only spread toward lower concentration. From those two equations come coral, cell division, worms and mazes. F is the feed rate, k the kill rate — nudge a decimal and you get another species.',
+    feed: 'Feed rate F',
+    kill: 'Kill rate k',
+    cells: 'Cells',
+    drop: 'Drop a seed'
+  },
+  slime: {
+    title: 'Emergence · Physarum Roads',
+    desc: '9,000 particles do three things: smell three points ahead, turn slightly toward the strongest, leave a trace behind. Traces diffuse and fade, so heavily used paths harden into trunks while detours vanish — no plan, no map.',
+    turn: 'Sense angle',
+    speed: 'Speed',
+    keep: 'Trace retention',
+    deposit: 'Deposit',
+    count: 'Particles'
+  },
   rocketScene: {
     title: 'Shenzhou Spacecraft · Launch Vehicle',
     sub: 'Stage breakdown · ignition and liftoff · exhaust plume',

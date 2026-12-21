@@ -105,6 +105,24 @@ const routes = [
     meta: { titleKey: 'species.title', scene: true },
   },
   {
+    path: '/neuron',
+    name: 'NeuronCritical',
+    component: () => import('@/views/Neuron/index.vue'),
+    meta: { titleKey: 'neuron.title', scene: true },
+  },
+  {
+    path: '/reaction',
+    name: 'ReactionDiffusion',
+    component: () => import('@/views/Reaction/index.vue'),
+    meta: { titleKey: 'reaction.title', scene: true },
+  },
+  {
+    path: '/slime',
+    name: 'PhysarumNetwork',
+    component: () => import('@/views/Slime/index.vue'),
+    meta: { titleKey: 'slime.title', scene: true },
+  },
+  {
     path: '/chem-lab',
     name: 'ChemLab3D',
     component: () => import('@/views/ChemLab3D/index.vue'),

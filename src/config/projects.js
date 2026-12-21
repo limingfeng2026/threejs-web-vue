@@ -152,6 +152,24 @@ export const projectList = [
     tags: ['emergent', 'particle'],
     thumbnail: thumb('species.jpg'),
   },
+  {
+    path: '/neuron',
+    key: 'neuron',
+    tags: ['emergent', 'particle'],
+    thumbnail: thumb('neuron.jpg'),
+  },
+  {
+    path: '/reaction',
+    key: 'reaction',
+    tags: ['emergent', 'particle'],
+    thumbnail: thumb('reaction.jpg'),
+  },
+  {
+    path: '/slime',
+    key: 'slime',
+    tags: ['emergent', 'particle'],
+    thumbnail: thumb('slime.jpg'),
+  },
 ]
 
 // 项目的归属分类：由 tags 推导，不从项目上手写
