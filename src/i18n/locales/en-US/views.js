@@ -299,13 +299,13 @@ export default {
   },
   chemo: {
     title: 'Stigmergy · Ant Trails',
-    desc: 'The ants never see each other; they only react to pheromone left on the ground. Carriers reinforce the trail, searchers follow it. With no planner, a few highways emerge on their own.',
+    desc: 'Nearly all ants wait inside the nest. A few scouts sweep the whole floor, lay scent on the way home when they find food, and the rest file out along that scent to haul it back. 20 bites and the pile is gone; the crew returns and a few scouts head out again.',
     speed: 'Motion speed',
     pheromone: 'Pheromone strength',
     wander: 'Random wander',
     dropFood: 'Drop food',
     dropping: 'Click the ground…',
-    dropTip: 'Click anywhere on the ground to drop a pile. Ants lay scent on the way home and recruit nearby nestmates to haul it back.',
+    dropTip: 'Click the ground to drop a pile (exactly 20 bites). A scout finds it first and reports back before the hauling line forms.',
     gain: 'Heatmap gain',
     count: 'Ants'
   },

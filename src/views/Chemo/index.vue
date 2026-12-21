@@ -116,6 +116,7 @@ onMounted(async () => {
     params,
     onFps: (v) => (fps.value = v),
   })
+  if (import.meta.env.DEV) window.__chemo = handle
   if (!alive) {
     handle.dispose?.()
     return
