@@ -37,6 +37,10 @@
         </div>
         <el-slider v-model="params.gain" :min="0.02" :max="1" :step="0.01" size="small" />
       </div>
+      <button class="drop" :class="{ on: dropping }" @click="toggleDrop">
+        {{ dropping ? t('chemo.dropping') : t('chemo.dropFood') }}
+      </button>
+      <p v-if="dropping" class="tip">{{ t('chemo.dropTip') }}</p>
       <div class="stat">
         <span>{{ t('chemo.count') }} {{ count }}</span>
         <span>{{ fps }} FPS</span>
@@ -55,6 +59,7 @@ const container = ref(null)
 const count = ref(0)
 const fps = ref(0)
 const backend = ref('BOOTING')
+const dropping = ref(false)
 
 const params = reactive({
   speed: 1,
@@ -119,6 +124,11 @@ onMounted(async () => {
   backend.value = handle.backend
 })
 
+const toggleDrop = () => {
+  dropping.value = !dropping.value
+  handle?.beginPlacing?.(dropping.value)
+}
+
 watch(() => params.gain, (v) => handle?.setGain?.(v))
 
 onBeforeUnmount(() => {
@@ -181,6 +191,32 @@ onBeforeUnmount(() => {
 .chemo-panel .row + .row {
   margin-top: 6px;
 }
+.chemo-panel .drop {
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 176, 74, 0.45);
+  background: rgba(255, 156, 40, 0.16);
+  color: #ffc978;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.chemo-panel .drop:hover {
+  background: rgba(255, 156, 40, 0.28);
+}
+.chemo-panel .drop.on {
+  background: rgba(255, 156, 40, 0.5);
+  color: #1a1206;
+  border-color: rgba(255, 200, 120, 0.9);
+}
+.chemo-panel .tip {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(255, 200, 120, 0.8);
+}
 .chemo-panel .row-head {
   display: flex;
   justify-content: space-between;
@@ -191,8 +227,7 @@ onBeforeUnmount(() => {
   font-style: normal;
   color: #6fd3ff;
 }
-.chemo-panel .stat {
-  display: flex;
+.chemo-panel .stat {  display: flex;
   justify-content: space-between;
   margin-top: 8px;
   padding-top: 8px;

@@ -298,6 +298,9 @@ export default {
     speed: '運動速度',
     pheromone: '資訊素強度',
     wander: '隨機擾動',
+    dropFood: '放一堆食物',
+    dropping: '點地面放置…',
+    dropTip: '在地面上點一下就能丟一堆食物，螞蟻會沿路留下氣味，把附近的同伴叫過來一起搬回巢。',
     gain: '熱力圖增益',
     count: '螞蟻數'
   },

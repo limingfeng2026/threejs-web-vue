@@ -303,6 +303,9 @@ export default {
     speed: 'Motion speed',
     pheromone: 'Pheromone strength',
     wander: 'Random wander',
+    dropFood: 'Drop food',
+    dropping: 'Click the ground…',
+    dropTip: 'Click anywhere on the ground to drop a pile. Ants lay scent on the way home and recruit nearby nestmates to haul it back.',
     gain: 'Heatmap gain',
     count: 'Ants'
   },
