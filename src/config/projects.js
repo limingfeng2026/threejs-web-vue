@@ -122,6 +122,12 @@ export const projectList = [
     tags: ['emergent', 'particle'],
     thumbnail: thumb('boids.jpg'),
   },
+  {
+    path: '/chemo',
+    key: 'chemo',
+    tags: ['emergent', 'particle'],
+    thumbnail: thumb('chemo.jpg'),
+  },
 ]
 
 // 项目的归属分类：由 tags 推导，不从项目上手写

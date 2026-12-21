@@ -75,6 +75,12 @@ const routes = [
     meta: { titleKey: 'boids.title', scene: true },
   },
   {
+    path: '/chemo',
+    name: 'ChemoStigmergy',
+    component: () => import('@/views/Chemo/index.vue'),
+    meta: { titleKey: 'chemo.title', scene: true },
+  },
+  {
     path: '/chem-lab',
     name: 'ChemLab3D',
     component: () => import('@/views/ChemLab3D/index.vue'),

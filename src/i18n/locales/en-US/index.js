@@ -36,51 +36,55 @@ export default {
   projects: {
     threeScene: {
       title: 'Smart Warehouse 3D',
-      desc: 'Warehouse park visualization: model loading, indoor/outdoor scene switching, floor reflection and post-processing.'
+      desc: 'Warehouse park visualization: model loading, indoor/outdoor scene switching, floor reflection and post-processing.',
     },
     carScene: {
       title: 'Car Material Demo',
-      desc: 'PBR sports car: clear-coat body, polished wheels, transmissive glass and wheel spin animation.'
+      desc: 'PBR sports car: clear-coat body, polished wheels, transmissive glass and wheel spin animation.',
     },
     mapThree: {
       title: 'Shenzhen Water 3D Map',
-      desc: 'Terrain plus GeoJSON parcel outlines, marker halos and region labels.'
+      desc: 'Terrain plus GeoJSON parcel outlines, marker halos and region labels.',
     },
     cityMap: {
       title: 'Changsha City POIs',
-      desc: 'Five Changsha POIs placed by Web Mercator projection, linked by converging fly lines.'
+      desc: 'Five Changsha POIs placed by Web Mercator projection, linked by converging fly lines.',
     },
     earthScene: {
       title: 'Earth Dashboard',
-      desc: 'Double-shell globe: atmosphere glow, city light pillars, fly lines and satellite tracks.'
+      desc: 'Double-shell globe: atmosphere glow, city light pillars, fly lines and satellite tracks.',
     },
     acsThree: {
       title: 'Access Control 3D',
-      desc: 'Office GLB with access-device labels, card-swipe door animation and multi-view switching.'
+      desc: 'Office GLB with access-device labels, card-swipe door animation and multi-view switching.',
     },
     assetThree: {
       title: 'Office Asset 3D',
-      desc: 'Twin towers outside, then fly into the 19th floor: GLB towers, satellite ground, context massing, region hotspots and asset list.'
+      desc: 'Twin towers outside, then fly into the 19th floor: GLB towers, satellite ground, context massing, region hotspots and asset list.',
     },
     rocketScene: {
       title: 'Rocket Launch · Earth Orbit',
-      desc: 'Long March 2F stage breakdown, ignition and stage separation, 1:1 Earth and live rumble.'
+      desc: 'Long March 2F stage breakdown, ignition and stage separation, 1:1 Earth and live rumble.',
     },
     fxFloor: {
       title: 'Shader · Hex Sweep',
-      desc: 'Hexagonal floor sweep, radar ripples and a linear scan band: three distance-field takes on one floor material.'
+      desc: 'Hexagonal floor sweep, radar ripples and a linear scan band: three distance-field takes on one floor material.',
     },
     fxBuilding: {
       title: 'Shader · Facade Wavefront',
-      desc: 'A whole block merged into one mesh: height-based gradient with buildings revealed from the center.'
+      desc: 'A whole block merged into one mesh: height-based gradient with buildings revealed from the center.',
     },
     chemLab: {
       title: '3D Chemistry Lab',
-      desc: 'A Blender-built lab with draggable apparatus, gravity, shattering, particle flames and reagent reactions.'
+      desc: 'A Blender-built lab with draggable apparatus, gravity, shattering, particle flames and reagent reactions.',
     },
     boids: {
       title: 'Emergence · Boid Flock',
-      desc: '8,192 particles simulated entirely in a WebGPU compute shader, obeying only alignment, cohesion and separation: no leader, yet the flock swirls and splits on its own.'
+      desc: '8,192 particles simulated entirely in a WebGPU compute shader, obeying only alignment, cohesion and separation: no leader, yet the flock swirls and splits on its own.',
+    },
+    chemo: {
+      title: 'Stigmergy · Ant Trails',
+      desc: '4,096 ants that never see each other react only to pheromone on the ground: carriers reinforce the trail, searchers follow it. No global plan, yet main highways emerge by themselves.',
     }
   },
   tags: {

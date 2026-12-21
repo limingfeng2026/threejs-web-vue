@@ -297,6 +297,15 @@ export default {
     size: 'Particle size',
     speed: 'Motion speed'
   },
+  chemo: {
+    title: 'Stigmergy · Ant Trails',
+    desc: 'The ants never see each other; they only react to pheromone left on the ground. Carriers reinforce the trail, searchers follow it. With no planner, a few highways emerge on their own.',
+    speed: 'Motion speed',
+    pheromone: 'Pheromone strength',
+    wander: 'Random wander',
+    gain: 'Heatmap gain',
+    count: 'Ants'
+  },
   rocketScene: {
     title: 'Shenzhou Spacecraft · Launch Vehicle',
     sub: 'Stage breakdown · ignition and liftoff · exhaust plume',
