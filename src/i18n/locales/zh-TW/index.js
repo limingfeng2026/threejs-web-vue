@@ -77,6 +77,10 @@ export default {
     chemLab: {
       title: '3D 化學實驗室',
       desc: '50 件 Blender 器材、物理重力、粒子火焰，從器材櫃拖到檯面組裝裝置。'
+    },
+    boids: {
+      title: '粒子湧現 · Boid 集群',
+      desc: '1400 個粒子只守對齊、凝聚、分離三條局部規則，沒有隊長，群裡自己長出盤旋與分流。'
     }
   },
   tags: {
@@ -109,7 +113,9 @@ export default {
     scanBand: '掃描光帶',
     distanceField: '距離場',
     gradient: '樓體漸變',
-    wavefront: '波前揭示'
+    wavefront: '波前揭示',
+    emergent: '湧現行為',
+    particle: '粒子系統'
   },
   projectList: {
     title: '全部場景',

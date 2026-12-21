@@ -7,6 +7,8 @@ export default {
     searchApparatus: 'Search apparatus: flask / condenser / stand',
     searchPlaceholder: 'Search apparatus / reagents…',
     resetView: 'Reset view',
+    openDoor: 'Open door',
+    closeDoor: 'Close door',
     walkHint: 'WASD / arrow keys to move; drag empty space to look',
     touchHint: 'Use the left pad to move; drag the right side to look',
     webglUnsupported: 'WebGL2 is not supported in this browser. Please open the 3D lab in your system browser.',
@@ -33,7 +35,12 @@ export default {
     experiments: 'Experiments',
     apparatus: 'Apparatus',
     reagents: 'Reagents',
-    steps: 'Steps'
+    steps: 'Steps',
+    assemble: 'Assemble',
+    detach: 'Detach',
+    autoAssemble: 'Auto-assemble',
+    assembled: 'Assembled: {a} → {b}',
+    selectedMany: '{n} selected'
   },
   sceneLoading: {
     title: 'Loading scene',
@@ -278,6 +285,15 @@ export default {
     user: 'User',
     empty: 'No assets in this area',
     emptySearch: 'No matching assets'
+  },
+  boids: {
+    title: 'Emergence · Boid Flock',
+    desc: 'Each particle only senses nearby neighbours: match their heading, drift toward the group, push away from those too close. Three local rules, no leader, yet the flock swirls, splits and regroups.',
+    alignment: 'Alignment',
+    cohesion: 'Cohesion',
+    separation: 'Separation',
+    radius: 'Perception radius',
+    count: 'Particles'
   },
   rocketScene: {
     title: 'Shenzhou Spacecraft · Launch Vehicle',

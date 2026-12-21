@@ -45,6 +45,8 @@ export const tagCategoryMap = {
   distanceField: 'fx',
   gradient: 'fx',
   wavefront: 'fx',
+  emergent: 'fx',
+  particle: 'fx',
 }
 
 export const projectList = [
@@ -113,6 +115,12 @@ export const projectList = [
     key: 'chemLab',
     tags: ['glbModel', 'sceneBuild', 'flame'],
     thumbnail: thumb('chem-lab.jpg'),
+  },
+  {
+    path: '/boids',
+    key: 'boids',
+    tags: ['emergent', 'particle'],
+    thumbnail: thumb('boids.jpg'),
   },
 ]
 

@@ -78,6 +78,10 @@ export default {
     chemLab: {
       title: '3D 化学实验室',
       desc: 'Blender 静态实验室、可拖拽器材、重力破碎、粒子火焰与试剂反应。'
+    },
+    boids: {
+      title: '粒子涌现 · Boid 集群',
+      desc: '1400 个粒子只守对齐、凝聚、分离三条局部规则，没有队长，群里自己长出盘旋与分流。'
     }
   },
   tags: {
@@ -110,7 +114,9 @@ export default {
     scanBand: '扫描光带',
     distanceField: '距离场',
     gradient: '楼体渐变',
-    wavefront: '波前揭示'
+    wavefront: '波前揭示',
+    emergent: '涌现行为',
+    particle: '粒子系统'
   },
   projectList: {
     title: '全部场景',

@@ -69,6 +69,12 @@ const routes = [
     meta: { titleKey: 'projects.fxBuilding.title', scene: true },
   },
   {
+    path: '/boids',
+    name: 'BoidsFlock',
+    component: () => import('@/views/Boids/index.vue'),
+    meta: { titleKey: 'boids.title', scene: true },
+  },
+  {
     path: '/chem-lab',
     name: 'ChemLab3D',
     component: () => import('@/views/ChemLab3D/index.vue'),

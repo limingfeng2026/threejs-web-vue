@@ -7,6 +7,8 @@ export default {
     searchApparatus: '搜索器材：烧瓶 / 冷凝管 / 铁架台',
     searchPlaceholder: '搜索器材 / 药品…',
     resetView: '重置视角',
+    openDoor: '开门',
+    closeDoor: '关门',
     walkHint: 'WASD / 方向键移动，拖动空白画面转向',
     touchHint: '左侧按钮移动，右侧拖动画面转向',
     webglUnsupported: '当前浏览器不支持 WebGL2，3D 实验室无法显示，请换用系统自带浏览器打开',
@@ -33,7 +35,12 @@ export default {
     experiments: '化学实验',
     apparatus: '所需器材',
     reagents: '所需药品',
-    steps: '实验步骤'
+    steps: '实验步骤',
+    assemble: '组装',
+    detach: '拆除',
+    autoAssemble: '一键组装',
+    assembled: '已组装：{a} → {b}',
+    selectedMany: '已选 {n} 件'
   },
   sceneLoading: {
     title: '场景加载中',
@@ -273,6 +280,15 @@ export default {
     user: '使用人员',
     empty: '该区域暂无资产',
     emptySearch: '没有匹配的资产'
+  },
+  boids: {
+    title: '粒子涌现 · Boid 集群',
+    desc: '每个粒子只感知身边邻居：对齐方向、靠拢群体、推开太近的同伴。三条局部规则，没有队长，整群却会自己盘旋、分流、成团。',
+    alignment: '对齐权重',
+    cohesion: '凝聚权重',
+    separation: '分离权重',
+    radius: '感知半径',
+    count: '粒子数'
   },
   rocketScene: {
     title: '神舟飞船 · 运载火箭',

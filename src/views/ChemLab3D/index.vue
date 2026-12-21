@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import * as THREE from 'three'
 import { useI18n } from 'vue-i18n'
 import * as CANNON from 'cannon-es'
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
 import SceneView from '@/components/SceneView/index.js'
 import {
   INSTS, INST_MAP, CAT_LABEL, VESSEL_IDS, REAL_SIZE, MODEL_URL,
@@ -22,6 +23,7 @@ import {
 import { createFlameSystem } from './lib/flame'
 import { createFpsController } from './lib/fpsControls'
 import experimentsData from './experiments.json'
+import { assemblePair, findConnection } from './lib/assembly'
 
 const { t } = useI18n()
 const container = ref(null)
@@ -42,6 +44,9 @@ const experiments = experimentsData.experiments
 const expOpen = ref(true)
 const instName = (id) => INST_MAP[id]?.name || id
 const rgName = (id) => RG_MAP[id]?.name || id
+const ports = experimentsData.ports
+const activeExperiment = ref(experiments[0] || null)
+const activeAssemblies = computed(() => activeExperiment.value?.assemblies || [])
 
 let sceneView = null
 let scene = null
@@ -53,11 +58,21 @@ let softwareGL = false
 let itemsGroup = null
 let debrisGroup = null
 const debris = []
+let simTime = 0
+let debrisFreezeAt = 0
 const breakQueue = []
 let cabinetItems = []
 const rgBottles = new Map()
 let roomRoot = null
 let roomReady = false
+// 门：门板零件挂到铰链组绕门轴转，靠近时给开门/关门按钮
+let entryDoor = null
+const doorCenter = new THREE.Vector3()
+const doorNear = ref(false)
+const doorOpen = ref(false)
+const DOOR_OPEN_ANGLE = Math.PI * 0.52
+let doorAngle = 0
+let doorTarget = 0
 let modelsReady = false
 let drag = null
 let ray = new THREE.Raycaster()
@@ -328,18 +343,8 @@ function tuneRoomMaterials(root) {
       const isView = name === 'window-view' || /window_view/i.test(matName)
 
       if (isView) {
-        // 窗外远景片改成极淡的蓝色辉光，让太阳光从窗洞透进来
-        mat.transparent = true
-        mat.opacity = 0.05
-        mat.depthWrite = false
-        mat.side = THREE.DoubleSide
-        mat.color?.set(0x7fa8c8)
-        if (mat.emissive) {
-          mat.emissive.set(0x5f8fb4)
-          mat.emissiveIntensity = 0.55
-        }
-        mat.needsUpdate = true
-        o.renderOrder = 1
+        // 已经有真实天空，窗外远景片直接隐藏，免得把天空洗成灰白
+        o.visible = false
         return
       }
 
@@ -400,27 +405,59 @@ function addCeilingLights(root) {
   })
 }
 
-// 门窗外的夜空穹顶，让透过玻璃能看到天际渐变而不是纯黑
-function addNightSky() {
-  const c = document.createElement('canvas')
-  c.width = 16
-  c.height = 256
-  const ctx = c.getContext('2d')
-  const g = ctx.createLinearGradient(0, 0, 0, 256)
-  g.addColorStop(0, '#060b14')
-  g.addColorStop(0.55, '#0c1a2c')
-  g.addColorStop(1, '#1a2f44')
-  ctx.fillStyle = g
-  ctx.fillRect(0, 0, 16, 256)
-  const tex = new THREE.CanvasTexture(c)
-  tex.colorSpace = THREE.SRGBColorSpace
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(22, 32, 16),
-    new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, depthWrite: false, fog: false }),
-  )
-  sky.renderOrder = -1
-  sky.raycast = () => {}
-  scene.add(sky)
+// 门板零件（门框不动），挂到门轴组成一组才能整体旋转
+const DOOR_PARTS = [
+  'door-bottom', 'door-top-panel', 'door-stile-a', 'door-stile-b', 'door-glass', 'door-handle',
+]
+
+function setupDoor(root) {
+  const parts = []
+  root.traverse((o) => {
+    if (o.isMesh && DOOR_PARTS.includes(o.name)) parts.push(o)
+  })
+  if (!parts.length) return
+  const box = new THREE.Box3()
+  parts.forEach((p) => box.expandByObject(p))
+  box.getCenter(doorCenter)
+  entryDoor = new THREE.Group()
+  // 铰链放在门板内侧竖边，绕 Y 轴向室内转开
+  entryDoor.position.set(box.max.x, 0, box.min.z)
+  root.add(entryDoor)
+  parts.forEach((p) => entryDoor.attach(p))
+}
+
+function toggleDoor() {
+  if (!entryDoor) return
+  doorOpen.value = !doorOpen.value
+  doorTarget = doorOpen.value ? DOOR_OPEN_ANGLE : 0
+  showToast(t(doorOpen.value ? 'chemLab3d.openDoor' : 'chemLab3d.closeDoor'), 'ok')
+}
+
+function updateDoor(dt) {
+  if (!entryDoor) return
+  doorAngle += (doorTarget - doorAngle) * Math.min(1, dt * 7)
+  if (Math.abs(doorTarget - doorAngle) < 1e-3) doorAngle = doorTarget
+  entryDoor.rotation.y = doorAngle
+  if (camera) doorNear.value = camera.position.distanceTo(doorCenter) < 1.9
+}
+
+// 门外天空：直接把资产管理项目那张 HDR 全景原样拿来当背景
+const SKY_URL = `${import.meta.env.BASE_URL}models/lab-app/sky_1.hdr`
+let skyTex = null
+
+function applySky() {
+  if (!scene || !skyTex) return
+  scene.background = skyTex
+  // 背景会被后续的暗色覆盖，这里显式装回去
+  scene.backgroundIntensity = 1
+}
+
+function addSkyDome() {
+  new RGBELoader().load(SKY_URL, (tex) => {
+    tex.mapping = THREE.EquirectangularReflectionMapping
+    skyTex = tex
+    applySky()
+  })
 }
 
 function loadRoom() {
@@ -441,6 +478,7 @@ function loadRoom() {
         })
         tuneRoomMaterials(roomRoot)
         scene.add(roomRoot)
+        setupDoor(roomRoot)
         addCeilingLights(roomRoot)
         addRoomReflections()
         roomReady = true
@@ -742,7 +780,9 @@ const tmpPivot = new THREE.Vector3()
 
 function syncPhysics(delta) {
   if (!world) return
-  world.step(1 / 60, Math.min(delta || 0.016, 0.12), 8)
+  const dt = delta || 0.016
+  simTime += dt
+  world.step(1 / 60, Math.min(dt, 0.12), 8)
   for (const it of items) {
     const b = it.body
     if (!b || (drag && drag.item === it)) continue
@@ -771,6 +811,14 @@ function syncPhysics(delta) {
     if (!d.body) continue
     d.obj.quaternion.set(d.body.quaternion.x, d.body.quaternion.y, d.body.quaternion.z, d.body.quaternion.w)
     d.obj.position.set(d.body.position.x, d.body.position.y, d.body.position.z)
+  }
+  // 碎片物理只演 1.4s，之后整批摘掉刚体，静态网格不可能再抖
+  if (simTime >= debrisFreezeAt && debris.some((d) => d.body)) {
+    for (const d of debris) {
+      if (!d.body) continue
+      world.removeBody(d.body)
+      d.body = null
+    }
   }
   processBreakQueue()
 }
@@ -869,16 +917,20 @@ function spawnShards(item) {
   const center = box.getCenter(new THREE.Vector3())
   const size = box.getSize(new THREE.Vector3())
   const count = 22
+  const cols = 5
   for (let i = 0; i < count; i++) {
     const sx = Math.max(0.012, Math.min(size.x, size.z) * (0.12 + Math.random() * 0.22))
     const sy = 0.004 + Math.random() * 0.008
     const sz = Math.max(0.012, Math.min(size.x, size.z) * (0.1 + Math.random() * 0.2))
     const mesh = new THREE.Mesh(shardGeo, shardMat)
     mesh.scale.set(sx, sy, sz)
+    // 按网格错位生成，避免碎片初始相互穿插导致永远分离不出来
+    const gx = ((i % cols) + 0.5) / cols - 0.5
+    const gz = ((Math.floor(i / cols) % cols) + 0.5) / cols - 0.5
     mesh.position.set(
-      center.x + (Math.random() - 0.5) * size.x * 0.7,
-      center.y + (Math.random() - 0.5) * size.y * 0.5,
-      center.z + (Math.random() - 0.5) * size.z * 0.7,
+      center.x + gx * size.x * 0.9,
+      center.y + ((i % 3) - 1) * Math.min(size.y, 0.03) * 0.6,
+      center.z + gz * size.z * 0.9,
     )
     mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI)
     mesh.castShadow = true
@@ -894,11 +946,12 @@ function spawnShards(item) {
       item.body.velocity.z + (Math.random() - 0.5) * 2.2,
     )
     body.angularVelocity.set((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9)
-    body.linearDamping = 0.08
-    body.angularDamping = 0.22
+    body.linearDamping = 0.2
+    body.angularDamping = 0.5
     world.addBody(body)
     debris.push({ obj: mesh, body, pivot: new THREE.Vector3() })
   }
+  debrisFreezeAt = simTime + 1.4
 }
 
 function queueBreak(item) {
@@ -978,6 +1031,7 @@ function addItem(partId, name, x, z) {
   const item = {
     uid: 'i' + ++uidN, name, parts: [partId], obj, contents: [],
     body: null, pivot: null, flames: null, breakable: false, broken: false, breakQueued: false,
+    assembly: null, children: [],
   }
   items.push(item)
   objectOf.set(obj, item)
@@ -1007,6 +1061,7 @@ function addReagentItem(rid, centerPoint) {
     uid: 'r' + ++uidN, name: rg.name, parts: [], obj, contents: [],
     body: null, pivot: null, flames: null, reagentId: rid,
     breakable: false, broken: false, breakQueued: false,
+    assembly: null, children: [],
   }
   items.push(item)
   objectOf.set(obj, item)
@@ -1065,21 +1120,149 @@ function highlight(item, on) {
 }
 
 function toggleSelect(item) {
-  selected.value = selected.value.includes(item.uid) ? [] : [item.uid]
+  const i = selected.value.indexOf(item.uid)
+  if (i >= 0) selected.value.splice(i, 1)
+  else selected.value.push(item.uid)
   syncOutline()
 }
 
 const selectedItems = computed(() => selected.value.map((u) => items.find((i) => i.uid === u)).filter(Boolean))
 const selText = computed(() => {
-  const item = selectedItems.value[0]
-  return item ? t('chemLab3d.selectedOne', { a: item.name }) : ''
+  const n = selectedItems.value.length
+  if (!n) return ''
+  if (n === 1) return t('chemLab3d.selectedOne', { a: selectedItems.value[0].name })
+  return t('chemLab3d.selectedMany', { n })
+})
+const canAssemble = computed(() => {
+  const sel = selectedItems.value
+  if (sel.length !== 2) return false
+  const [a, b] = sel
+  if (a.reagentId || b.reagentId || a.parts.length !== 1 || b.parts.length !== 1) return false
+  return !!findConnection(activeAssemblies.value, a.parts[0], b.parts[0])
+})
+const canDetach = computed(() => {
+  const it = selectedItems.value[0]
+  return !!it && (!!it.assembly || (it.children?.length > 0))
 })
 
-function doDrop() {
-  const item = selectedItems.value[0]
-  if (!item) return
-  removeItem(item)
+function removeSelected() {
+  for (const it of [...selectedItems.value]) {
+    if (it.assembly) detachItem(it)
+    if (it.children?.length) {
+      for (const uid of [...it.children]) {
+        const c = items.find((i) => i.uid === uid)
+        if (c) detachItem(c)
+      }
+    }
+    removeItem(it)
+  }
   selected.value = []
+  syncOutline()
+}
+
+/* ---------- 组装 ---------- */
+function rootOf(item) {
+  let it = item
+  const seen = new Set()
+  while (it.assembly && !seen.has(it.uid)) {
+    seen.add(it.uid)
+    const p = items.find((i) => i.uid === it.assembly.parentUid)
+    if (!p) break
+    it = p
+  }
+  return it
+}
+
+function detachItem(item) {
+  if (!item.assembly) return
+  const parent = items.find((i) => i.uid === item.assembly.parentUid)
+  itemsGroup.attach(item.obj)
+  attachBody(item)
+  item.assembly = null
+  if (parent) {
+    const i = parent.children.indexOf(item.uid)
+    if (i >= 0) parent.children.splice(i, 1)
+  }
+}
+
+function doAssemble(parentItem, childItem, conn) {
+  if (childItem.assembly) return
+  if (childItem.body && world) {
+    if (childItem.onCollide) childItem.body.removeEventListener('collide', childItem.onCollide)
+    world.removeBody(childItem.body)
+    childItem.body = null
+  }
+  const pDef = ports[conn.parent]?.[conn.parentPort]
+  const cDef = ports[conn.child]?.[conn.childPort]
+  if (!pDef || !cDef) return
+  assemblePair(parentItem.obj, childItem.obj, pDef, cDef, conn.insert || 0)
+  childItem.assembly = { parentUid: parentItem.uid, conn }
+  parentItem.children.push(childItem.uid)
+}
+
+function assembleSelected() {
+  const sel = selectedItems.value
+  if (sel.length !== 2) return
+  const [a, b] = sel
+  const conn = findConnection(activeAssemblies.value, a.parts[0], b.parts[0])
+  if (!conn) return
+  const parentItem = a.parts[0] === conn.parent ? a : b
+  const childItem = a.parts[0] === conn.child ? a : b
+  doAssemble(parentItem, childItem, conn)
+  selected.value = []
+  syncOutline()
+  showToast(t('chemLab3d.assembled', { a: childItem.name, b: parentItem.name }))
+}
+
+function detachSelected() {
+  const it = selectedItems.value[0]
+  if (!it) return
+  if (it.assembly) {
+    detachItem(it)
+  } else if (it.children?.length) {
+    for (const uid of [...it.children]) {
+      const c = items.find((i) => i.uid === uid)
+      if (c) detachItem(c)
+    }
+  }
+  selected.value = []
+  syncOutline()
+}
+
+function assembleExperiment(exp) {
+  if (!modelsReady) return
+  for (const it of [...items]) {
+    if (it.assembly) detachItem(it)
+  }
+  for (const it of [...items]) removeItem(it)
+  selected.value = []
+
+  const spawned = new Map()
+  const ensureItem = (instId) => {
+    if (spawned.has(instId)) return spawned.get(instId)
+    const cab = cabinetItems.find((c) => c.id === instId)
+    if (!cab) return null
+    const item = spawnCabinetItem(cab)
+    spawned.set(instId, item)
+    return item
+  }
+  const rootId = exp.assemblies[0]?.parent
+  const rootItem = rootId ? ensureItem(rootId) : null
+  if (rootItem) {
+    rootItem.obj.position.set(0, BENCH_Y, 0.2)
+    rootItem.obj.updateMatrixWorld(true)
+    if (rootItem.body) {
+      if (rootItem.onCollide) rootItem.body.removeEventListener('collide', rootItem.onCollide)
+      world.removeBody(rootItem.body)
+      rootItem.body = null
+    }
+  }
+  for (const conn of exp.assemblies) {
+    const p = ensureItem(conn.parent)
+    const c = ensureItem(conn.child)
+    if (p && c && p !== c) doAssemble(p, c, conn)
+  }
+  syncOutline()
 }
 
 /* ---------- 拾取与自由拖拽 ---------- */
@@ -1134,11 +1317,12 @@ function bindItemPick(root) {
   bindObjectDown(root, (hit, point, event) => {
     const item = itemFromHit(hit)
     if (!item) return
+    const target = rootOf(item)
     controls.enabled = false
     setCabOutline(null)
-    const wasSelected = selected.value.includes(item.uid)
-    if (!wasSelected) toggleSelect(item)
-    startItemDrag(item, point, event, wasSelected)
+    const wasSelected = selected.value.includes(target.uid)
+    if (!wasSelected) toggleSelect(target)
+    startItemDrag(target, point, event, wasSelected)
   })
 }
 
@@ -1610,6 +1794,7 @@ onMounted(() => {
     if (!scene) return
     scene.environmentIntensity = 0.35
     scene.background = new THREE.Color(0x0a1118)
+    applySky()
     if (renderer) renderer.toneMappingExposure = 0.88
   })
 
@@ -1618,7 +1803,7 @@ onMounted(() => {
   debrisGroup = new THREE.Group()
   scene.add(debrisGroup)
 
-  addNightSky()
+  addSkyDome()
   initPhysics()
   resetView()
   // 先加载房间（含灯光/反射），房间就绪后再批量加载器材，避免首屏一片黑
@@ -1638,6 +1823,7 @@ onMounted(() => {
     controls?.update(dt)
     syncPhysics(dt)
     updateFlames(elapsed)
+    updateDoor(dt)
   }
   sceneView.start()
 })
@@ -1738,6 +1924,9 @@ const showBar = computed(() => selected.value.length > 0)
                 <li v-for="(s, i) in exp.steps" :key="i">{{ s }}</li>
               </ol>
             </div>
+            <button class="cl__exp-run" @click="assembleExperiment(exp)">
+              {{ t('chemLab3d.autoAssemble') }}
+            </button>
           </template>
         </div>
       </aside>
@@ -1757,11 +1946,24 @@ const showBar = computed(() => selected.value.length > 0)
 
       <div v-if="showBar" class="cl__bar">
         <span class="cl__selinfo">{{ selText }}</span>
-        <el-button type="danger" size="small" @click="doDrop">
+        <el-button v-if="canAssemble" type="primary" size="small" @click="assembleSelected">
+          {{ t('chemLab3d.assemble') }}
+        </el-button>
+        <el-button v-if="canDetach" size="small" @click="detachSelected">
+          {{ t('chemLab3d.detach') }}
+        </el-button>
+        <el-button type="danger" size="small" @click="removeSelected">
           {{ t('chemLab3d.remove') }}
         </el-button>
         <el-button size="small" text @click="selected = []">{{ t('chemLab3d.cancel') }}</el-button>
       </div>
+
+      <!-- 靠近门时：开门 / 关门 -->
+      <transition name="fade">
+        <button v-if="doorNear" class="cl__door" @click="toggleDoor">
+          {{ t(doorOpen ? 'chemLab3d.closeDoor' : 'chemLab3d.openDoor') }}
+        </button>
+      </transition>
 
       <!-- 底部中间：重置视角 -->
       <button class="cl__reset" @click="resetView">{{ t('chemLab3d.resetView') }}</button>
@@ -2107,6 +2309,29 @@ const showBar = computed(() => selected.value.length > 0)
   background: rgba(46, 230, 200, 0.16);
   border-color: rgba(46, 230, 200, 0.6);
 }
+.cl__door {
+  position: absolute;
+  left: 50%;
+  bottom: 68px;
+  transform: translateX(-50%);
+  z-index: 10;
+  padding: 9px 18px;
+  border: 1px solid rgba(46, 230, 200, 0.55);
+  border-radius: 999px;
+  background: rgba(46, 230, 200, 0.18);
+  color: #d6fbf4;
+  font-size: 12.5px;
+  letter-spacing: 0.5px;
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  transition: background 0.2s, border-color 0.2s;
+}
+.cl__door:hover,
+.cl__door:active {
+  background: rgba(46, 230, 200, 0.3);
+  border-color: rgba(46, 230, 200, 0.85);
+}
 .cl__pad {
   position: absolute;
   left: 18px;
@@ -2161,6 +2386,9 @@ const showBar = computed(() => selected.value.length > 0)
   }
   .cl__bar {
     bottom: 78px;
+  }
+  .cl__door {
+    bottom: 62px;
   }
 }
 @media (max-width: 480px) {
@@ -2283,6 +2511,25 @@ const showBar = computed(() => selected.value.length > 0)
   line-height: 1.7;
   color: #b6c8d8;
 }
+.cl__exp-run {
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border: 1px solid rgba(46, 230, 200, 0.45);
+  border-radius: 9px;
+  background: linear-gradient(135deg, rgba(46, 230, 200, 0.18), rgba(46, 230, 200, 0.06));
+  color: #bff5ec;
+  font-size: 12.5px;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  transition: background 0.15s, transform 0.05s;
+}
+.cl__exp-run:hover {
+  background: linear-gradient(135deg, rgba(46, 230, 200, 0.28), rgba(46, 230, 200, 0.1));
+}
+.cl__exp-run:active {
+  transform: scale(0.98);
+}
 @media (max-width: 820px) {
   .cl__exp {
     width: 220px;
@@ -2294,4 +2541,3 @@ const showBar = computed(() => selected.value.length > 0)
   }
 }
 </style>
-

@@ -77,6 +77,10 @@ export default {
     chemLab: {
       title: '3D Chemistry Lab',
       desc: 'A Blender-built lab with draggable apparatus, gravity, shattering, particle flames and reagent reactions.'
+    },
+    boids: {
+      title: 'Emergence · Boid Flock',
+      desc: '1,400 particles obeying only alignment, cohesion and separation: no leader, yet the flock swirls and splits on its own.'
     }
   },
   tags: {
@@ -109,7 +113,9 @@ export default {
     scanBand: 'Scan Band',
     distanceField: 'Distance Field',
     gradient: 'Facade Gradient',
-    wavefront: 'Wavefront Reveal'
+    wavefront: 'Wavefront Reveal',
+    emergent: 'Emergent Behaviour',
+    particle: 'Particle System'
   },
   projectList: {
     title: 'All Scenes',
