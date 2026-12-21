@@ -39,6 +39,13 @@
       </div>
       <div class="row">
         <div class="row-head">
+          <span>{{ t('boids.speed') }}</span>
+          <i>{{ speed.toFixed(2) }}×</i>
+        </div>
+        <el-slider v-model="speed" :min="0.2" :max="2" :step="0.05" size="small" />
+      </div>
+      <div class="row">
+        <div class="row-head">
           <span>{{ t('boids.size') }}</span>
           <i>{{ size.toFixed(3) }}</i>
         </div>
@@ -64,6 +71,7 @@ const count = ref(0)
 const fps = ref(0)
 const backend = ref('BOOTING')
 
+const speed = ref(1)
 const size = ref(0.085)
 const params = reactive({
   alignment: 2.6,
@@ -128,9 +136,11 @@ onMounted(async () => {
   }
   count.value = handle.count
   backend.value = handle.backend
+  handle.setSpeed?.(speed.value)
   handle.setSize?.(size.value)
 })
 
+watch(speed, (v) => handle?.setSpeed?.(v))
 watch(size, (v) => handle?.setSize?.(v))
 
 onBeforeUnmount(() => {

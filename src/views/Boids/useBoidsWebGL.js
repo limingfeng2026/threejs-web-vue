@@ -11,8 +11,8 @@ const GRID = 64
 const COUNT = GRID * GRID
 const BOUND = 13
 const SEP_RADIUS = 0.9
-const MAX_SPEED = 6.0
-const MIN_SPEED = 2.2
+const MAX_SPEED = 2.8
+const MIN_SPEED = 1.0
 
 // 速度着色器：一个片元 = 一个粒子，直接遍历全部邻居
 const VELOCITY_SHADER = /* glsl */ `
@@ -125,7 +125,7 @@ const POINT_FRAG = /* glsl */ `
     float d = length(c);
     if (d > 0.5) discard;
     float a = smoothstep(0.5, 0.05, d);
-    vec3 col = mix(vec3(0.22, 0.62, 1.0), vec3(0.78, 1.0, 1.0), clamp(vSpeed / 6.5, 0.0, 1.0));
+    vec3 col = mix(vec3(0.22, 0.62, 1.0), vec3(0.78, 1.0, 1.0), clamp(vSpeed / 2.8, 0.0, 1.0));
     gl_FragColor = vec4(col, a * 0.85);
   }
 `
@@ -248,6 +248,11 @@ export async function createBoidsGL({ container, options, params, onFps }) {
   return {
     count: COUNT,
     backend: 'WebGL2 · GPGPU',
+    setSpeed(mult) {
+      if (!velVar) return
+      velVar.material.uniforms.uMinSpeed.value = MIN_SPEED * mult
+      velVar.material.uniforms.uMaxSpeed.value = MAX_SPEED * mult
+    },
     setSize(v) {
       if (points) points.material.uniforms.uSize.value = v * 7.4
       if (posVar) posVar.material.uniforms.uMinDist.value = v * 2

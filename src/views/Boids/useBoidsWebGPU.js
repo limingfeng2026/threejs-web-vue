@@ -27,8 +27,8 @@ const COUNT = 8192
 const BOUND = 13
 const SEP_RADIUS = 0.9
 const SEP_SQ = SEP_RADIUS * SEP_RADIUS
-const MIN_SPEED = 2.2
-const MAX_SPEED = 6.0
+const MIN_SPEED = 1.0
+const MAX_SPEED = 2.8
 const PERCEPTION_SQ_INIT = 1.5 * 1.5
 const TINT_SLOW = vec3(0.22, 0.62, 1.0)
 const TINT_FAST = vec3(0.78, 1.0, 1.0)
@@ -57,9 +57,13 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
   const uCohesion = uniform(params.cohesion)
   const uSeparation = uniform(params.separation)
   const uPerceptionSq = uniform(PERCEPTION_SQ_INIT)
+  const uMinSpeed = uniform(MIN_SPEED)
+  const uMaxSpeed = uniform(MAX_SPEED)
   const uSize = uniform(0.085)
   // 硬约束：最小圆心距 = 两倍半径，球与球不允许互相穿插
   const uMinDist = uniform(0.17)
+  // 单帧重叠修正上限：不加限会把消除重叠变成一股比飞行速度还大的推力，整群糊成气体
+  const uMaxPush = uniform(0.015)
 
   // 初始分布：球内均匀采样 + 随机速度
   const computeInit = Fn(() => {
@@ -122,7 +126,7 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
 
       const sp = vel.length().toVar()
       If(sp.greaterThan(1e-4), () => {
-        vel.mulAssign(sp.clamp(MIN_SPEED, MAX_SPEED).div(sp))
+        vel.mulAssign(sp.clamp(uMinSpeed, uMaxSpeed).div(sp))
       })
 
       velWrite.element(i).assign(vel)
@@ -144,6 +148,11 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
         })
       })
 
+      const pl = push.length().toVar()
+      If(pl.greaterThan(uMaxPush), () => {
+        push.mulAssign(uMaxPush.div(pl))
+      })
+
       posWrite.element(i).assign(next.add(push))
     })().compute(COUNT)
 
@@ -163,7 +172,7 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
       metalness: 0.15,
     })
 
-    const speedT = velBuf.toAttribute().length().div(6.5).clamp(0, 1)
+    const speedT = velBuf.toAttribute().length().div(uMaxSpeed).clamp(0, 1)
     // 每颗实例大小略有差异，避免整齐划一的塑料感
     const scale = uSize
 
@@ -222,6 +231,10 @@ export async function createBoidsWebGPU({ container, options, params, onFps }) {
   return {
     count: COUNT,
     backend: 'WebGPU · TSL Compute',
+    setSpeed(mult) {
+      uMinSpeed.value = MIN_SPEED * mult
+      uMaxSpeed.value = MAX_SPEED * mult
+    },
     setSize(v) {
       uSize.value = v
       uMinDist.value = v * 2
