@@ -80,7 +80,7 @@ export default {
     },
     boids: {
       title: 'Emergence · Boid Flock',
-      desc: '4,096 particles simulated entirely on the GPU, obeying only alignment, cohesion and separation: no leader, yet the flock swirls and splits on its own.'
+      desc: '8,192 particles simulated entirely in a WebGPU compute shader, obeying only alignment, cohesion and separation: no leader, yet the flock swirls and splits on its own.'
     }
   },
   tags: {

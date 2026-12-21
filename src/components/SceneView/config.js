@@ -75,8 +75,7 @@ export function deepMerge(base, override) {
 export function createDefaultParams() {
     return {
         /** 开发模式：'' | 'development' | { stats, gui, helper, grid } */
-        mode: '',
-        /** 是否夜景（影响雾色与背景） */
+        mode: '',        /** 是否夜景（影响雾色与背景） */
         isNight: false,
         /** 未启用环境贴图时的背景色 */
         bgColor: 0x333333,
@@ -94,6 +93,16 @@ export function createDefaultParams() {
         shadowMapType: THREE.PCFShadowMap,
         /** 夜景环境贴图（可选，默认沿用 sky_1.hdr） */
         nightEnvironmentUrl: '',
+
+        /**
+         * 渲染后端：'webgl'（默认）| 'webgpu'
+         * webgpu 模式走 three/webgpu 的 WebGPURenderer（不支持时自动回落 WebGL2），
+         * IBL 环境、EffectComposer 后期、地板反射、场景过渡这些 GL 专属能力会自动关闭。
+         */
+        renderer: {
+            type: 'webgl',
+            antialias: true,
+        },
 
         floor: {
             enabled: false,

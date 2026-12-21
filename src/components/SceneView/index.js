@@ -102,6 +102,7 @@ class SceneView {
         this.environmentCallback = null;
         this.events = new THREE.EventDispatcher();
         this._running = false;
+        this._disposed = false;
         this._animateLocks = 0;
         // 正在运行的补间链（用于 stopFly 主动打断）
         this._animChains = [];
@@ -137,9 +138,16 @@ class SceneView {
         this.camera.lookAt(0, 0, 0);
 
         // 3. 渲染器（环境贴图必须在 renderer 之后，PMREM 需要 GL 上下文）
-        const { renderer, maxAnisotropy } = createRenderer({ container: this.container, params });
-        this.renderer = renderer;
-        this.maxAnisotropy = maxAnisotropy;
+        // WebGPU 需异步初始化，GL 专属能力（IBL/后期/过渡/地板反射）在 webgpu 模式下全部跳过
+        this.isWebGPU = !!(params.renderer && params.renderer.type === 'webgpu');
+        if (this.isWebGPU) {
+            this.ready = this.initWebGPURenderer();
+        } else {
+            const { renderer, maxAnisotropy } = createRenderer({ container: this.container, params });
+            this.renderer = renderer;
+            this.maxAnisotropy = maxAnisotropy;
+            this.ready = Promise.resolve(renderer);
+        }
 
         // 4. 加载中心（GLB/FBX/HDR 共用一套 loader）
         this.loaderHub = new LoaderHub(params, {
@@ -149,26 +157,58 @@ class SceneView {
         this.mixerList = this.mixers;
 
         // 5. 环境贴图 + 灯光 + 控制器 + 文本 + 事件 + 雾 + 地板 + 后期 + 过渡
-        this.loadEnvironment();
+        if (!this.isWebGPU) this.loadEnvironment();
         this.initLight();
-        this.initControls();
+        if (!this.isWebGPU) this.initControls();
         this.initTextRender();
         this.initEvent();
         this.initFog();
         this.initFloor();
-        this.initFloorReflection();
-        this.initPostProcessing();
-        this.initTransition();
+        if (!this.isWebGPU) {
+            this.initFloorReflection();
+            this.initPostProcessing();
+            this.initTransition();
+        }
         this.setDevelopmentMode(params.mode);
 
         this._bindResize();
+
+        // 控制器依赖 renderer.domElement，必须等 WebGPU 后端就绪后再建
+        if (this.isWebGPU) {
+            this.ready.then(() => {
+                this.initControls();
+                this.resizeView();
+            });
+        }
+    }
+
+    /** 创建 WebGPU 渲染器（按需动态导入，避免把 webgpu 包打进所有场景） */
+    async initWebGPURenderer() {
+        const { createWebGPURenderer } = await import('./core/WebGPURendererFactory.js');
+        const { renderer, maxAnisotropy } = await createWebGPURenderer({
+            container: this.container,
+            params: this.params,
+        });
+        // 初始化期间页面已卸载：直接把后端释放掉，避免野 canvas
+        if (this._disposed) {
+            renderer.dispose();
+            return null;
+        }
+        this.renderer = renderer;
+        this.maxAnisotropy = maxAnisotropy;
+        this.events.dispatchEvent({ type: 'renderer', renderer });
+        return renderer;
     }
 
     /** 启动渲染循环（内部使用 renderer.setAnimationLoop） */
     start() {
-        if (!this.renderer || this._running) return;
+        if (this._running) return;
         this._running = true;
-        this.renderer.setAnimationLoop((time) => this.animate(time));
+        // WebGPU 后端是异步初始化的，等就绪再挂循环
+        Promise.resolve(this.ready).then(() => {
+            if (!this._running || !this.renderer) return;
+            this.renderer.setAnimationLoop((time) => this.animate(time));
+        });
     }
 
     /** 暂停渲染循环 */
@@ -229,9 +269,9 @@ class SceneView {
         return this._environmentPromise;
     }
 
-    /** 等待环境贴图就绪（未加载时立即 resolve） */
+    /** 等待渲染器与环境贴图就绪（未加载环境时立即 resolve） */
     whenReady() {
-        return this._environmentPromise || Promise.resolve(null);
+        return Promise.resolve(this.ready).then(() => this._environmentPromise || null);
     }
 
     /** 初始化灯光 */
@@ -1510,6 +1550,7 @@ class SceneView {
     /** 清理场景与所有 GPU 资源 */
     clear() {
         this.stop();
+        this._disposed = true;
 
         if (this._resizeTimer) {
             clearTimeout(this._resizeTimer);
