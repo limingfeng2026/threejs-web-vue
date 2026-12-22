@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>PBF 不可压水</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #04070c; overflow: hidden; touch-action: none;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  #app { position: fixed; inset: 0; }
+  .tip { position: fixed; left: 18px; top: 16px; color: #9fc4dd; font-size: 13px; line-height: 1.75; z-index: 5; }
+  .tip b { color: #e6f6ff; font-weight: 600; }
+  .stat { position: fixed; right: 18px; bottom: 16px; color: #7fa8c4; font-size: 12px; z-index: 5; }
+  .hud { position: fixed; left: 18px; bottom: 18px; display: flex; gap: 8px; z-index: 5; }
+  .hud button { padding: 7px 14px; font-size: 13px; border-radius: 8px; cursor: pointer;
+    color: #cfe6f7; background: rgba(18, 36, 54, .82); border: 1px solid rgba(110, 190, 240, .38); }
+  .hud button:hover { background: rgba(28, 58, 86, .9); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="tip"><b>PBF 不可压水</b><br />密度约束迭代求解 · 水会溅、会晃、能被手指拨开</div>
+<div class="hud"><button id="b-drop">倒水</button><button id="b-shake">晃一下</button><button id="b-splash">砸个球</button></div>
+<div class="stat" id="stat"></div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+
+const Q = new URLSearchParams(location.search)
+const MOBILE = matchMedia('(pointer: coarse)').matches || innerWidth < 900
+
+/* ================= 场景 ================= */
+const BOX = { w: 2.6, h: 1.6, d: 2.6 }
+const PAD = 0.06
+const BMIN = new THREE.Vector3(-BOX.w / 2 + PAD, PAD, -BOX.d / 2 + PAD)
+const BMAX = new THREE.Vector3(BOX.w / 2 - PAD, BOX.h - PAD, BOX.d / 2 - PAD)
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' })
+const DPR = Math.min(devicePixelRatio, 2)
+renderer.setPixelRatio(DPR)
+renderer.setSize(innerWidth, innerHeight)
+renderer.setClearColor(0x04070c, 1)
+document.getElementById('app').appendChild(renderer.domElement)
+
+const scene = new THREE.Scene()
+const bgCanvas = document.createElement('canvas')
+bgCanvas.width = 2
+bgCanvas.height = 256
+const bgCtx = bgCanvas.getContext('2d')
+const bgGrad = bgCtx.createLinearGradient(0, 0, 0, 256)
+bgGrad.addColorStop(0, '#2b5a76')
+bgGrad.addColorStop(0.5, '#112c3d')
+bgGrad.addColorStop(1, '#060f16')
+bgCtx.fillStyle = bgGrad
+bgCtx.fillRect(0, 0, 2, 256)
+const bgTex = new THREE.CanvasTexture(bgCanvas)
+bgTex.colorSpace = THREE.SRGBColorSpace
+bgTex.needsUpdate = true
+scene.background = bgTex
+
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.05, 60)
+camera.position.set(3.0, 2.05, 3.35)
+
+const controls = new OrbitControls(camera, renderer.domElement)
+controls.target.set(0, 0.46, 0)
+controls.enableDamping = true
+controls.dampingFactor = 0.08
+controls.maxPolarAngle = Math.PI / 2.03
+controls.minDistance = 2.4
+controls.maxDistance = 14
+
+scene.add(new THREE.AmbientLight(0x2a3d4f, 1.0))
+const key = new THREE.DirectionalLight(0xa8d4f0, 1.6)
+key.position.set(4, 6, 3)
+scene.add(key)
+
+const edges = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.BoxGeometry(BOX.w, BOX.h, BOX.d)),
+  new THREE.LineBasicMaterial({ color: 0x3b7fa8, transparent: true, opacity: 0.5 })
+)
+edges.position.y = BOX.h / 2
+scene.add(edges)
+
+const tileCanvas = document.createElement('canvas')
+tileCanvas.width = 256
+tileCanvas.height = 256
+const tileCtx = tileCanvas.getContext('2d')
+tileCtx.fillStyle = '#4f96b4'
+tileCtx.fillRect(0, 0, 256, 256)
+tileCtx.fillStyle = '#6fb6d2'
+tileCtx.fillRect(4, 4, 120, 120)
+tileCtx.fillRect(132, 132, 120, 120)
+tileCtx.strokeStyle = '#2b6d88'
+tileCtx.lineWidth = 3
+tileCtx.strokeRect(0, 0, 256, 256)
+tileCtx.strokeRect(128, 0, 128, 256)
+tileCtx.strokeRect(0, 128, 256, 128)
+const tileTex = new THREE.CanvasTexture(tileCanvas)
+tileTex.colorSpace = THREE.SRGBColorSpace
+tileTex.wrapS = tileTex.wrapT = THREE.RepeatWrapping
+tileTex.repeat.set(3, 3)
+tileTex.anisotropy = 4
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(BOX.w, BOX.d),
+  new THREE.MeshStandardMaterial({ map: tileTex, roughness: 0.55, metalness: 0.1 })
+)
+floor.rotation.x = -Math.PI / 2
+floor.position.y = 0.001
+scene.add(floor)
+
+/* ================= PBF 物理（CPU） =================
+   参考 Macklin & Müller 2013：预测位置 → 解密度约束 → 由位置差反推速度。
+   没有弹簧、没有锚点，水的体积靠 rho = rho0 这一条约束自己维持。 */
+const LAY = MOBILE ? [16, 7, 16] : [22, 9, 22]
+const MF = LAY[0] * LAY[1] * LAY[2]     // 水粒子数
+const SPACING = 0.1                 // 静止粒子间距
+// 边界粒子：沿池底和四面内壁铺一层。它们不动，但参与密度约束，
+// 水撞墙时才有真实的反作用力，不会贴墙爬升
+const BX = Math.max(2, Math.round((BMAX.x - BMIN.x) / SPACING)) + 1
+const BY = Math.max(2, Math.round((BMAX.y - BMIN.y) / SPACING)) + 1
+const BZ = Math.max(2, Math.round((BMAX.z - BMIN.z) / SPACING)) + 1
+const NB = BX * BZ + 2 * BX * BY + 2 * BZ * BY
+const N = MF + NB
+const H = SPACING * 1.7             // 平滑核半径
+const H2 = H * H
+const GRAV = -9.8
+const ITER = 3                      // 密度约束迭代次数
+const EPS_CFM = 60.0                // 约束力混合系数，值越大越"软"
+const SCORR_K = 0.0008              // 抗拉不稳定修正
+const SCORR_N = 4.0
+const XSPH = 0.06                   // 粘性，让水不像沙
+
+const px = new Float32Array(N), py = new Float32Array(N), pz = new Float32Array(N)
+const qx = new Float32Array(N), qy = new Float32Array(N), qz = new Float32Array(N)  // 预测位置
+const vx = new Float32Array(N), vy = new Float32Array(N), vz = new Float32Array(N)
+const lam = new Float32Array(N)
+const rho = new Float32Array(N)
+const dxp = new Float32Array(N), dyp = new Float32Array(N), dzp = new Float32Array(N)
+
+// 初始：一块悬在水面上方的水体，落下来砸出第一个水花
+const bw = (LAY[0] - 1) * SPACING
+const bd = (LAY[2] - 1) * SPACING
+const bh = (LAY[1] - 1) * SPACING
+const dropY = 1.06
+{
+  let i = 0
+  for (let y = 0; y < LAY[1]; y++) {
+    for (let z = 0; z < LAY[2]; z++) {
+      for (let x = 0; x < LAY[0]; x++) {
+        px[i] = -bw / 2 + x * SPACING + (Math.random() - 0.5) * 0.004
+        py[i] = dropY + y * SPACING
+        pz[i] = -bd / 2 + z * SPACING + (Math.random() - 0.5) * 0.004
+        i++
+      }
+    }
+  }
+  // 边界粒子：底 + 四面墙，贴在壁面上
+  const sx = (BMAX.x - BMIN.x) / (BX - 1)
+  const sy = (BMAX.y - BMIN.y) / (BY - 1)
+  const sz = (BMAX.z - BMIN.z) / (BZ - 1)
+  const put = (x, y, z) => { px[i] = x; py[i] = y; pz[i] = z; i++ }
+  for (let b = 0; b < BZ; b++) {
+    for (let a = 0; a < BX; a++) put(BMIN.x + a * sx, BMIN.y, BMIN.z + b * sz)
+  }
+  for (let b = 0; b < BY; b++) {
+    for (let a = 0; a < BX; a++) {
+      put(BMIN.x + a * sx, BMIN.y + b * sy, BMIN.z)
+      put(BMIN.x + a * sx, BMIN.y + b * sy, BMAX.z)
+    }
+    for (let a = 0; a < BZ; a++) {
+      put(BMIN.x, BMIN.y + b * sy, BMIN.z + a * sz)
+      put(BMAX.x, BMIN.y + b * sy, BMIN.z + a * sz)
+    }
+  }
+}
+
+/* 均匀网格哈希：CSR 结构，先计数再前缀和，邻域查询只看 27 格 */
+const CELL = H
+const GNX = Math.max(1, Math.ceil((BMAX.x - BMIN.x) / CELL))
+const GNY = Math.max(1, Math.ceil((BMAX.y - BMIN.y) / CELL))
+const GNZ = Math.max(1, Math.ceil((BMAX.z - BMIN.z) / CELL))
+const NCELL = GNX * GNY * GNZ
+const cellCount = new Int32Array(NCELL)
+const cellStart = new Int32Array(NCELL + 1)
+const cellCursor = new Int32Array(NCELL)
+const order = new Int32Array(N)
+
+// cell 尺寸比核半径大一点，保证 27 格覆盖整个核
+function buildGrid() {
+  cellCount.fill(0)
+  for (let i = 0; i < N; i++) {
+    let cx = Math.floor((px[i] - BMIN.x) / CELL)
+    let cy = Math.floor((py[i] - BMIN.y) / CELL)
+    let cz = Math.floor((pz[i] - BMIN.z) / CELL)
+    if (cx < 0) cx = 0; else if (cx >= GNX) cx = GNX - 1
+    if (cy < 0) cy = 0; else if (cy >= GNY) cy = GNY - 1
+    if (cz < 0) cz = 0; else if (cz >= GNZ) cz = GNZ - 1
+    cellCount[(cy * GNZ + cz) * GNX + cx]++
+  }
+  let s = 0
+  for (let c = 0; c < NCELL; c++) {
+    cellStart[c] = s
+    cellCursor[c] = s
+    s += cellCount[c]
+  }
+  cellStart[NCELL] = s
+  for (let i = 0; i < N; i++) {
+    let cx = Math.floor((px[i] - BMIN.x) / CELL)
+    let cy = Math.floor((py[i] - BMIN.y) / CELL)
+    let cz = Math.floor((pz[i] - BMIN.z) / CELL)
+    if (cx < 0) cx = 0; else if (cx >= GNX) cx = GNX - 1
+    if (cy < 0) cy = 0; else if (cy >= GNY) cy = GNY - 1
+    if (cz < 0) cz = 0; else if (cz >= GNZ) cz = GNZ - 1
+    order[cellCursor[(cy * GNZ + cz) * GNX + cx]++] = i
+  }
+}
+
+/* 核函数 */
+const POLY6 = 315 / (64 * Math.PI * Math.pow(H, 9))
+const SPIKY = -45 / (Math.PI * Math.pow(H, 6))
+function W(r2) {
+  if (r2 >= H2) return 0
+  const d = H2 - r2
+  return POLY6 * d * d * d
+}
+
+let RHO0 = 1
+// 用初始排布标定静止密度，避免手调常数
+{
+  buildGrid()
+  let sum = 0
+  for (let i = 0; i < MF; i++) {
+    let d = 0
+    const cx = Math.floor((px[i] - BMIN.x) / CELL)
+    const cy = Math.floor((py[i] - BMIN.y) / CELL)
+    const cz = Math.floor((pz[i] - BMIN.z) / CELL)
+    for (let oz = -1; oz <= 1; oz++) {
+      const zz = cz + oz
+      if (zz < 0 || zz >= GNZ) continue
+      for (let oy = -1; oy <= 1; oy++) {
+        const yy = cy + oy
+        if (yy < 0 || yy >= GNY) continue
+        for (let ox = -1; ox <= 1; ox++) {
+          const xx = cx + ox
+          if (xx < 0 || xx >= GNX) continue
+          const c = (yy * GNZ + zz) * GNX + xx
+          for (let t = cellStart[c]; t < cellStart[c + 1]; t++) {
+            const j = order[t]
+            const rx = px[i] - px[j], ry = py[i] - py[j], rz = pz[i] - pz[j]
+            d += W(rx * rx + ry * ry + rz * rz)
+          }
+        }
+      }
+    }
+    sum += d
+  }
+  // 内部粒子的密度才是真静止密度，取平均数偏高一点更稳
+  RHO0 = (sum / MF) * 1.06
+}
+
+// 邻接表：一帧只建一次，三次约束迭代共用，省掉重复的 27 格遍历
+const MAXNB = 64
+const nbr = new Int32Array(N * MAXNB)
+const nbrCount = new Int32Array(N)
+
+function buildNeighbors() {
+  buildGrid()
+  for (let i = 0; i < N; i++) {
+    const xi = qx[i], yi = qy[i], zi = qz[i]
+    const cx = (xi - BMIN.x) / CELL | 0
+    const cy = (yi - BMIN.y) / CELL | 0
+    const cz = (zi - BMIN.z) / CELL | 0
+    const base = i * MAXNB
+    let n = 0
+    for (let oz = -1; oz <= 1 && n < MAXNB; oz++) {
+      const zz = cz + oz
+      if (zz < 0 || zz >= GNZ) continue
+      for (let oy = -1; oy <= 1 && n < MAXNB; oy++) {
+        const yy = cy + oy
+        if (yy < 0 || yy >= GNY) continue
+        for (let ox = -1; ox <= 1 && n < MAXNB; ox++) {
+          const xx = cx + ox
+          if (xx < 0 || xx >= GNX) continue
+          const c = (yy * GNZ + zz) * GNX + xx
+          const t1 = cellStart[c + 1]
+          for (let t = cellStart[c]; t < t1; t++) {
+            const j = order[t]
+            if (j === i) continue
+            const rx = xi - qx[j], ry = yi - qy[j], rz = zi - qz[j]
+            if (rx * rx + ry * ry + rz * rz >= H2) continue
+            nbr[base + n++] = j
+            if (n >= MAXNB) break
+          }
+        }
+      }
+    }
+    nbrCount[i] = n
+  }
+}
+
+/* 墙边密度补偿：贴墙的粒子少了一半邻居，ρ 天然偏低，
+   不补偿的话中间的水会被"低密度"骗着往墙上挤，堆成一圈水墙 */
+function rho0At(x, y, z) {
+  const dx = Math.min(x - BMIN.x, BMAX.x - x)
+  const dy = Math.min(y - BMIN.y, BMAX.y - y)
+  const dz = Math.min(z - BMIN.z, BMAX.z - z)
+  let k = 1
+  if (dx < H) { const t = 1 - dx / H; k *= 1 - 0.55 * t * t }
+  if (dy < H) { const t = 1 - dy / H; k *= 1 - 0.55 * t * t }
+  if (dz < H) { const t = 1 - dz / H; k *= 1 - 0.55 * t * t }
+  return RHO0 * k
+}
+
+/* 算 lambda：Σ_k |∇C_i|² = (1/ρ0²)[ |Σ_j ∇W_ij|² + Σ_j |∇W_ij|² ] */
+function solveLambda() {
+  const invRho0 = 1 / RHO0
+  for (let i = 0; i < MF; i++) {
+    const xi = qx[i], yi = qy[i], zi = qz[i]
+    const base = i * MAXNB
+    const n = nbrCount[i]
+    let d = W(0)
+    let gxs = 0, gys = 0, gzs = 0, gsq = 0
+    for (let t = 0; t < n; t++) {
+      const j = nbr[base + t]
+      const rx = xi - qx[j], ry = yi - qy[j], rz = zi - qz[j]
+      const r2 = rx * rx + ry * ry + rz * rz
+      if (r2 >= H2 || r2 < 1e-12) continue
+      const dd = H2 - r2
+      d += POLY6 * dd * dd * dd
+      const r = Math.sqrt(r2)
+      const hr = H - r
+      const gg = SPIKY * hr * hr / r
+      gxs += gg * rx
+      gys += gg * ry
+      gzs += gg * rz
+      gsq += gg * gg * r2
+    }
+    rho[i] = d
+    const r0 = RHO0
+    const g2 = (gxs * gxs + gys * gys + gzs * gzs + gsq) * invRho0 * invRho0
+    lam[i] = -(d / r0 - 1) / (g2 + EPS_CFM)
+  }
+}
+
+/* 应用 Δp */
+function applyDelta() {
+  const invRho0 = 1 / RHO0
+  for (let i = 0; i < MF; i++) {
+    const xi = qx[i], yi = qy[i], zi = qz[i]
+    const base = i * MAXNB
+    const n = nbrCount[i]
+    const li = lam[i]
+    let ax = 0, ay = 0, az = 0
+    for (let t = 0; t < n; t++) {
+      const j = nbr[base + t]
+      const rx = xi - qx[j], ry = yi - qy[j], rz = zi - qz[j]
+      const r2 = rx * rx + ry * ry + rz * rz
+      if (r2 >= H2 || r2 < 1e-12) continue
+      const r = Math.sqrt(r2)
+      const hr = H - r
+      const gg = SPIKY * hr * hr / r
+      // 抗拉不稳定修正：粒子靠太近时额外排斥（4 次方用连乘，别用 pow）
+      const dd = H2 - r2
+      const w = POLY6 * dd * dd * dd
+      const u = w * invRho0
+      const u2 = u * u
+      const s = -SCORR_K * u2 * u2
+      const coef = (li + lam[j] + s) * invRho0
+      ax += coef * gg * rx
+      ay += coef * gg * ry
+      az += coef * gg * rz
+    }
+    dxp[i] = ax
+    dyp[i] = ay
+    dzp[i] = az
+  }
+  for (let i = 0; i < MF; i++) {
+    qx[i] += dxp[i]
+    qy[i] += dyp[i]
+    qz[i] += dzp[i]
+    if (qx[i] < BMIN.x) qx[i] = BMIN.x
+    else if (qx[i] > BMAX.x) qx[i] = BMAX.x
+    if (qy[i] < BMIN.y) qy[i] = BMIN.y
+    else if (qy[i] > BMAX.y) qy[i] = BMAX.y
+    if (qz[i] < BMIN.z) qz[i] = BMIN.z
+    else if (qz[i] > BMAX.z) qz[i] = BMAX.z
+  }
+}
+
+let pointerPull = null   // 手指/鼠标拨水
+let splash = null
+let xsphTick = 0
+const nvxb = new Float32Array(N), nvyb = new Float32Array(N), nvzb = new Float32Array(N)
+
+function step(dt) {
+  // 1) 施加重力与外力，预测位置
+  for (let i = 0; i < MF; i++) {
+    let ax = 0, ay = GRAV, az = 0
+    if (pointerPull) {
+      const rx = px[i] - pointerPull.x
+      const ry = py[i] - pointerPull.y
+      const rz = pz[i] - pointerPull.z
+      const r2 = rx * rx + ry * ry + rz * rz
+      if (r2 < 0.16) {
+        const f = (1 - r2 / 0.16) * pointerPull.f
+        ax += rx * f * 40
+        ay += ry * f * 40
+        az += rz * f * 40
+      }
+    }
+    if (splash) {
+      const rx = px[i] - splash.x
+      const ry = py[i] - splash.y
+      const rz = pz[i] - splash.z
+      const r2 = rx * rx + ry * ry + rz * rz
+      if (r2 < 0.36) {
+        const f = (1 - r2 / 0.36) * splash.f
+        ax += rx * f * 22
+        ay += ry * f * 22
+        az += rz * f * 22
+      }
+    }
+    vx[i] += ax * dt
+    vy[i] += ay * dt
+    vz[i] += az * dt
+    // 速度上限，防止爆炸后飞出盒子
+    const sp2 = vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i]
+    if (sp2 > 64) {
+      const s = 8 / Math.sqrt(sp2)
+      vx[i] *= s; vy[i] *= s; vz[i] *= s
+    }
+    qx[i] = px[i] + vx[i] * dt
+    qy[i] = py[i] + vy[i] * dt
+    qz[i] = pz[i] + vz[i] * dt
+  }
+
+  // 2) 迭代密度约束：邻接表建一次，迭代只重算 lambda 和位移
+  buildNeighbors()
+  for (let it = 0; it < ITER; it++) {
+    solveLambda()
+    applyDelta()
+  }
+
+  // 3) 由位置差反推速度 + 边界摩擦
+  const inv = 1 / dt
+  for (let i = 0; i < MF; i++) {
+    let nvx = (qx[i] - px[i]) * inv
+    let nvy = (qy[i] - py[i]) * inv
+    let nvz = (qz[i] - pz[i]) * inv
+    // 撞到墙面就吃掉法向速度，水才会顺着壁流下去而不是弹回
+    if (qx[i] <= BMIN.x + 1e-4 && nvx < 0) nvx *= -0.12
+    if (qx[i] >= BMAX.x - 1e-4 && nvx > 0) nvx *= -0.12
+    if (qz[i] <= BMIN.z + 1e-4 && nvz < 0) nvz *= -0.12
+    if (qz[i] >= BMAX.z - 1e-4 && nvz > 0) nvz *= -0.12
+    if (qy[i] <= BMIN.y + 1e-4 && nvy < 0) nvy *= -0.08
+    if (qy[i] >= BMAX.y - 1e-4 && nvy > 0) nvy *= -0.12
+    vx[i] = nvx
+    vy[i] = nvy
+    vz[i] = nvz
+  }
+
+  // 4) XSPH 粘性：让水整体流动而不是一盘散沙。隔帧算，省一半开销
+  xsphTick = (xsphTick + 1) & 1
+  if (xsphTick === 0 && XSPH > 0) {
+    for (let i = 0; i < MF; i++) {
+      const xi = qx[i], yi = qy[i], zi = qz[i]
+      const base = i * MAXNB
+      const n = nbrCount[i]
+      let sx = 0, sy = 0, sz = 0
+      for (let t = 0; t < n; t++) {
+        const j = nbr[base + t]
+        const rx = xi - qx[j], ry = yi - qy[j], rz = zi - qz[j]
+        const r2 = rx * rx + ry * ry + rz * rz
+        if (r2 >= H2) continue
+        const dd = H2 - r2
+        const w = POLY6 * dd * dd * dd
+        sx += (vx[j] - vx[i]) * w
+        sy += (vy[j] - vy[i]) * w
+        sz += (vz[j] - vz[i]) * w
+      }
+      const k = XSPH / RHO0
+      nvxb[i] = vx[i] + k * sx
+      nvyb[i] = vy[i] + k * sy
+      nvzb[i] = vz[i] + k * sz
+    }
+    for (let i = 0; i < MF; i++) {
+      vx[i] = nvxb[i]; vy[i] = nvyb[i]; vz[i] = nvzb[i]
+    }
+  }
+
+  for (let i = 0; i < MF; i++) {
+    px[i] = qx[i]; py[i] = qy[i]; pz[i] = qz[i]
+  }
+}
+
+/* ================= 渲染：位置 → 密度图 → 合成 ================= */
+const RTEX = Math.ceil(Math.sqrt(N))
+const posData = new Float32Array(RTEX * RTEX * 4)
+const posTexCPU = new THREE.DataTexture(posData, RTEX, RTEX, THREE.RGBAFormat, THREE.FloatType)
+posTexCPU.minFilter = posTexCPU.magFilter = THREE.NearestFilter
+posTexCPU.needsUpdate = true
+
+function uploadPositions() {
+  for (let i = 0; i < RTEX * RTEX; i++) {
+    const o = i * 4
+    if (i >= MF) { posData[o + 3] = 0; continue }
+    posData[o] = px[i]
+    posData[o + 1] = py[i]
+    posData[o + 2] = pz[i]
+    posData[o + 3] = 1
+  }
+  posTexCPU.needsUpdate = true
+}
+
+const pGeo = new THREE.BufferGeometry()
+const uvs = new Float32Array(N * 2)
+{
+  let k = 0
+  for (let i = 0; i < N; i++) {
+    uvs[k++] = ((i % RTEX) + 0.5) / RTEX
+    uvs[k++] = (Math.floor(i / RTEX) + 0.5) / RTEX
+  }
+}
+pGeo.setAttribute('uv2', new THREE.BufferAttribute(uvs, 2))
+pGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3))
+pGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, BOX.h / 2, 0), BOX.w)
+
+const pMat = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  depthTest: false,
+  blending: THREE.AdditiveBlending,
+  uniforms: {
+    uPos: { value: posTexCPU },
+    uSize: { value: MOBILE ? 15 : 18 },
+  },
+  vertexShader: /* glsl */`
+    uniform sampler2D uPos;
+    uniform float uSize;
+    attribute vec2 uv2;
+
+    void main() {
+      vec4 p = texture2D(uPos, uv2);
+      if (p.w < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; return; }
+      vec4 mv = modelViewMatrix * vec4(p.xyz, 1.0);
+      gl_Position = projectionMatrix * mv;
+      gl_PointSize = clamp(uSize * 6.0 / max(-mv.z, 0.5), 3.0, 46.0);
+    }
+  `,
+  fragmentShader: /* glsl */`
+    void main() {
+      vec2 c = gl_PointCoord * 2.0 - 1.0;
+      float r2 = dot(c, c);
+      if (r2 > 1.0) discard;
+      gl_FragColor = vec4(vec3(exp(-r2 * 2.4)), 1.0);
+    }
+  `,
+})
+const points = new THREE.Points(pGeo, pMat)
+points.frustumCulled = false
+const pScene = new THREE.Scene()
+pScene.add(points)
+
+const densScale = 0.42
+let densW = Math.max(2, Math.floor(innerWidth * DPR * densScale))
+let densH = Math.max(2, Math.floor(innerHeight * DPR * densScale))
+
+const mkRT = (w, h, depth) => new THREE.WebGLRenderTarget(w, h, {
+  type: THREE.HalfFloatType,
+  depthBuffer: !!depth,
+  stencilBuffer: false,
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+})
+const bgRT = new THREE.WebGLRenderTarget(innerWidth * DPR, innerHeight * DPR, {
+  type: THREE.UnsignedByteType,
+  depthBuffer: true,
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+})
+const densRT = mkRT(densW, densH, true)
+const blurA = mkRT(densW, densH, false)
+const blurB = mkRT(densW, densH, false)
+
+const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+const quadScene = new THREE.Scene()
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), null)
+quadScene.add(quad)
+
+const blurMat = new THREE.ShaderMaterial({
+  depthTest: false,
+  depthWrite: false,
+  uniforms: {
+    uTex: { value: null },
+    uDir: { value: new THREE.Vector2(1, 0) },
+    uTexel: { value: new THREE.Vector2(1 / densW, 1 / densH) },
+    uStep: { value: 2.2 },
+  },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+  `,
+  fragmentShader: /* glsl */`
+    uniform sampler2D uTex;
+    uniform vec2 uDir;
+    uniform vec2 uTexel;
+    uniform float uStep;
+    varying vec2 vUv;
+    void main() {
+      float w[5];
+      w[0] = 0.227027; w[1] = 0.194594; w[2] = 0.121621; w[3] = 0.054054; w[4] = 0.016216;
+      vec2 off = uDir * uTexel * uStep;
+      float s = texture2D(uTex, vUv).r * w[0];
+      for (int i = 1; i < 5; i++) {
+        s += texture2D(uTex, vUv + off * float(i)).r * w[i];
+        s += texture2D(uTex, vUv - off * float(i)).r * w[i];
+      }
+      gl_FragColor = vec4(vec3(s), 1.0);
+    }
+  `,
+})
+
+// PBF 粒子少，密度峰值低，阈值和水色比例都得跟着调
+const compMat = new THREE.ShaderMaterial({
+  depthTest: false,
+  depthWrite: false,
+  uniforms: {
+    uBg: { value: null },
+    uDens: { value: null },
+    uTexel: { value: new THREE.Vector2(1 / densW, 1 / densH) },
+    uTime: { value: 0 },
+    uGain: { value: 1.0 },
+    uDbg: { value: Q.get('dbg') === 'dens' ? 1 : 0 },
+  },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+  `,
+  fragmentShader: /* glsl */`
+    uniform sampler2D uBg;
+    uniform sampler2D uDens;
+    uniform vec2 uTexel;
+    uniform float uTime;
+    uniform float uGain;
+    uniform float uDbg;
+    varying vec2 vUv;
+
+    float hash21(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+    float vnoise(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      float a = hash21(i);
+      float b = hash21(i + vec2(1.0, 0.0));
+      float c = hash21(i + vec2(0.0, 1.0));
+      float d = hash21(i + vec2(1.0, 1.0));
+      return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    }
+    float fbm(vec2 p) {
+      float sum = 0.0, amp = 0.5;
+      for (int i = 0; i < ${MOBILE ? 2 : 4}; i++) {
+        sum += vnoise(p) * amp;
+        p *= 2.03;
+        amp *= 0.5;
+      }
+      return sum;
+    }
+    vec3 skyColor(vec3 d) {
+      float t = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 horizon = vec3(0.34, 0.54, 0.70);
+      vec3 zenith = vec3(0.06, 0.18, 0.34);
+      vec3 ground = vec3(0.015, 0.035, 0.055);
+      vec3 c = d.y > 0.0 ? mix(horizon, zenith, pow(t, 0.8)) : mix(horizon, ground, min(1.0, -d.y * 3.0));
+      vec3 sunDir = normalize(vec3(0.40, 0.62, 0.55));
+      float sd = max(dot(d, sunDir), 0.0);
+      c += vec3(1.0, 0.96, 0.88) * pow(sd, 380.0) * 6.0;
+      c += vec3(0.90, 0.95, 1.0) * pow(sd, 9.0) * 0.10;
+      return c;
+    }
+
+    float dens(vec2 p) {
+      float r = texture2D(uDens, p).r * uGain;
+      return r / (1.0 + r);
+    }
+
+    void main() {
+      float d = dens(vUv);
+      if (uDbg > 0.5) { gl_FragColor = vec4(vec3(d), 1.0); return; }
+      // 水气界面
+      float thick = smoothstep(0.64, 0.82, d);
+      float band = smoothstep(0.30, 0.52, d) * (1.0 - smoothstep(0.52, 0.74, d));
+
+      float dx = dens(vUv + vec2(uTexel.x * 2.0, 0.0)) - dens(vUv - vec2(uTexel.x * 2.0, 0.0));
+      float dy = dens(vUv + vec2(0.0, uTexel.y * 2.0)) - dens(vUv - vec2(0.0, uTexel.y * 2.0));
+
+      vec2 fp = vUv * vec2(26.0, 18.0);
+      float ft = uTime * 0.5;
+      float e = 0.04;
+      float hC = fbm(fp + vec2(0.0, ft));
+      float hX = fbm(fp + vec2(e, ft));
+      float hY = fbm(fp + vec2(0.0, ft + e));
+      vec2 grad = vec2(hX - hC, hY - hC) / e;
+
+      vec3 N = normalize(vec3(-dx * 0.75 - grad.x * 0.020, -dy * 0.75 - grad.y * 0.020, 1.0));
+      vec3 V = normalize(vec3((vUv - 0.5) * vec2(1.15, 0.85), 1.0));
+      float NdV = max(dot(N, V), 0.0);
+      float F = 0.02 + 0.98 * pow(1.0 - NdV, 5.0);
+      // 水面 = 竖直方向密度骤减的那条带
+      float up = dens(vUv + vec2(0.0, uTexel.y * 3.0)) - dens(vUv - vec2(0.0, uTexel.y * 3.0));
+      float topMask = smoothstep(0.010, 0.14, -up) * smoothstep(0.35, 0.62, d);
+
+      vec3 R = reflect(-V, N);
+      vec3 refl = skyColor(normalize(R));
+
+      vec3 bg = texture2D(uBg, vUv + N.xy * 0.030 * thick).rgb;
+
+      float pathLen = clamp((d - 0.45) / 0.45, 0.0, 1.0);
+      vec3 absorb = exp(-vec3(2.7, 1.00, 0.55) * pathLen * 0.95);
+      vec3 seen = bg * absorb;
+      vec3 scatter = vec3(0.05, 0.32, 0.42) * (1.0 - absorb.g) * 1.15;
+
+      vec3 col = seen + scatter;
+      float depthK = clamp((d - 0.50) / 0.42, 0.0, 1.0);
+      vec3 waterBody = mix(vec3(0.10, 0.34, 0.44), vec3(0.015, 0.085, 0.165), depthK);
+      col = mix(col, waterBody, 0.44 * thick);
+
+      vec2 cp = vUv * vec2(6.0, 4.4);
+      cp += vec2(fbm(cp * 1.2 + uTime * 0.08), fbm(cp * 1.35 - uTime * 0.06)) * 0.85;
+      float cw = sin(cp.x * 5.2 + sin(cp.y * 4.1)) * sin(cp.y * 4.8 + sin(cp.x * 3.6));
+      float caustic = pow(abs(cw), 7.0);
+      float depthMask = smoothstep(0.80, 0.26, vUv.y) * thick;
+      col += vec3(0.52, 0.78, 0.86) * caustic * depthMask * 0.85;
+
+      col = mix(col, refl, clamp(F * 1.6 * (0.22 + 0.78 * topMask), 0.0, 0.92));
+
+      vec3 L = normalize(vec3(0.40, 0.62, 0.55));
+      vec3 Hv = normalize(L + V);
+      float spec = pow(max(dot(N, Hv), 0.0), 64.0);
+      float glint = smoothstep(0.60, 0.74, fbm(fp * 2.4 + ft * 1.6));
+      col += vec3(1.0, 0.97, 0.90) * spec * (0.85 + glint * 1.1) * topMask;
+
+      float foam = smoothstep(0.40, 0.56, d) * (1.0 - smoothstep(0.56, 0.72, d));
+      foam *= smoothstep(0.46, 0.78, fbm(vUv * vec2(80.0, 58.0) + ft * 2.2));
+      col += vec3(0.80, 0.91, 0.97) * foam * 1.15;
+
+      col += band * vec3(0.10, 0.40, 0.52);
+      col *= mix(0.74, 1.10, smoothstep(0.05, 0.85, vUv.y));
+      gl_FragColor = vec4(mix(bg, col, clamp(thick * 0.94 + band * 0.16, 0.0, 1.0)), 1.0);
+    }
+  `,
+})
+
+/* ================= 交互 ================= */
+const ray = new THREE.Raycaster()
+const ndc = new THREE.Vector2()
+const hitPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.5)
+const hitPoint = new THREE.Vector3()
+let dragging = false
+
+function pickPoint(ev) {
+  const r = renderer.domElement.getBoundingClientRect()
+  ndc.x = ((ev.clientX - r.left) / r.width) * 2 - 1
+  ndc.y = -((ev.clientY - r.top) / r.height) * 2 + 1
+  ray.setFromCamera(ndc, camera)
+  if (ray.ray.intersectPlane(hitPlane, hitPoint)) return hitPoint
+  return null
+}
+
+renderer.domElement.addEventListener('pointerdown', (ev) => {
+  if (ev.button !== 0) return
+  const p = pickPoint(ev)
+  if (!p) return
+  dragging = true
+  pointerPull = { x: p.x, y: p.y, z: p.z, f: 1 }
+  controls.enabled = false
+})
+renderer.domElement.addEventListener('pointermove', (ev) => {
+  if (!dragging) return
+  const p = pickPoint(ev)
+  if (!p) return
+  pointerPull.x = p.x
+  pointerPull.y = p.y
+  pointerPull.z = p.z
+})
+const endDrag = () => {
+  dragging = false
+  pointerPull = null
+  controls.enabled = true
+}
+renderer.domElement.addEventListener('pointerup', endDrag)
+renderer.domElement.addEventListener('pointercancel', endDrag)
+renderer.domElement.addEventListener('pointerleave', endDrag)
+
+document.getElementById('b-shake').onclick = () => {
+  for (let i = 0; i < MF; i++) {
+    vx[i] += (Math.random() - 0.5) * 3.2
+    vz[i] += (Math.random() - 0.5) * 3.2
+    vy[i] += Math.random() * 1.4
+  }
+}
+
+// 往水里扔个重球：局部强推开，水会被挤出坑再合拢
+document.getElementById('b-splash').onclick = () => {
+  splash = { x: (Math.random() - 0.5) * 1.6, y: 1.0, z: (Math.random() - 0.5) * 1.6, f: 3.0 }
+  setTimeout(() => { splash = null }, 90)
+}
+
+// 把水整体抬起来再松手，等于重倒一次
+document.getElementById('b-drop').onclick = () => {
+  let i = 0
+  for (let y = 0; y < LAY[1]; y++) {
+    for (let z = 0; z < LAY[2]; z++) {
+      for (let x = 0; x < LAY[0]; x++) {
+        px[i] = -bw / 2 + x * SPACING
+        py[i] = 0.95 + y * SPACING
+        pz[i] = -bd / 2 + z * SPACING
+        vx[i] = 0; vy[i] = 0; vz[i] = 0
+        i++
+      }
+    }
+  }
+}
+
+/* ================= 循环 ================= */
+const clock = new THREE.Clock()
+const statEl = document.getElementById('stat')
+let acc = 0, frames = 0, time = 0
+
+function draw() {
+  renderer.setRenderTarget(bgRT)
+  renderer.clear()
+  renderer.render(scene, camera)
+
+  renderer.setRenderTarget(densRT)
+  renderer.setClearColor(0x000000, 0)
+  renderer.clear()
+  renderer.render(pScene, camera)
+  renderer.setClearColor(0x04070c, 1)
+
+  quad.material = blurMat
+  blurMat.uniforms.uTex.value = densRT.texture
+  blurMat.uniforms.uDir.value.set(1, 0)
+  renderer.setRenderTarget(blurA)
+  renderer.render(quadScene, quadCam)
+
+  blurMat.uniforms.uTex.value = blurA.texture
+  blurMat.uniforms.uDir.value.set(0, 1)
+  renderer.setRenderTarget(blurB)
+  renderer.render(quadScene, quadCam)
+
+  quad.material = compMat
+  compMat.uniforms.uBg.value = bgRT.texture
+  compMat.uniforms.uDens.value = blurB.texture
+  compMat.uniforms.uTime.value = time
+  renderer.setRenderTarget(null)
+  renderer.render(quadScene, quadCam)
+}
+
+let physMs = 0
+function loop() {
+  requestAnimationFrame(loop)
+  const dt = Math.min(Math.max(clock.getDelta(), 1 / 240), 1 / 50)
+  time += dt
+
+  const t0 = performance.now()
+  step(dt)
+  physMs = physMs * 0.9 + (performance.now() - t0) * 0.1
+  uploadPositions()
+
+  controls.update()
+  draw()
+
+  frames++
+  acc += dt
+  if (acc > 0.5) {
+    statEl.textContent = N.toLocaleString() + ' 粒子 · '
+      + Math.round(frames / acc) + ' FPS · 物理 ' + physMs.toFixed(1) + 'ms'
+    frames = 0
+    acc = 0
+  }
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight
+  camera.updateProjectionMatrix()
+  renderer.setSize(innerWidth, innerHeight)
+  bgRT.setSize(innerWidth * DPR, innerHeight * DPR)
+  densW = Math.max(2, Math.floor(innerWidth * DPR * densScale))
+  densH = Math.max(2, Math.floor(innerHeight * DPR * densScale))
+  densRT.setSize(densW, densH)
+  blurA.setSize(densW, densH)
+  blurB.setSize(densW, densH)
+  blurMat.uniforms.uTexel.value.set(1 / densW, 1 / densH)
+  compMat.uniforms.uTexel.value.set(1 / densW, 1 / densH)
+})
+
+window.__dbg = () => {
+  const HB = BOX.h / 10
+  const hist = new Array(10).fill(0)
+  let maxY = -9, minY = 9
+  for (let i = 0; i < MF; i++) {
+    if (py[i] > maxY) maxY = py[i]
+    if (py[i] < minY) minY = py[i]
+    hist[Math.min(9, Math.max(0, Math.floor(py[i] / HB)))]++
+  }
+  return { maxY: +maxY.toFixed(3), minY: +minY.toFixed(3), hist, MF, N,
+           RHO0: +RHO0.toFixed(6), maxNb: Math.max.apply(null, Array.from(nbrCount.subarray(0, MF))) }
+};
+
+// 预热：先让水落下来摊平，打开就是稳定的一池
+for (let s = 0; s < 26; s++) step(1 / 60)
+uploadPositions()
+loop()
+</script>
+</body>
+</html>
