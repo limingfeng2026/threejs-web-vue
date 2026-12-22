@@ -347,7 +347,7 @@ function rebuildPlane() {
 
 function setMode(id) {
   mode.value = id
-  const spec = modes.find((m) => m.id === id) || modes[0]
+  const spec = modes.value.find((m) => m.id === id) || modes.value[0]
   if (floorMat) floorMat.uniforms.uMode.value = id
   // 用户手动挑过光带色就不再被模式默认色覆盖
   if (!accentLocked) accentColor.value = `#${spec.accent.toString(16).padStart(6, '0')}`
@@ -421,7 +421,7 @@ onMounted(() => {
       uTime: { value: 0 },
       uMode: { value: 0 },
       uColor: { value: new THREE.Color(gridColor.value) },
-      uAccent: { value: new THREE.Color(modes[0].accent) },
+      uAccent: { value: new THREE.Color(MODES[0].accent) },
       uScale: { value: scale.value },
       uLineWidth: { value: lineWidth.value },
       uOpacity: { value: opacity.value },
