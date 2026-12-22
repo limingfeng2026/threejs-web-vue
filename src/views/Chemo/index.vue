@@ -33,16 +33,16 @@
       <div class="row">
         <div class="row-head">
           <span>{{ t('chemo.gain') }}</span>
-          <i>{{ params.gain.toFixed(2) }}</i>
+          <i>{{ params.gain.toFixed(1) }}</i>
         </div>
-        <el-slider v-model="params.gain" :min="0.02" :max="1" :step="0.01" size="small" />
+        <el-slider v-model="params.gain" :min="4" :max="18" :step="0.5" size="small" />
       </div>
       <button class="drop" :class="{ on: dropping }" @click="toggleDrop">
         {{ dropping ? t('chemo.dropping') : t('chemo.dropFood') }}
       </button>
       <p v-if="dropping" class="tip">{{ t('chemo.dropTip') }}</p>
       <div class="stat">
-        <span>{{ t('chemo.count') }} {{ count }}</span>
+        <span>{{ t('chemo.scout') }} {{ squad.scout }} · {{ t('chemo.carrier') }} {{ squad.carrier }}</span>
         <span>{{ fps }} FPS</span>
       </div>
     </section>
@@ -50,22 +50,22 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 
 const container = ref(null)
-const count = ref(0)
 const fps = ref(0)
 const backend = ref('BOOTING')
 const dropping = ref(false)
+const squad = reactive({ scout: 0, carrier: 0 })
 
 const params = reactive({
   speed: 1,
   pheromone: 1,
   wander: 0.6,
-  gain: 0.05,
+  gain: 12,
 })
 
 const options = {
@@ -121,7 +121,8 @@ onMounted(async () => {
     handle.dispose?.()
     return
   }
-  count.value = handle.count
+  squad.scout = handle.squad?.scout ?? 0
+  squad.carrier = handle.squad?.carrier ?? 0
   backend.value = handle.backend
 })
 
@@ -129,8 +130,6 @@ const toggleDrop = () => {
   dropping.value = !dropping.value
   handle?.beginPlacing?.(dropping.value)
 }
-
-watch(() => params.gain, (v) => handle?.setGain?.(v))
 
 onBeforeUnmount(() => {
   alive = false
@@ -228,8 +227,10 @@ onBeforeUnmount(() => {
   font-style: normal;
   color: #6fd3ff;
 }
-.chemo-panel .stat {  display: flex;
+.chemo-panel .stat {
+  display: flex;
   justify-content: space-between;
+  gap: 10px;
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid rgba(96, 172, 224, 0.18);

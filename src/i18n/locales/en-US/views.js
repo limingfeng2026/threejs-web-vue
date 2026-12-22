@@ -306,7 +306,9 @@ export default {
     dropFood: 'Drop food',
     dropping: 'Click the ground…',
     dropTip: 'Click the ground to drop a pile (exactly 20 bites). A scout finds it first and reports back before the hauling line forms.',
-    gain: 'Heatmap gain',
+    gain: 'Smell radius',
+    scout: 'Scouts',
+    carrier: 'Haulers',
     count: 'Ants'
   },
   clusters: {

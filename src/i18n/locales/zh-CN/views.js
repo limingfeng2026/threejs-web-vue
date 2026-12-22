@@ -301,7 +301,9 @@ export default {
     dropFood: '放一堆食物',
     dropping: '点地面放置…',
     dropTip: '在地面上点一下放一堆食物（正好 20 口）。侦查蚁先发现，回巢报信之后才会有队伍排着队把它搬空。',
-    gain: '热力图增益',
+    gain: '嗅觉半径',
+    scout: '侦查蚁',
+    carrier: '搬运蚁',
     count: '蚂蚁数'
   },
   clusters: {
