@@ -55,9 +55,9 @@ bgCanvas.width = 2
 bgCanvas.height = 256
 const bgCtx = bgCanvas.getContext('2d')
 const bgGrad = bgCtx.createLinearGradient(0, 0, 0, 256)
-bgGrad.addColorStop(0, '#1d4a60')
-bgGrad.addColorStop(0.5, '#0d2734')
-bgGrad.addColorStop(1, '#050e14')
+bgGrad.addColorStop(0, '#2b5a76')
+bgGrad.addColorStop(0.5, '#112c3d')
+bgGrad.addColorStop(1, '#060f16')
 bgCtx.fillStyle = bgGrad
 bgCtx.fillRect(0, 0, 2, 256)
 const bgTex = new THREE.CanvasTexture(bgCanvas)
@@ -66,10 +66,10 @@ bgTex.needsUpdate = true
 scene.background = bgTex
 
 const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.05, 60)
-camera.position.set(3.9, 1.55, 4.3)
+camera.position.set(3.7, 2.45, 4.1)
 
 const controls = new OrbitControls(camera, renderer.domElement)
-controls.target.set(0, 0.60, 0)
+controls.target.set(0, 0.52, 0)
 controls.enableDamping = true
 controls.dampingFactor = 0.08
 controls.maxPolarAngle = Math.PI / 2.03
@@ -89,9 +89,29 @@ const edges = new THREE.LineSegments(
 edges.position.y = BOX.h / 2
 scene.add(edges)
 
+const tileCanvas = document.createElement('canvas')
+tileCanvas.width = 256
+tileCanvas.height = 256
+const tileCtx = tileCanvas.getContext('2d')
+tileCtx.fillStyle = '#4f96b4'
+tileCtx.fillRect(0, 0, 256, 256)
+tileCtx.fillStyle = '#6fb6d2'
+tileCtx.fillRect(4, 4, 120, 120)
+tileCtx.fillRect(132, 132, 120, 120)
+tileCtx.strokeStyle = '#2b6d88'
+tileCtx.lineWidth = 3
+tileCtx.strokeRect(0, 0, 256, 256)
+tileCtx.strokeRect(128, 0, 128, 256)
+tileCtx.strokeRect(0, 128, 256, 128)
+const tileTex = new THREE.CanvasTexture(tileCanvas)
+tileTex.colorSpace = THREE.SRGBColorSpace
+tileTex.wrapS = tileTex.wrapT = THREE.RepeatWrapping
+tileTex.repeat.set(3, 3)
+tileTex.anisotropy = 4
+
 const floor = new THREE.Mesh(
   new THREE.PlaneGeometry(BOX.w, BOX.d),
-  new THREE.MeshStandardMaterial({ color: 0x0b1720, roughness: 0.9, metalness: 0.15 })
+  new THREE.MeshStandardMaterial({ map: tileTex, roughness: 0.55, metalness: 0.1 })
 )
 floor.rotation.x = -Math.PI / 2
 floor.position.y = 0.001
@@ -351,37 +371,125 @@ const compMat = new THREE.ShaderMaterial({
     uniform float uWire;
     varying vec2 vUv;
 
+    float hash21(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+
+    // 平滑噪声，多倍频叠起来就是水面的风纹
+    float vnoise(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      float a = hash21(i);
+      float b = hash21(i + vec2(1.0, 0.0));
+      float c = hash21(i + vec2(0.0, 1.0));
+      float d = hash21(i + vec2(1.0, 1.0));
+      return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    }
+
+    float fbm(vec2 p) {
+      float sum = 0.0, amp = 0.5;
+      for (int i = 0; i < ${MOBILE ? 2 : 4}; i++) {
+        sum += vnoise(p) * amp;
+        p *= 2.03;
+        amp *= 0.5;
+      }
+      return sum;
+    }
+
+    // 程序化天光：水面反射的就是它，不是随便涂一层环境色
+    vec3 skyColor(vec3 d) {
+      float t = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 horizon = vec3(0.34, 0.54, 0.70);
+      vec3 zenith = vec3(0.06, 0.18, 0.34);
+      vec3 ground = vec3(0.015, 0.035, 0.055);
+      vec3 c = d.y > 0.0 ? mix(horizon, zenith, pow(t, 0.8)) : mix(horizon, ground, min(1.0, -d.y * 3.0));
+      vec3 sunDir = normalize(vec3(0.40, 0.62, 0.55));
+      float sd = max(dot(d, sunDir), 0.0);
+      c += vec3(1.0, 0.96, 0.88) * pow(sd, 380.0) * 6.0;
+      c += vec3(0.90, 0.95, 1.0) * pow(sd, 9.0) * 0.10;
+      return c;
+    }
+
     void main() {
       float d = texture2D(uDens, vUv).r;
-      // 窄过渡：水与空气之间是清楚的界面，不是一团雾
+      // 水与空气的界面
       float thick = smoothstep(0.24, 0.40, d);
-      // 过渡带 = 水体的轮廓，单独提亮
+      // 水体轮廓带
       float band = smoothstep(0.16, 0.30, d) * (1.0 - smoothstep(0.30, 0.52, d));
 
-      // 密度梯度当法线，再叠一层细波纹，表面才不是一块玻璃
+      // 密度梯度：大尺度起伏（水团的形状）
       float dx = texture2D(uDens, vUv + vec2(uTexel.x * 2.0, 0.0)).r
                - texture2D(uDens, vUv - vec2(uTexel.x * 2.0, 0.0)).r;
       float dy = texture2D(uDens, vUv + vec2(0.0, uTexel.y * 2.0)).r
                - texture2D(uDens, vUv - vec2(0.0, uTexel.y * 2.0)).r;
-      float w1 = sin(vUv.x * 210.0 + uTime * 2.1) * cos(vUv.y * 175.0 - uTime * 1.5)
-               + 0.5 * sin(vUv.x * 430.0 - uTime * 3.1) * cos(vUv.y * 390.0 + uTime * 2.4);
-      float w2 = sin(vUv.x * 130.0 - uTime * 1.2) * cos(vUv.y * 150.0 + uTime * 1.9)
-               + 0.5 * sin(vUv.x * 370.0 + uTime * 2.7) * cos(vUv.y * 410.0 - uTime * 2.2);
-      vec3 N = normalize(vec3(-dx * 0.5 + w1 * 0.035, -dy * 0.5 + w2 * 0.035, 1.0));
 
-      // 折射：法线把背景轻轻推一下，水下的箱子和地面会“歪”
-      vec3 bg = texture2D(uBg, vUv + N.xy * 0.030 * thick).rgb;
+      // 小尺度风纹：fbm 相位差分求梯度，取代原来的正弦条纹
+      vec2 fp = vUv * vec2(26.0, 18.0);
+      float ft = uTime * 0.5;
+      float e = 0.04;
+      float hC = fbm(fp + vec2(0.0, ft));
+      float hX = fbm(fp + vec2(e, ft));
+      float hY = fbm(fp + vec2(0.0, ft + e));
+      vec2 grad = vec2(hX - hC, hY - hC) / e;
 
-      vec3 L = normalize(vec3(0.35, 0.75, 0.55));
-      vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-      float spec = pow(max(dot(N, H), 0.0), 26.0);
-      float fres = pow(1.0 - clamp(N.z, 0.0, 1.0), 2.2);
+      vec3 N = normalize(vec3(-dx * 0.55 - grad.x * 0.022, -dy * 0.55 - grad.y * 0.022, 1.0));
 
-      // 线框模式：把密度场切成等高线，再描一圈水体轮廓
+      // 屏幕空间视线，俯视时接近竖直
+      vec3 V = normalize(vec3((vUv - 0.5) * vec2(1.15, 0.85), 1.0));
+      float NdV = max(dot(N, V), 0.0);
+      // 真实菲涅尔：掠射角几乎全反射，正视几乎全透
+      float F = 0.02 + 0.98 * pow(1.0 - NdV, 5.0);
+
+      // 斜俯视时水面在屏幕上部，用它给反射和高光定位
+      float topMask = smoothstep(0.30, 0.88, vUv.y);
+
+      vec3 R = reflect(-V, N);
+      vec3 refl = skyColor(normalize(R));
+
+      // 折射：水下背景被法线推开
+      vec3 bg = texture2D(uBg, vUv + N.xy * 0.035 * thick).rgb;
+
+      // 分波长吸收：红光先被吃掉，深处自然发青蓝
+      float pathLen = clamp(d / 0.55, 0.0, 1.0);
+      vec3 absorb = exp(-vec3(1.7, 0.60, 0.34) * pathLen * 0.72);
+      vec3 seen = bg * absorb;
+      vec3 scatter = vec3(0.04, 0.26, 0.36) * (1.0 - absorb.g) * 0.75;
+
+      vec3 col = seen + scatter;
+
+      // 焦散：水下墙面被水面聚出来的亮网，是泳池感的关键
+      // 网格状光斑：正弦网被噪声推歪，就是池底那种焦散
+      vec2 cp = vUv * vec2(6.0, 4.4);
+      cp += vec2(fbm(cp * 1.2 + uTime * 0.08), fbm(cp * 1.35 - uTime * 0.06)) * 0.85;
+      float cw = sin(cp.x * 5.2 + sin(cp.y * 4.1)) * sin(cp.y * 4.8 + sin(cp.x * 3.6));
+      float caustic = pow(abs(cw), 7.0);
+      // 只落在池底那半边，亮网跟着水面在池底游走
+      float depthMask = smoothstep(0.78, 0.22, vUv.y) * thick;
+      col += vec3(0.52, 0.78, 0.86) * caustic * depthMask * 0.85;
+      // 天光反射压在表面
+      col = mix(col, refl, F * 0.9 * (0.30 + 0.70 * topMask));
+
+      // 太阳镜面高光 + 一点闪烁碎光
+      vec3 L = normalize(vec3(0.40, 0.62, 0.55));
+      vec3 H = normalize(L + V);
+      float spec = pow(max(dot(N, H), 0.0), 64.0);
+      float glint = smoothstep(0.60, 0.74, fbm(fp * 2.4 + ft * 1.6));
+      col += vec3(1.0, 0.97, 0.90) * spec * (0.85 + glint * 1.1) * topMask;
+
+      // 水体边缘的白色泡沫
+      float foam = smoothstep(0.20, 0.32, d) * (1.0 - smoothstep(0.32, 0.42, d));
+      foam *= smoothstep(0.46, 0.78, fbm(vUv * vec2(80.0, 58.0) + ft * 2.2));
+      col += vec3(0.80, 0.91, 0.97) * foam * 1.25;
+
+      // 轮廓亮带
+      col += band * vec3(0.10, 0.40, 0.52);
+
+      // 线框模式：密度等高线 + 轮廓描边
       if (uWire > 0.5) {
         float inside = smoothstep(0.10, 0.20, d);
-        float k = d * 16.0;
-        float l = abs(fract(k) - 0.5);
+        float l = abs(fract(d * 16.0) - 0.5);
         float line = 1.0 - smoothstep(0.02, 0.11, l);
         vec3 wire = vec3(0.28, 0.84, 1.0);
         vec3 o = bg * 0.30;
@@ -392,28 +500,9 @@ const compMat = new THREE.ShaderMaterial({
         return;
       }
 
-      // 透过水看到的背景：偏青蓝、随厚度变暗，这是“水”最关键的一层
-      float pathLen = clamp(d / 0.55, 0.0, 1.0);
-      vec3 tint = mix(vec3(0.62, 0.92, 0.98), vec3(0.10, 0.42, 0.62), pathLen);
-      vec3 seen = bg * tint * mix(1.25, 0.34, pathLen);
-
-      float ripple = sin(vUv.x * 300.0 + uTime * 3.0) * sin(vUv.y * 260.0 - uTime * 2.2);
-
-      // 水体自身的散射色
-      vec3 scatter = mix(vec3(0.10, 0.42, 0.58), vec3(0.02, 0.14, 0.28), pathLen);
-
-      vec3 col = seen + scatter * 0.85 + fres * vec3(0.24, 0.46, 0.55);
-      col += spec * vec3(0.9, 0.97, 1.0) * 0.7;
-      // 轮廓亮带 + 表面碎波纹
-      col += band * vec3(0.12, 0.46, 0.58);
-      // 水面反光：顶部边界（密度向上的梯度为负）压出一条亮带
-      float topEdge = smoothstep(0.16, 0.42, -dy) * thick;
-      col += topEdge * vec3(0.30, 0.60, 0.78) * 0.45;
-      col += fres * max(ripple, 0.0) * 0.03;
-
-      // 屏幕上方更亮：水浅处透光，深处压暗，立体感来源
-      col *= mix(0.86, 1.18, smoothstep(0.10, 0.80, vUv.y));
-      gl_FragColor = vec4(mix(bg, col, clamp(thick * 0.86 + band * 0.22, 0.0, 1.0)), 1.0);
+      // 屏幕越靠下越深，水体才有纵向厚度
+      col *= mix(0.74, 1.10, smoothstep(0.05, 0.85, vUv.y));
+      gl_FragColor = vec4(mix(bg, col, clamp(thick * 0.96 + band * 0.16, 0.0, 1.0)), 1.0);
     }
   `,
 })
