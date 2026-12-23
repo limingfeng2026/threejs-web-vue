@@ -144,6 +144,10 @@ export function createDefaultParams() {
             reflectGap: 0.1,
             /** 原地板是否接收阴影（叠加反射后默认关闭，避免阴影叠在反射上发脏） */
             receiveShadow: false,
+            /** 反射面形状：'rect' 跟随地板包围盒，'circle' 取包围盒外接圆 */
+            shape: 'rect',
+            /** shape 为 circle 时的圆周分段数 */
+            segments: 64,
             /** 反射面名称 */
             name: 'FloorReflectOverlay',
         },

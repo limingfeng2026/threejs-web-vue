@@ -161,10 +161,16 @@ export class FloorReflectionLayer {
         if (mesh.material) mesh.material.needsUpdate = true;
 
         const shader = createFloorReflectShader(cfg);
-        const geometry = new THREE.PlaneGeometry(
-            Math.max(size.x, 1e-4),
-            Math.max(size.z, 1e-4)
-        );
+        // 圆形展台取包围盒外接圆，方形地板仍按 x/z 尺寸铺满
+        const geometry = cfg.shape === 'circle'
+            ? new THREE.CircleGeometry(
+                Math.max(size.x, size.z) / 2,
+                Math.max(8, cfg.segments || 64)
+            )
+            : new THREE.PlaneGeometry(
+                Math.max(size.x, 1e-4),
+                Math.max(size.z, 1e-4)
+            );
 
         const reflector = new Reflector(geometry, {
             clipBias: cfg.clipBias,

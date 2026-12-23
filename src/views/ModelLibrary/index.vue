@@ -42,7 +42,6 @@ const options = {
   shadowMapEnabled: true,
   camera: { fov: 35, near: 0.1, far: 1000 },
   floor: { enabled: false },
-  floorReflection: { enabled: false },
   ambLight: { enabled: true, color: 0xc9d4e0, intensity: 0.65 },
   hemiLight: { enabled: true, intensity: 0.55 },
   dirLight: { enabled: true, color: 0xffffff, intensity: 2.6, position: new THREE.Vector3(6, 9, 7) },
@@ -68,7 +67,6 @@ const options = {
 
 onMounted(() => {
   sceneView = new SceneView(container.value, options)
-  if (import.meta.env.DEV) window.__ml = sceneView
   const { camera, controls } = sceneView
 
   // 载入后按包围盒自动取景，任意尺寸模型都能完整入镜
@@ -92,6 +90,32 @@ onMounted(() => {
     controls.minDistance = dist * 0.3
     controls.maxDistance = dist * 4
     controls.update()
+
+    // 圆形展台：模型已落到 y=0，展台顶面也定在 y=0
+    const pRadius = Math.max(size.x, size.z) * 0.62
+    const thick = Math.max(size.y * 0.05, maxSide * 0.01)
+    const platform = new THREE.Mesh(
+      new THREE.CylinderGeometry(pRadius, pRadius * 0.96, thick, 72),
+      new THREE.MeshStandardMaterial({ color: 0x3a4150, metalness: 0.42, roughness: 0.26 })
+    )
+    platform.name = 'ml_platform'
+    platform.position.y = -thick / 2
+    platform.receiveShadow = true
+    sceneView.scene.add(platform)
+
+    // 展台顶面叠一层圆形反射，跟随展台尺寸自动裁圆
+    sceneView.addFloorReflection(platform, {
+      shape: 'circle',
+      color: 0xa9c0dd,
+      reflectStrength: 1.0,
+      fresnelPower: 0.7,
+      blur: 0.35,
+      edgeFade: 0.18,
+      textureSize: 768,
+      reflectGap: Math.max(pRadius * 0.002, 0.001),
+    })
+
+
   }
 
   sceneView.loadGLB(
