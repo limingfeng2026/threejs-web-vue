@@ -300,7 +300,9 @@ export default {
   inkLandscape: {
     title: 'Autumn River Sketch',
     desc: 'A light-ochre ink landscape. Receding mountains fade layer by layer, the river is left largely blank, and the near bank holds white walls, dark tiles and a red-leaved autumn tree, with a canopied boat resting on the water.',
-    hint: 'Drag to look around · Scroll to zoom',
+    hint: 'Static composition · Chinese scatter perspective',
+    inscription: 'Autumn River',
+    seal: 'Ink',
     loading: 'Laying down ink',
   },
   modelLibrary: {

@@ -295,7 +295,9 @@ export default {
   inkLandscape: {
     title: '秋江小景',
     desc: '浅绛山水，墨色淡雅。远山层层退淡，江面大面积留白，近岸白墙黑瓦、秋树橙红，一叶乌篷船停在水上。',
-    hint: '拖拽环视 · 滚轮远近',
+    hint: '静态构图 · 国画散点透视',
+    inscription: '秋江小景',
+    seal: '秋江',
     loading: '正在落墨',
   },
   modelLibrary: {
