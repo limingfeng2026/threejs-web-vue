@@ -1,20 +1,6 @@
 <template>
-  <div ref="stage" class="ink-stage">
+  <div class="ink-stage">
     <div ref="container" class="ink-canvas"></div>
-
-    <!-- 范围标注：按相机投影贴到模型上，随拖拽缩放跟随 -->
-    <div ref="annoLayer" class="ink-anno">
-      <div
-        v-for="a in annoList"
-        :key="a.key"
-        class="anno-item"
-        :class="'anno-' + a.key"
-        :data-anno="a.key"
-      >
-        <span class="anno-label">{{ a.label }}</span>
-        <span v-if="a.sub" class="anno-sub">{{ a.sub }}</span>
-      </div>
-    </div>
 
     <!-- 纸纹与暗角：国画纸质感，纯 DOM 叠加 -->
     <div class="paper-grain"></div>
@@ -36,48 +22,43 @@
     <p class="ink-tip">{{ t('inkLandscape.hint') }}</p>
 
     <div class="ink-loading" :class="{ 'is-done': !loading }">
-      <span class="brush"></span>
+      <!-- 墨晕滤镜：turbulence 位移让圆形墨点炸成不规则的宣纸渗染 -->
+      <svg class="ink-filter" aria-hidden="true">
+        <filter id="inkBlot">
+          <feTurbulence type="fractalNoise" baseFrequency="0.014" numOctaves="4" seed="9" result="noise" />
+          <feDisplacementMap in="SourceGraphic" in2="noise" scale="42" xChannelSelector="R" yChannelSelector="G" />
+          <feGaussianBlur stdDeviation="1.4" />
+        </filter>
+      </svg>
+      <div class="ink-blot blot-a"></div>
+      <div class="ink-blot blot-b"></div>
+      <div class="ink-blot blot-c"></div>
+      <div class="ink-ridge-shadow"></div>
       <em>{{ t('inkLandscape.loading') }}</em>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import * as THREE from 'three'
+import TWEEN from 'three/examples/jsm/libs/tween.module'
 import SceneView from '@/components/SceneView/index.js'
 
 const { t } = useI18n()
 
-const stage = ref(null)
 const container = ref(null)
-const annoLayer = ref(null)
 const loading = ref(true)
 
-// 标注锚点（Three 世界坐标）+ 屏幕像素微调，对应参考图上的分区文字
-const ANNO_POS = {
-  mountain: [-24, 16, -220],
-  village: [-59, 17, -56],
-  water: [10, 0.6, -84],
-  boat: [-6, 6.2, -44],
-  shoal: [80, 7, -126],
-}
-const ANNO_OFFSET = {
-  mountain: [-42, 128],
-  village: [-94, -1],
-  water: [0, 112],
-  boat: [0, -42],
-  shoal: [-58, 136],
-}
-
-const annoList = computed(() => [
-  { key: 'mountain', label: t('inkLandscape.annoMountain'), sub: t('inkLandscape.annoMountainSub') },
-  { key: 'village', label: t('inkLandscape.annoVillage'), sub: '' },
-  { key: 'water', label: t('inkLandscape.annoWater'), sub: t('inkLandscape.annoWaterSub') },
-  { key: 'boat', label: t('inkLandscape.annoBoat'), sub: '' },
-  { key: 'shoal', label: t('inkLandscape.annoShoal'), sub: '' },
-])
+// 分区标注锚点（Three 世界坐标），文案来自 i18n
+const ANNO_LIST = [
+  { key: 'mountain', pos: [-27.8, 4.5, -220], label: 'annoMountain', sub: 'annoMountainSub' },
+  { key: 'village', pos: [-67.4, 17.1, -56], label: 'annoVillage' },
+  { key: 'water', pos: [10, -9.4, -84], label: 'annoWater', sub: 'annoWaterSub' },
+  { key: 'boat', pos: [-6, 10, -44], label: 'annoBoat' },
+  { key: 'shoal', pos: [74.8, -5.2, -126], label: 'annoShoal' },
+]
 
 let sceneView = null
 let alive = true
@@ -102,12 +83,12 @@ const options = {
     dampingFactor: 0.08,
     enablePan: true,
     enableZoom: true,
-    minZoom: 0.8,
-    maxZoom: 2.6,
+    minDistance: 10,
+    maxDistance: 1000,
     // 机位俯角约 76°，允许小幅环绕以免破坏散点构图
     minAzimuthAngle: -0.10,
     maxAzimuthAngle: 0.10,
-    minPolarAngle: Math.PI * 0.40,
+    minPolarAngle: Math.PI * 0.30,
     maxPolarAngle: Math.PI * 0.45,
   },
   // 后期只留 SMAA 抗锯齿，其余通道关掉以保水墨纯净
@@ -135,35 +116,29 @@ onMounted(() => {
   const ORTHO_W = 172
   const TARGET = new THREE.Vector3(0, 8, -120)
   let orthoCam = null
-  const projVec = new THREE.Vector3()
 
-  // 标注层对齐画布实际区域（窄屏时画布会居中裁成 16:9）
-  const syncAnnoBox = () => {
-    const layer = annoLayer.value
-    const cv = renderer.domElement
-    if (!layer || !cv || !stage.value) return
-    const sr = stage.value.getBoundingClientRect()
-    const cr = cv.getBoundingClientRect()
-    layer.style.left = `${cr.left - sr.left}px`
-    layer.style.top = `${cr.top - sr.top}px`
-    layer.style.width = `${cr.width}px`
-    layer.style.height = `${cr.height}px`
-  }
-
-  // 世界坐标 → 画布百分比，让标注跟着机位走
-  const updateAnnotations = () => {
-    if (!orthoCam || !annoLayer.value) return
-    const nodes = annoLayer.value.querySelectorAll('[data-anno]')
-    nodes.forEach((n) => {
-      const key = n.dataset.anno
-      const p = ANNO_POS[key]
-      if (!p) return
-      const off = ANNO_OFFSET[key] || [0, 0]
-      projVec.set(p[0], p[1], p[2]).project(orthoCam)
-      const px = ((projVec.x * 0.5 + 0.5) * 100).toFixed(2)
-      const py = ((-projVec.y * 0.5 + 0.5) * 100).toFixed(2)
-      n.style.left = `calc(${px}% + ${off[0]}px)`
-      n.style.top = `calc(${py}% + ${off[1]}px)`
+  // 标注交给 SceneView 文本层（CSS2DObject），锚点即世界坐标，投影由组件每帧结算
+  const addAnnotations = () => {
+    ANNO_LIST.forEach((item) => {
+      const el = document.createElement('div')
+      el.className = 'ink-anno-item'
+      const label = document.createElement('span')
+      label.className = 'ink-anno-label'
+      label.textContent = t(`inkLandscape.${item.label}`)
+      el.appendChild(label)
+      if (item.sub) {
+        const sub = document.createElement('span')
+        sub.className = 'ink-anno-sub'
+        sub.textContent = t(`inkLandscape.${item.sub}`)
+        el.appendChild(sub)
+      }
+      const obj = sceneView.createText({
+        element: el,
+        type: '3ds',
+        position: { x: item.pos[0], y: item.pos[1], z: item.pos[2] },
+      })
+      obj.scale.set(0.1, 0.1, 0.1)
+      sceneView.scene.add(obj)
     })
   }
 
@@ -206,20 +181,49 @@ onMounted(() => {
       orthoCam.right = halfW
       orthoCam.top = halfH
       orthoCam.bottom = -halfH
+      // 控制器缩放会改 zoom，画幅以 left/right 为准，这里归位避免叠加放大
+      orthoCam.zoom = 1
       orthoCam.updateProjectionMatrix()
     }
     // 容器尺寸刚改完，等一帧让 SceneView 把渲染尺寸对上
     setTimeout(() => {
-      if (!sceneView) return
-      sceneView.resizeView()
-      syncAnnoBox()
-      updateAnnotations()
+      if (sceneView) sceneView.resizeView()
     }, 60)
   }
 
   applyOrtho()
   onResize = applyOrtho
   window.addEventListener('resize', onResize)
+
+  // 加载完成后的飞入：正交机位靠画幅收束 + 机位归位做出由远及近的推进感
+  const FLY_MS = 3000
+  const FLY_FROM = new THREE.Vector3(96, 252, 392)
+  const FLY_W = 660
+  const HOME = new THREE.Vector3(0, 68.5, 122.5)
+
+  const startFlyIn = () => {
+    if (!orthoCam) return
+    orthoCam.position.copy(FLY_FROM)
+    const total = FLY_FROM.distanceTo(HOME)
+    sceneView.flyTo(
+      orthoCam.position,
+      { x: HOME.x, y: HOME.y, z: HOME.z },
+      FLY_MS,
+      (v) => {
+        // 位移进度即画幅进度，两者同步收束才不会出现"先冲后缩"的错位
+        const e = 1 - v.distanceTo(HOME) / total
+        const w = FLY_W + (ORTHO_W - FLY_W) * e
+        const aspect = window.innerWidth / Math.max(window.innerHeight, 1)
+        orthoCam.left = -w / 2
+        orthoCam.right = w / 2
+        orthoCam.top = w / 2 / aspect
+        orthoCam.bottom = -w / 2 / aspect
+        orthoCam.zoom = 1
+        orthoCam.updateProjectionMatrix()
+      },
+      TWEEN.Easing.Cubic.InOut
+    ).then(() => setTimeout(applyOrtho, 0))
+  }
 
   // 兜底：重模型在弱设备上加载慢，超时也先揭开画面（须先声明，回调里会引用）
   const loadGuard = setTimeout(() => { if (alive) loading.value = false }, 9000)
@@ -250,10 +254,10 @@ onMounted(() => {
         }
       })
       sceneView.scene.add(root)
+      addAnnotations()
       loading.value = false
       clearTimeout(loadGuard)
-      syncAnnoBox()
-      updateAnnotations()
+      startFlyIn()
     },
     undefined,
     () => {
@@ -263,8 +267,6 @@ onMounted(() => {
   )
 
   // 拖动/缩放后标注要跟着机位重算
-  if (controls) controls.addEventListener('change', updateAnnotations)
-
   sceneView.start()
 })
 
@@ -275,7 +277,6 @@ onBeforeUnmount(() => {
     onResize = null
   }
   if (sceneView) {
-    if (sceneView.controls) sceneView.controls.removeEventListener('change', updateAnnotations)
     sceneView.clear()
     sceneView = null
   }
@@ -293,46 +294,6 @@ onBeforeUnmount(() => {
 .ink-canvas {
   position: absolute;
   inset: 0;
-}
-
-/* 范围标注：随相机投影定位，压一层纸色光晕像印在纸上 */
-.ink-anno {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-.anno-item {
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  transform: translate(-50%, -50%);
-  white-space: nowrap;
-  opacity: 0.92;
-}
-.anno-label {
-  font-family: 'STSong', 'SimSun', 'Songti SC', serif;
-  font-size: clamp(15px, 1.62vw, 30px);
-  font-weight: 600;
-  letter-spacing: 0.3em;
-  margin-right: -0.3em;
-  color: rgba(34, 30, 26, 0.88);
-  text-shadow: 0 0 3px rgba(246, 240, 228, 0.9), 0 0 10px rgba(246, 240, 228, 0.7);
-}
-.anno-sub {
-  font-family: 'STSong', 'SimSun', 'Songti SC', serif;
-  font-size: clamp(9px, 0.72vw, 13px);
-  letter-spacing: 0.22em;
-  margin-right: -0.22em;
-  color: rgba(62, 55, 45, 0.66);
-  text-shadow: 0 0 5px rgba(246, 240, 228, 0.85);
-}
-@keyframes annoIn {
-  to { opacity: 1; }
 }
 
 /* 宣纸纤维颗粒 */
@@ -389,7 +350,7 @@ onBeforeUnmount(() => {
 .ink-seal span {
   writing-mode: vertical-rl;
   font-family: 'KaiTi', 'STKaiti', serif;
-  font-size: clamp(11px, 1.05vw, 17px);
+  font-size: clamp(16px, 1.05vw, 22px);
   letter-spacing: 0.04em;
   color: rgba(255, 245, 232, 0.94);
 }
@@ -427,40 +388,151 @@ onBeforeUnmount(() => {
 .ink-loading {
   position: absolute;
   inset: 0;
+  z-index: 400;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  overflow: hidden;
   background: #e7ddce;
-  color: rgba(120, 105, 84, 0.75);
-  transition: opacity 0.5s ease, visibility 0.5s;
+  color: rgba(96, 86, 70, 0.72);
+  transition: opacity 0.75s ease, visibility 0.75s;
+}
+/* 宣纸纤维压在墨迹上，让晕染有纸感 */
+.ink-loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.5;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='260' height='260' filter='url(%23g)' opacity='0.45'/></svg>");
 }
 .ink-loading.is-done {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
 }
-.ink-loading em {
-  font-style: normal;
-  font-size: 12px;
-  letter-spacing: 3px;
+.ink-filter {
+  position: absolute;
+  width: 0;
+  height: 0;
 }
-.brush {
-  width: 46px;
-  height: 2px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, transparent, #6b6355, transparent);
-  animation: sweep 1.4s ease-in-out infinite;
-}
-@keyframes sweep {
-  0%, 100% { transform: scaleX(0.35); opacity: 0.35; }
-  50% { transform: scaleX(1); opacity: 1; }
-}
-.fade-leave-active {
-  transition: opacity 0.5s ease;
-}
-.fade-leave-to {
+/* 三滴墨错落砸下，各自晕开成团 */
+.ink-blot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44vmin;
+  height: 44vmin;
+  margin: -22vmin 0 0 -22vmin;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 46% 42%,
+    rgba(24, 30, 26, 0.95) 0%,
+    rgba(31, 38, 33, 0.86) 9%,
+    rgba(45, 54, 47, 0.62) 21%,
+    rgba(62, 72, 64, 0.35) 37%,
+    rgba(88, 97, 88, 0.15) 55%,
+    rgba(120, 128, 118, 0) 72%
+  );
+  /* 正片叠底让墨真正吃进纸里，而不是浮在上面的灰雾 */
+  mix-blend-mode: multiply;
+  filter: url(#inkBlot);
   opacity: 0;
+  will-change: transform, opacity;
+  animation: blotSpread 3.6s cubic-bezier(0.2, 0.62, 0.26, 1) infinite;
+}
+.blot-b {
+  width: 38vmin;
+  height: 38vmin;
+  margin: -20vmin 0 0 -34vmin;
+  animation-delay: 0.85s;
+  animation-duration: 3.9s;
+}
+.blot-c {
+  width: 30vmin;
+  height: 30vmin;
+  margin: -14vmin 0 0 -14vmin;
+  animation-delay: 1.75s;
+  animation-duration: 4.2s;
+}
+@keyframes blotSpread {
+  0% { transform: scale(0.05) rotate(0deg); opacity: 0; }
+  10% { opacity: 0.92; }
+  55% { opacity: 0.5; }
+  100% { transform: scale(2.1) rotate(14deg); opacity: 0; }
+}
+/* 墨气散去时，纸上浮出一层远山剪影 */
+.ink-ridge-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: 34%;
+  width: 90vmin;
+  height: 26vmin;
+  transform: translateX(-50%);
+  background:
+    radial-gradient(58% 100% at 24% 100%, rgba(74, 92, 84, 0.4) 0%, rgba(74, 92, 84, 0) 70%),
+    radial-gradient(64% 100% at 62% 100%, rgba(52, 68, 60, 0.34) 0%, rgba(52, 68, 60, 0) 72%),
+    radial-gradient(48% 96% at 88% 100%, rgba(86, 102, 94, 0.26) 0%, rgba(86, 102, 94, 0) 74%);
+  filter: blur(14px);
+  opacity: 0;
+  animation: ridgeRise 5.4s ease-in-out infinite;
+}
+@keyframes ridgeRise {
+  0%, 22% { opacity: 0; transform: translateX(-50%) translateY(16px) scale(0.94); }
+  62% { opacity: 0.9; transform: translateX(-50%) translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateX(-50%) translateY(-10px) scale(1.03); }
+}
+.ink-loading em {
+  position: relative;
+  z-index: 1;
+  font-style: normal;
+  font-family: 'KaiTi', 'STKaiti', serif;
+  font-size: 28px;
+  letter-spacing: 12px;
+  margin-right: -12px;
+  color: rgba(250, 247, 239, 0.94);
+  text-shadow: 0 0 22px rgba(16, 22, 18, 0.6);
+  animation: inkBreath 2.6s ease-in-out infinite;
+}
+@keyframes inkBreath {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+</style>
+
+<!-- 标注 DOM 由 SceneView 文本层动态创建，拿不到 scoped 属性，故单独放全局块 -->
+<style>
+.ink-anno-item {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  opacity: 0.92;
+  pointer-events: none;
+}
+.ink-anno-label {
+  font-family: 'STSong', 'SimSun', 'Songti SC', serif;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: 0.3em;
+  margin-right: -0.3em;
+  color: rgba(34, 30, 26, 0.88);
+  text-shadow: 0 0 3px rgba(246, 240, 228, 0.9), 0 0 10px rgba(246, 240, 228, 0.7);
+}
+.ink-anno-sub {
+  font-family: 'STSong', 'SimSun', 'Songti SC', serif;
+  font-size: 12px;
+  letter-spacing: 0.22em;
+  margin-right: -0.22em;
+  color: rgba(62, 55, 45, 0.66);
+  text-shadow: 0 0 5px rgba(246, 240, 228, 0.85);
+}
+@media (max-width: 1100px) {
+  .ink-anno-label { font-size: 18px; }
+  .ink-anno-sub { font-size: 9px; }
 }
 </style>
