@@ -299,7 +299,7 @@ export default {
   },
   chemo: {
     title: 'Stigmergy · Ant Trails',
-    desc: 'Nearly all ants wait inside the nest. A few scouts sweep the whole floor, lay scent on the way home when they find food, and the rest file out along that scent to haul it back. 20 bites and the pile is gone; the crew returns and a few scouts head out again.',
+    desc: 'Nearly all ants wait inside the nest. A few scouts sweep the whole floor, lay scent on the way home when they find food, and the rest file out along that scent to haul it back. 20 bites and the pile is gone; the crew returns and a few scouts head out again. The two blocks have to be walked around, and the whole crew switches to whichever detour comes back shorter.',
     speed: 'Motion speed',
     pheromone: 'Pheromone strength',
     wander: 'Random wander',

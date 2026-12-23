@@ -48,6 +48,23 @@ const LANE = 0.34 // 去程/回程的车道偏移
 const SCOUT_N = 6
 const CARRIER_N = 14
 
+// 障碍物：侦察蚁得绕着走，绕出来的路才不是一条直线
+const MARGIN = 1.0
+const OBSTACLES = [
+  { x: -5.6, z: -3.8, hw: 2.0, hd: 1.0, ang: 0.36 },
+  { x: 6.2, z: 3.6, hw: 1.3, hd: 1.8, ang: -0.52 },
+].map((o) => ({ ...o, cs: Math.cos(o.ang), sn: Math.sin(o.ang) }))
+
+/** 点是否落在障碍物（含膨胀边）里 */
+const inObstacle = (x, z) =>
+  OBSTACLES.some((ob) => {
+    const dx = x - ob.x
+    const dz = z - ob.z
+    const lx = dx * ob.cs + dz * ob.sn
+    const lz = dz * ob.cs - dx * ob.sn
+    return Math.abs(lx) < ob.hw + 1.2 && Math.abs(lz) < ob.hd + 1.2
+  })
+
 // 全场只有一堆食物（再放就替换这一堆）
 const MAX_FOOD = 1
 const FOOD_HIT_R = 1.4
@@ -126,6 +143,29 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
     return { pos: mix(p0, p1, fr), tan: normalize(p1.sub(p0).add(vec2(0.0001, 0.0001))) }
   }
 
+  // 撞进障碍物的膨胀边就沿最近的边推出去，蚂蚁会贴着墙面滑着绕
+  const resolveObstacle = (px, pz) => {
+    let dx = float(0)
+    let dz = float(0)
+    for (const ob of OBSTACLES) {
+      const rx = px.sub(ob.x)
+      const rz = pz.sub(ob.z)
+      const lx = rx.mul(ob.cs).add(rz.mul(ob.sn))
+      const lz = rz.mul(ob.cs).sub(rx.mul(ob.sn))
+      const bx = float(ob.hw + MARGIN).sub(lx.abs())
+      const bz = float(ob.hd + MARGIN).sub(lz.abs())
+      const inZone = bx.greaterThan(0).and(bz.greaterThan(0))
+      const useX = bx.lessThan(bz)
+      const sx = select(lx.greaterThan(0), float(1), float(-1))
+      const sz = select(lz.greaterThan(0), float(1), float(-1))
+      const fx = select(inZone.and(useX), bx.mul(sx), float(0))
+      const fz = select(inZone.and(useX.not()), bz.mul(sz), float(0))
+      dx = dx.add(fx.mul(ob.cs).sub(fz.mul(ob.sn)))
+      dz = dz.add(fx.mul(ob.sn).add(fz.mul(ob.cs)))
+    }
+    return vec2(dx, dz)
+  }
+
   const buildSim = (stRead, stWrite, exRead, exWrite) =>
     Fn(() => {
       const i = instanceIndex
@@ -147,6 +187,7 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
       const nA = ex.x.toVar()
       const nB = ex.y.toVar()
       const nC = ex.z.toVar()
+      const nW = ex.w.toVar() // 找到食物那一刻的路线总长，交给群体时要用原始值
 
       // 全场唯一那堆食物
       const pile = food.element(0).toVar()
@@ -170,8 +211,10 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
         )
         const d = normalize(base.add(inner).add(smell))
         const step = d.mul(uSpeed.mul(uDelta))
-        nx.assign(clamp(pos.x.add(step.x), float(-HALF + 0.4), float(HALF - 0.4)))
-        ny.assign(clamp(pos.y.add(step.y), float(-HALF + 0.4), float(HALF - 0.4)))
+        const raw = vec2(pos.x, pos.y).add(step)
+        const push = resolveObstacle(raw.x, raw.y)
+        nx.assign(clamp(raw.x.add(push.x), float(-HALF + 0.4), float(HALF - 0.4)))
+        ny.assign(clamp(raw.y.add(push.y), float(-HALF + 0.4), float(HALF - 0.4)))
         heading.assign(atan(d.y, d.x))
         // 每走够一个路点间距就记一笔，这是回来时要走的路
         const jumped = vec2(nx.sub(ex.y), ny.sub(ex.z)).length()
@@ -184,7 +227,14 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
         // 咬到食物：掉头沿来路回家报信
         If(pileOn.and(pileDist.lessThan(FOOD_HIT_R)), () => {
           nMode.assign(float(MODE_BACK))
-          nA.assign(nA.max(1).sub(1).mul(STEP))
+          const arc = nA.max(1).sub(1).mul(STEP)
+          nA.assign(arc)
+          nW.assign(arc)
+        })
+        // 探满一整段还没收获：先回家歇着，别把记录撑爆
+        If(nA.greaterThan(SEG_LEN - 2).and(nMode.lessThan(0.5)), () => {
+          nMode.assign(float(MODE_REST))
+          nA.assign(0)
         })
       })
 
@@ -207,10 +257,17 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
         const home0 = nx.mul(nx).add(ny.mul(ny)).lessThan(NEST_R * NEST_R)
         If(home0, () => {
           nMode.assign(float(MODE_REST))
+          // 找到的路明显更近就顶掉旧路线，这就是"踩出近道"
+          const better = nW.lessThan(m.y.mul(STEP).mul(0.8))
+          // 弧长不可能比巢到食物的直线更短，太短的说明不是从巢走出来的
+          const straight = vec2(pile.x, pile.y).length()
+          If(
+            nW.greaterThan(2.0).and(nW.greaterThan(straight.mul(0.9))).and(routeOn.not().or(better)),
+            () => {
+              meta.element(0).assign(vec4(segStart, nW.div(STEP), 1.0, 0))
+            }
+          )
           nA.assign(0)
-          If(routeOn.not().and(ex.x.greaterThan(2.0)), () => {
-            meta.element(0).assign(vec4(segStart, ex.x.div(STEP), 1.0, 0))
-          })
         })
       })
 
@@ -250,9 +307,13 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
         ny.assign(clamp(mv.y, float(-HALF + 0.4), float(HALF - 0.4)))
         heading.assign(atan(nestDir.y, nestDir.x))
         // 只有前 SCOUT_N 只做侦察；路线失效时它们重新出发
-        const go = fi.lessThan(SCOUT_N).and(routeOn.not()).and(
-          hash01(fi.add(uTime.mul(60).floor())).lessThan(0.08)
-        )
+        const roll = hash01(fi.add(uTime.mul(60).floor()))
+        // 路线已建好也留 2 只继续探，想找更近的绕法
+        const explore = routeOn.and(pileOn).and(fi.lessThan(1.5))
+        const rate = select(explore, float(0.02), select(routeOn.not(), float(0.08), float(0)))
+        // 必须在巢里才出发，否则记下来的路不从巢开始
+        const atNest = pos.length().lessThan(NEST_R * 1.5)
+        const go = fi.lessThan(SCOUT_N).and(roll.lessThan(rate)).and(atNest)
         If(go, () => {
           nMode.assign(float(MODE_SCOUT))
           nA.assign(0)
@@ -271,7 +332,7 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
       })
 
       stWrite.element(i).assign(vec4(nx, ny, heading, nMode))
-      exWrite.element(i).assign(vec4(nA, nB, nC, 0))
+      exWrite.element(i).assign(vec4(nA, nB, nC, nW))
     })().compute(COUNT)
   const nodes = {
     AB: { sim: buildSim(stateA, stateB, extraA, extraB) },
@@ -310,8 +371,9 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
     const co = cos(swing)
     const si = sin(swing)
     const o = positionLocal.sub(pivot)
-    // 待命蚁留在巢里不露面，画面只留侦察蚁 + 搬运队
-    const vis = select(st.w.greaterThan(2.5), float(0), float(1))
+    // 待命蚁在巢里不露面；还在外面往家赶的要看得见
+    const inside = st.x.mul(st.x).add(st.y.mul(st.y)).lessThan(NEST_R * NEST_R)
+    const vis = select(st.w.greaterThan(2.5).and(inside), float(0), float(1))
     const swung = vec3(o.x.mul(co).sub(o.z.mul(si)), o.y, o.x.mul(si).add(o.z.mul(co))).add(pivot)
     const lp = swung.mul(ANT_SCALE).mul(vis)
 
@@ -401,6 +463,27 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
   nestHole.position.y = 0.4
   sceneView.scene.add(nestHole)
 
+  /* ---------------- 障碍物 ---------------- */
+  const obstacleMeshes = OBSTACLES.map((ob) => {
+    const group = new THREE.Group()
+    const geo = new THREE.BoxGeometry(ob.hw * 2, 0.7, ob.hd * 2)
+    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.9, metalness: 0.05, flatShading: true })
+    mat.colorNode = vec3(0.055, 0.07, 0.095)
+    const mesh = new THREE.Mesh(geo, mat)
+    mesh.position.y = 0.35
+    group.add(mesh)
+    // 青色描边，跟场景的 accent 统一
+    const edgeGeo = new THREE.EdgesGeometry(geo)
+    const edgeMat = new THREE.LineBasicMaterial({ color: 0x4cb7e0, transparent: true, opacity: 0.55 })
+    const edge = new THREE.LineSegments(edgeGeo, edgeMat)
+    edge.position.y = 0.35
+    group.add(edge)
+    group.position.set(ob.x, 0, ob.z)
+    group.rotation.y = -ob.ang
+    sceneView.scene.add(group)
+    return { group, geo, mat, edgeGeo, edgeMat }
+  })
+
   /* ---------------- 放食物 ---------------- */
   // GPU 写入才可靠：CPU 改 storage buffer 不会上传，这里用一次性 compute 写
   const foodPos = uniform(new THREE.Vector2(0, 0))
@@ -438,6 +521,8 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
     if (!raycaster.ray.intersectPlane(groundPlane, hitPoint)) return (lastTry = 'no-hit')
     const x = THREE.MathUtils.clamp(hitPoint.x, -HALF + 0.6, HALF - 0.6)
     const z = THREE.MathUtils.clamp(hitPoint.z, -HALF + 0.6, HALF - 0.6)
+    // 石头里放不了食物
+    if (inObstacle(x, z)) return (lastTry = 'blocked')
     lastTry = `ok ${x.toFixed(2)},${z.toFixed(2)}`
     placeFood(x, z)
     params.foodPlaced?.(x, z)
@@ -459,20 +544,45 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
   routeLine.frustumCulled = false
   sceneView.scene.add(routeLine)
 
-  let routeShown = 0
+  let routeKey = ''
   let routeBusy = false
+  let trailMix = 0.55 // 信息素浓度：取食补充、随时间挥发
+  let routeAge = 0 // 这条路线活了多久，刚建好的不许蒸发
+  let lastFoodLeft = 0
+  let evaporateCool = 0
   const syncRoute = async () => {
     const mv = new Float32Array(await renderer.getArrayBufferAsync(meta.value))
+    const fv = new Float32Array(await renderer.getArrayBufferAsync(food.value))
+    // 搬运蚁又取走一口：这条路上的味道更浓了
+    if (fv[2] < lastFoodLeft - 0.001) trailMix = Math.min(1, trailMix + 0.2)
+    lastFoodLeft = fv[2]
     if (mv[2] < 0.5) {
-      if (routeShown) {
-        routeShown = 0
+      if (routeKey) {
+        routeKey = ''
+        routeAge = 0
         routeLineGeo.setDrawRange(0, 0)
       }
       return
     }
-    if (routeShown) return
     const start = Math.round(mv[0])
     const count = Math.min(Math.round(mv[1]), SEG_LEN)
+    const key = `${start}:${count}`
+    if (key !== routeKey) {
+      // 新建或者换了条更近的路：重新点亮
+      trailMix = Math.min(1, trailMix + 0.45)
+      routeAge = 0
+    }
+    // 味道挥发干净：路线作废，侦察蚁重新出发（这就是"蒸发"）
+    if (trailMix < 0.05 && routeAge > 8 && fv[2] > 0.001 && evaporateCool <= 0) {
+      renderer.compute(computeMetaInit)
+      trailMix = 0
+      routeAge = 0
+      evaporateCool = 3
+      routeKey = ''
+      routeLineGeo.setDrawRange(0, 0)
+      return
+    }
+    if (key === routeKey) return
     const pv = new Float32Array(await renderer.getArrayBufferAsync(pathBuf.value))
     for (let k = 0; k < count; k++) {
       routePos[k * 3] = pv[(start + k) * 2]
@@ -482,7 +592,7 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
     routeLineGeo.setDrawRange(0, count)
     routeLineGeo.attributes.position.needsUpdate = true
     routeLineGeo.computeBoundingSphere()
-    routeShown = 1
+    routeKey = key
   }
 
   let flip = false
@@ -502,7 +612,11 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
     uPace.value = BASE_SPEED * 0.6 * params.speed
     uWander.value = params.wander
     uSmell.value = params.gain
-    routeLineMat.opacity = Math.min(1, 0.25 + params.pheromone * 0.35)
+    // 信息素蒸发：浓度高→挥发慢；滑杆调小就眼看着路散掉
+    trailMix = Math.max(0, trailMix - dt * (0.05 / Math.max(0.25, params.pheromone)))
+    routeAge += dt
+    if (evaporateCool > 0) evaporateCool -= dt
+    routeLineMat.opacity = Math.min(1, 0.06 + trailMix * 0.95)
 
     const set = flip ? nodes.BA : nodes.AB
     try {
@@ -563,6 +677,8 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
       return {
         modes: st.map((s) => ({ n: s.n, avgR: +(s.sr / Math.max(1, s.n)).toFixed(2), maxR: +s.max.toFixed(2) })),
         route: { start: mv[0], points: mv[1], on: mv[2], slot: mv[3] },
+        trail: +trailMix.toFixed(2),
+        obstacles: OBSTACLES.map((o) => ({ x: o.x, z: o.z, hw: o.hw, hd: o.hd })),
         scouts,
         piles,
       }
@@ -581,7 +697,24 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
       disposed = true
       container.removeEventListener('pointerdown', onDown)
       container.removeEventListener('pointerup', onUp)
-      sceneView.scene?.remove(ground, antsA, antsB, routeLine, foodMesh, nestRing, nestMound, nestHole, ...carriedMeshes)
+      sceneView.scene?.remove(
+        ground,
+        antsA,
+        antsB,
+        routeLine,
+        foodMesh,
+        nestRing,
+        nestMound,
+        nestHole,
+        ...carriedMeshes,
+        ...obstacleMeshes.map((o) => o.group)
+      )
+      obstacleMeshes.forEach((o) => {
+        o.geo.dispose()
+        o.mat.dispose()
+        o.edgeGeo.dispose()
+        o.edgeMat.dispose()
+      })
       groundMat.dispose()
       routeLineGeo.dispose()
       routeLineMat.dispose()
