@@ -298,6 +298,13 @@ export default {
     hint: '静态构图 · 国画散点透视',
     inscription: '秋江小景',
     seal: '秋江',
+    annoMountain: '山体范围',
+    annoMountainSub: '远山、坡地、树林',
+    annoWater: '水域范围',
+    annoWaterSub: '江面、河道、浅湾',
+    annoVillage: '村居',
+    annoBoat: '小舟',
+    annoShoal: '沙洲',
     loading: '正在落墨',
   },
   modelLibrary: {

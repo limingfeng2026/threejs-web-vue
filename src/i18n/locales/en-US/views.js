@@ -303,6 +303,13 @@ export default {
     hint: 'Static composition · Chinese scatter perspective',
     inscription: 'Autumn River',
     seal: 'Ink',
+    annoMountain: 'Mountain Range',
+    annoMountainSub: 'far hills, slopes and woods',
+    annoWater: 'Water Area',
+    annoWaterSub: 'river surface, channel and shallow bay',
+    annoVillage: 'Village',
+    annoBoat: 'Boat',
+    annoShoal: 'Sandbar',
     loading: 'Laying down ink',
   },
   modelLibrary: {

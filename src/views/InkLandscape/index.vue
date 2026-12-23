@@ -1,6 +1,20 @@
 <template>
-  <div class="ink-stage">
+  <div ref="stage" class="ink-stage">
     <div ref="container" class="ink-canvas"></div>
+
+    <!-- 范围标注：按相机投影贴到模型上，随拖拽缩放跟随 -->
+    <div ref="annoLayer" class="ink-anno">
+      <div
+        v-for="a in annoList"
+        :key="a.key"
+        class="anno-item"
+        :class="'anno-' + a.key"
+        :data-anno="a.key"
+      >
+        <span class="anno-label">{{ a.label }}</span>
+        <span v-if="a.sub" class="anno-sub">{{ a.sub }}</span>
+      </div>
+    </div>
 
     <!-- 纸纹与暗角：国画纸质感，纯 DOM 叠加 -->
     <div class="paper-grain"></div>
@@ -21,25 +35,49 @@
 
     <p class="ink-tip">{{ t('inkLandscape.hint') }}</p>
 
-    <transition name="fade">
-      <div v-if="loading" class="ink-loading">
-        <span class="brush"></span>
-        <em>{{ t('inkLandscape.loading') }}</em>
-      </div>
-    </transition>
+    <div class="ink-loading" :class="{ 'is-done': !loading }">
+      <span class="brush"></span>
+      <em>{{ t('inkLandscape.loading') }}</em>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import * as THREE from 'three'
 import SceneView from '@/components/SceneView/index.js'
 
 const { t } = useI18n()
 
+const stage = ref(null)
 const container = ref(null)
+const annoLayer = ref(null)
 const loading = ref(true)
+
+// 标注锚点（Three 世界坐标）+ 屏幕像素微调，对应参考图上的分区文字
+const ANNO_POS = {
+  mountain: [-24, 16, -220],
+  village: [-59, 17, -56],
+  water: [10, 0.6, -84],
+  boat: [-6, 6.2, -44],
+  shoal: [80, 7, -126],
+}
+const ANNO_OFFSET = {
+  mountain: [-42, 128],
+  village: [-94, -1],
+  water: [0, 112],
+  boat: [0, -42],
+  shoal: [-58, 136],
+}
+
+const annoList = computed(() => [
+  { key: 'mountain', label: t('inkLandscape.annoMountain'), sub: t('inkLandscape.annoMountainSub') },
+  { key: 'village', label: t('inkLandscape.annoVillage'), sub: '' },
+  { key: 'water', label: t('inkLandscape.annoWater'), sub: t('inkLandscape.annoWaterSub') },
+  { key: 'boat', label: t('inkLandscape.annoBoat'), sub: '' },
+  { key: 'shoal', label: t('inkLandscape.annoShoal'), sub: '' },
+])
 
 let sceneView = null
 let alive = true
@@ -97,6 +135,37 @@ onMounted(() => {
   const ORTHO_W = 172
   const TARGET = new THREE.Vector3(0, 8, -120)
   let orthoCam = null
+  const projVec = new THREE.Vector3()
+
+  // 标注层对齐画布实际区域（窄屏时画布会居中裁成 16:9）
+  const syncAnnoBox = () => {
+    const layer = annoLayer.value
+    const cv = renderer.domElement
+    if (!layer || !cv || !stage.value) return
+    const sr = stage.value.getBoundingClientRect()
+    const cr = cv.getBoundingClientRect()
+    layer.style.left = `${cr.left - sr.left}px`
+    layer.style.top = `${cr.top - sr.top}px`
+    layer.style.width = `${cr.width}px`
+    layer.style.height = `${cr.height}px`
+  }
+
+  // 世界坐标 → 画布百分比，让标注跟着机位走
+  const updateAnnotations = () => {
+    if (!orthoCam || !annoLayer.value) return
+    const nodes = annoLayer.value.querySelectorAll('[data-anno]')
+    nodes.forEach((n) => {
+      const key = n.dataset.anno
+      const p = ANNO_POS[key]
+      if (!p) return
+      const off = ANNO_OFFSET[key] || [0, 0]
+      projVec.set(p[0], p[1], p[2]).project(orthoCam)
+      const px = ((projVec.x * 0.5 + 0.5) * 100).toFixed(2)
+      const py = ((-projVec.y * 0.5 + 0.5) * 100).toFixed(2)
+      n.style.left = `calc(${px}% + ${off[0]}px)`
+      n.style.top = `calc(${py}% + ${off[1]}px)`
+    })
+  }
 
   const applyOrtho = () => {
     const el = container.value
@@ -143,17 +212,17 @@ onMounted(() => {
     setTimeout(() => {
       if (!sceneView) return
       sceneView.resizeView()
-      const cv = renderer.domElement
-      document.body.dataset.inkDbg = [
-        'asp' + aspect.toFixed(3), 'cv' + cv.width + 'x' + cv.height,
-        'tb' + orthoCam.top.toFixed(1), 'zoom' + orthoCam.zoom.toFixed(2),
-      ].join(' ')
+      syncAnnoBox()
+      updateAnnotations()
     }, 60)
   }
 
   applyOrtho()
   onResize = applyOrtho
   window.addEventListener('resize', onResize)
+
+  // 兜底：重模型在弱设备上加载慢，超时也先揭开画面（须先声明，回调里会引用）
+  const loadGuard = setTimeout(() => { if (alive) loading.value = false }, 9000)
 
   sceneView.loadGLB(
     MODEL_URL,
@@ -183,6 +252,8 @@ onMounted(() => {
       sceneView.scene.add(root)
       loading.value = false
       clearTimeout(loadGuard)
+      syncAnnoBox()
+      updateAnnotations()
     },
     undefined,
     () => {
@@ -191,8 +262,8 @@ onMounted(() => {
     }
   )
 
-  // 兜底：重模型在弱设备上加载慢，超时也先揭开画面
-  const loadGuard = setTimeout(() => { if (alive) loading.value = false }, 9000)
+  // 拖动/缩放后标注要跟着机位重算
+  if (controls) controls.addEventListener('change', updateAnnotations)
 
   sceneView.start()
 })
@@ -204,6 +275,7 @@ onBeforeUnmount(() => {
     onResize = null
   }
   if (sceneView) {
+    if (sceneView.controls) sceneView.controls.removeEventListener('change', updateAnnotations)
     sceneView.clear()
     sceneView = null
   }
@@ -221,6 +293,46 @@ onBeforeUnmount(() => {
 .ink-canvas {
   position: absolute;
   inset: 0;
+}
+
+/* 范围标注：随相机投影定位，压一层纸色光晕像印在纸上 */
+.ink-anno {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.anno-item {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  opacity: 0.92;
+}
+.anno-label {
+  font-family: 'STSong', 'SimSun', 'Songti SC', serif;
+  font-size: clamp(15px, 1.62vw, 30px);
+  font-weight: 600;
+  letter-spacing: 0.3em;
+  margin-right: -0.3em;
+  color: rgba(34, 30, 26, 0.88);
+  text-shadow: 0 0 3px rgba(246, 240, 228, 0.9), 0 0 10px rgba(246, 240, 228, 0.7);
+}
+.anno-sub {
+  font-family: 'STSong', 'SimSun', 'Songti SC', serif;
+  font-size: clamp(9px, 0.72vw, 13px);
+  letter-spacing: 0.22em;
+  margin-right: -0.22em;
+  color: rgba(62, 55, 45, 0.66);
+  text-shadow: 0 0 5px rgba(246, 240, 228, 0.85);
+}
+@keyframes annoIn {
+  to { opacity: 1; }
 }
 
 /* 宣纸纤维颗粒 */
@@ -322,6 +434,12 @@ onBeforeUnmount(() => {
   gap: 14px;
   background: #e7ddce;
   color: rgba(120, 105, 84, 0.75);
+  transition: opacity 0.5s ease, visibility 0.5s;
+}
+.ink-loading.is-done {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 .ink-loading em {
   font-style: normal;
