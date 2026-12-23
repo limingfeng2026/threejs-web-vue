@@ -297,6 +297,19 @@ export default {
     size: 'Particle size',
     speed: 'Motion speed'
   },
+  inkLandscape: {
+    title: 'Autumn River Sketch',
+    desc: 'A light-ochre ink landscape. Receding mountains fade layer by layer, the river is left largely blank, and the near bank holds white walls, dark tiles and a red-leaved autumn tree, with a canopied boat resting on the water.',
+    hint: 'Drag to look around · Scroll to zoom',
+    loading: 'Laying down ink',
+  },
+  modelLibrary: {
+    title: 'Model Library',
+    desc: 'External GLB intake and size reduction.',
+    hint: 'Drag to orbit · Scroll to zoom · Auto-spin when idle',
+    loading: 'Unpacking model',
+    meta: '1.99M triangles / 69.5 MB source → 6.1 MB compressed: Draco for geometry, WebP for textures, not one triangle or texel dropped.',
+  },
   chemo: {
     title: 'Stigmergy · Ant Trails',
     desc: 'The whole floor is one pheromone grid. Ants heading out lay a home scent; ants carrying food back lay a food scent. Every ant does one thing only — walk toward the stronger scent of the one it should smell, and leave a little more behind. Nobody maps the route; the route is walked into existence. The two blocks must be walked around, 20 bites and the pile is gone, then the ants scatter for the next one.',

@@ -30,6 +30,7 @@ export default {
   },
   categories: {
     scene: { title: '場景與模型', en: 'Scene & Model', desc: '場景搭建、GLB/OBJ 模型載入、材質光照與相機控制' },
+    library: { title: '模型庫', en: 'Model Library', desc: '外部模型接入與體積壓縮：幾何走 Draco、紋理走 WebP，面數一點不動，體積砍九成' },
     geo: { title: '地理與數據', en: 'Geo & Data', desc: '墨卡托投影、經緯度換算、點位與飛線可視化' },
     fx: { title: '著色器與粒子特效', en: 'Shader & Particles', desc: '距離場、掃光、粒子與後期，單個效果獨立成案例' }
   },
@@ -73,6 +74,14 @@ export default {
     fxBuilding: {
       title: '著色器 · 樓體波前',
       desc: '整片樓群合併成一個 mesh：按自身高度做底→頂漸變，波前從中心逐層揭樓。',
+    },
+    inkLandscape: {
+      title: '秋江小景',
+      desc: '淺絳山水，墨色淡雅：遠山層層退淡，江面大面積留白，近岸白牆黑瓦、秋樹橙紅，一葉烏篷船停在水上。',
+    },
+    modelLibrary: {
+      title: '模型庫 · 展台',
+      desc: '兩千萬個三角面壓到 6MB 的展示頁：幾何用 Draco、紋理用 WebP，模型細節一根不刪，自動取景緩慢自轉。',
     },
     chemLab: {
       title: '3D 化學實驗室',
@@ -131,6 +140,8 @@ export default {
     gradient: '樓體漸變',
     wavefront: '波前揭示',
     emergent: '湧現行為',
+    inkArt: '水墨山水',
+    modelLibrary: '模型库',
     particle: '粒子系統'
   },
   projectList: {

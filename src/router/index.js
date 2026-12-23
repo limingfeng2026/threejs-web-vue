@@ -105,6 +105,18 @@ const routes = [
     meta: { titleKey: 'chemLab3d.title', scene: true },
   },
   {
+    path: '/ink-landscape',
+    name: 'InkLandscape',
+    component: () => import('@/views/InkLandscape/index.vue'),
+    meta: { titleKey: 'inkLandscape.title', scene: true },
+  },
+  {
+    path: '/model-library',
+    name: 'ModelLibrary',
+    component: () => import('@/views/ModelLibrary/index.vue'),
+    meta: { titleKey: 'modelLibrary.title', scene: true },
+  },
+  {
     path: '/about',
     name: 'About',
     component: () => import('@/views/About.vue'),

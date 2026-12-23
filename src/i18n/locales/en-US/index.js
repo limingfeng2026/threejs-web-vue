@@ -30,6 +30,7 @@ export default {
   },
   categories: {
     scene: { title: 'Scene & Model', en: 'Scene & Model', desc: 'Scene building, GLB/OBJ loading, materials, lighting and camera control' },
+    library: { title: 'Model Library', en: 'Model Library', desc: 'External model intake and size reduction: Draco for geometry, WebP for textures. Same triangles, a tenth of the bytes' },
     geo: { title: 'Geo & Data', en: 'Geo & Data', desc: 'Mercator projection, lat/lng conversion, markers and fly lines' },
     fx: { title: 'Shader & Particles', en: 'Shader & Particles', desc: 'Distance fields, sweeps, particles and post effects, one case per effect' }
   },
@@ -73,6 +74,14 @@ export default {
     fxBuilding: {
       title: 'Shader · Facade Wavefront',
       desc: 'A whole block merged into one mesh: height-based gradient with buildings revealed from the center.',
+    },
+    inkLandscape: {
+      title: 'Autumn River Sketch',
+      desc: 'A light-ochre ink landscape: receding mountains fade layer by layer, the river is left largely blank, and the near bank holds white walls, dark tiles and a red-leaved autumn tree with a canopied boat.',
+    },
+    modelLibrary: {
+      title: 'Model Library · Showcase',
+      desc: 'Twenty million triangles delivered in 6MB: Draco for geometry, WebP for textures, not a single detail dropped, auto-framed with a slow turntable.',
     },
     chemLab: {
       title: '3D Chemistry Lab',
@@ -131,6 +140,8 @@ export default {
     gradient: 'Facade Gradient',
     wavefront: 'Wavefront Reveal',
     emergent: 'Emergent Behaviour',
+    inkArt: 'Ink landscape',
+    modelLibrary: 'Model Library',
     particle: 'Particle System'
   },
   projectList: {

@@ -7,13 +7,17 @@ export const projectCategories = [
   { id: 'scene', icon: 'Box' },
   { id: 'geo', icon: 'MapLocation' },
   { id: 'fx', icon: 'Lightning' },
+  { id: 'library', icon: 'Collection' },
 ]
 
 // 标签 → 分类：一个标签固定归一个分类，
 // 项目按 tags 顺序取第一个能命中的标签所属分类，都没命中时兜底到第一个分类。
 export const tagCategoryMap = {
+  // 模型库
+  modelLibrary: 'library',
   // 场景与模型
   sceneBuild: 'scene',
+  inkArt: 'scene',
   glbModel: 'scene',
   modelLoad: 'scene',
   warehouse: 'scene',
@@ -111,6 +115,12 @@ export const projectList = [
     thumbnail: thumb('fx-building.jpg'),
   },
   {
+    path: '/ink-landscape',
+    key: 'inkLandscape',
+    tags: ['inkArt', 'glbModel'],
+    thumbnail: thumb('ink-landscape.jpg'),
+  },
+  {
     path: '/chem-lab',
     key: 'chemLab',
     tags: ['glbModel', 'sceneBuild', 'flame'],
@@ -145,6 +155,12 @@ export const projectList = [
     key: 'slime',
     tags: ['emergent', 'particle'],
     thumbnail: thumb('slime.jpg'),
+  },
+  {
+    path: '/model-library',
+    key: 'modelLibrary',
+    tags: ['modelLibrary', 'glbModel'],
+    thumbnail: thumb('model-library.jpg'),
   },
 ]
 
