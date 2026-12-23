@@ -1,32 +1,23 @@
 /**
- * 蚂蚁建路 —— WebGPU 版
+ * 蚂蚁觅食 —— 信息素场版（经典蚁群算法）
  *
- * 侦察蚁先在整块地板上自由探索，边走边把自己的路线记进路径缓冲；
- * 撞到食物就严格沿这条记录原路返回巢穴，回来才把路线交给群体；
- * 之后搬运蚁按固定相位差沿着这条路排队往返（去程/回程各走一条车道，不会叠在一起）。
- * 「路线」就是全场的骨架，所有蚂蚁都围着它做事。
+ * 地上只有一张会挥发的味道网格，没有任何路线表。
+ * 出去的蚂蚁撒「归巢味」，叼着货回来的撒「食物味」，
+ * 每只只做一件事：朝自己该闻的那股味更浓的方向走，顺便再撒一点。
+ * 路不是设计出来的，是被走出来的。
  */
 import * as THREE from 'three/webgpu'
 import {
   Fn,
-  If,
-  atan,
   attribute,
-  clamp,
   cos,
   float,
-  instancedArray,
   instanceIndex,
-  int,
-  mix,
-  normalize,
   positionLocal,
   select,
   sin,
   uniform,
-  vec2,
   vec3,
-  vec4,
 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import SceneView from '@/components/SceneView/index.js'
@@ -34,467 +25,491 @@ import SceneView from '@/components/SceneView/index.js'
 const FIELD_SIZE = 26
 const HALF = FIELD_SIZE / 2
 
-const COUNT = 1000
-const NEST_R = 1.6
+const GRID = 128 // 信息素网格，每格约 20cm
+const CELL = FIELD_SIZE / GRID
+const CELLS = GRID * GRID
+
+const ANT_N = 130
+const NEST_R = 1.4
 const BASE_SPEED = 3.0
+const ANT_SCALE = 0.72
 
-// 路径：每只侦察蚁有自己的一段，互不干扰
-const SEG_LEN = 90
-const MAX_SCOUT = 10
-const PATH_LEN = SEG_LEN * MAX_SCOUT
-const STEP = 0.34 // 走这么远记一个路点
-const LANE = 0.34 // 去程/回程的车道偏移
+// 食物 20 口，每口至少隔这么久——不然一群蚂蚁一口闷，节奏全乱
+const FOOD_BITES = 20
+const BITE = 1 / FOOD_BITES
+const BITE_INTERVAL = 0.55
+const FOOD_HIT_R = 1.2
 
-const SCOUT_N = 6
-const CARRIER_N = 14
-
-// 障碍物：侦察蚁得绕着走，绕出来的路才不是一条直线
-const MARGIN = 1.0
+// 两块石头，蚂蚁得绕着走
 const OBSTACLES = [
   { x: -5.6, z: -3.8, hw: 2.0, hd: 1.0, ang: 0.36 },
   { x: 6.2, z: 3.6, hw: 1.3, hd: 1.8, ang: -0.52 },
 ].map((o) => ({ ...o, cs: Math.cos(o.ang), sn: Math.sin(o.ang) }))
 
-/** 点是否落在障碍物（含膨胀边）里 */
-const inObstacle = (x, z) =>
-  OBSTACLES.some((ob) => {
+function inObstacle(x, z, pad = 0) {
+  return OBSTACLES.some((ob) => {
     const dx = x - ob.x
     const dz = z - ob.z
     const lx = dx * ob.cs + dz * ob.sn
     const lz = dz * ob.cs - dx * ob.sn
-    return Math.abs(lx) < ob.hw + 1.2 && Math.abs(lz) < ob.hd + 1.2
+    return Math.abs(lx) < ob.hw + pad && Math.abs(lz) < ob.hd + pad
   })
-
-// 全场只有一堆食物（再放就替换这一堆）
-const MAX_FOOD = 1
-const FOOD_HIT_R = 1.4
-const FOOD_BITE = 0.05 // 一口的量：一堆食物正好 20 口
-
-/** state = (x, z, 朝向角, 模式) */
-const MODE_SCOUT = 0
-const MODE_BACK = 1
-const MODE_CARRY = 2
-const MODE_REST = 3
+}
 
 /**
- * 装配蚂蚁建路场景
+ * 装配蚂蚁觅食场景
  * @param {{ container: HTMLElement, options: object, params: object, onFps: Function }} ctx
  */
 export async function createChemoWebGPU({ container, options, params, onFps }) {
   const sceneView = new SceneView(container, { ...options, renderer: { type: 'webgpu' } })
-  sceneView.camera.position.set(0, 11, 13)
+  sceneView.camera.position.set(0, 15, 15)
   sceneView.start()
 
   await sceneView.ready
-  const renderer = sceneView.renderer
   sceneView.controls?.update()
 
-  const stateA = instancedArray(COUNT, 'vec4')
-  const stateB = instancedArray(COUNT, 'vec4')
-  // extra = (进度, 最后写入的 x, 最后写入的 z, 目标食物槽)
-  const extraA = instancedArray(COUNT, 'vec4')
-  const extraB = instancedArray(COUNT, 'vec4')
-  // 路径点
-  const pathBuf = instancedArray(PATH_LEN, 'vec2')
-  // meta = (路线起点段号, 路点数, 是否已建路, 目标食物槽)
-  const meta = instancedArray(1, 'vec4')
-  // food = (x, z, 剩余存量, 上次取食时间)
-  const food = instancedArray(MAX_FOOD, 'vec4')
-
-  const uDelta = uniform(0.016)
-  const uTime = uniform(0)
-  const uSpeed = uniform(BASE_SPEED * params.speed)
-  const uPace = uniform(BASE_SPEED * 0.6 * params.speed)
-  const uWander = uniform(params.wander)
-  const uSmell = uniform(params.gain)
-
-  /* ---------------- 初始化 ---------------- */
-  const computeInit = Fn(() => {
-    const i = instanceIndex
-    const fi = float(i)
-    const isScout = fi.lessThan(SCOUT_N)
-    const isCarrier = fi.greaterThan(SCOUT_N - 0.5).and(fi.lessThan(SCOUT_N + CARRIER_N - 0.5))
-    // 全部从巢里出发：侦察蚁出巢后才开始记路，回来才认得家
-    const a = hash01(fi.add(19)).mul(Math.PI * 2)
-    const r = float(0.2).add(hash01(fi.add(83)).mul(1.1))
-    const mode = select(isScout, float(MODE_SCOUT), select(isCarrier, float(MODE_CARRY), float(MODE_REST)))
-    stateA.element(i).assign(vec4(r.mul(cos(a)), r.mul(sin(a)), hash01(fi.add(37)).mul(Math.PI * 2), mode))
-    extraA.element(i).assign(vec4(0, r.mul(cos(a)), r.mul(sin(a)), 0))
-  })().compute(COUNT)
-
-  const computeMetaInit = Fn(() => {
-    meta.element(instanceIndex).assign(vec4(0, 0, 0, 0))
-  })().compute(1)
-
-  const computePathInit = Fn(() => {
-    pathBuf.element(instanceIndex).assign(vec2(0, 0))
-  })().compute(PATH_LEN)
-
-  /* ---------------- 主模拟 ---------------- */
-  // 取路线上的点：prog 是沿路线的弧长，按路点间距线性插值
-  const pathAt = (startF, prog) => {
-    const t = clamp(prog.mul(1 / STEP), float(0), float(SEG_LEN - 1.001))
-    const i0 = int(t.floor())
-    const fr = t.sub(i0.toFloat())
-    const i1 = clamp(i0.add(1), int(0), int(SEG_LEN - 1))
-    const base = int(startF)
-    const p0 = pathBuf.element(base.add(i0)).toVar()
-    const p1 = pathBuf.element(base.add(i1)).toVar()
-    return { pos: mix(p0, p1, fr), tan: normalize(p1.sub(p0).add(vec2(0.0001, 0.0001))) }
-  }
-
-  // 撞进障碍物的膨胀边就沿最近的边推出去，蚂蚁会贴着墙面滑着绕
-  const resolveObstacle = (px, pz) => {
-    let dx = float(0)
-    let dz = float(0)
-    for (const ob of OBSTACLES) {
-      const rx = px.sub(ob.x)
-      const rz = pz.sub(ob.z)
-      const lx = rx.mul(ob.cs).add(rz.mul(ob.sn))
-      const lz = rz.mul(ob.cs).sub(rx.mul(ob.sn))
-      const bx = float(ob.hw + MARGIN).sub(lx.abs())
-      const bz = float(ob.hd + MARGIN).sub(lz.abs())
-      const inZone = bx.greaterThan(0).and(bz.greaterThan(0))
-      const useX = bx.lessThan(bz)
-      const sx = select(lx.greaterThan(0), float(1), float(-1))
-      const sz = select(lz.greaterThan(0), float(1), float(-1))
-      const fx = select(inZone.and(useX), bx.mul(sx), float(0))
-      const fz = select(inZone.and(useX.not()), bz.mul(sz), float(0))
-      dx = dx.add(fx.mul(ob.cs).sub(fz.mul(ob.sn)))
-      dz = dz.add(fx.mul(ob.sn).add(fz.mul(ob.cs)))
+  /* ---------------- 场 ---------------- */
+  // 只留一股味：扛着食物往回走的蚂蚁撒的「食物味」。返程不用闻味，它认得家
+  const fieldR = new Float32Array(CELLS)
+  const nextR = new Float32Array(CELLS)
+  const solid = new Uint8Array(CELLS)
+  for (let gy = 0; gy < GRID; gy++) {
+    for (let gx = 0; gx < GRID; gx++) {
+      const wx = (gx + 0.5) * CELL - HALF
+      const wz = (gy + 0.5) * CELL - HALF
+      if (inObstacle(wx, wz)) solid[gy * GRID + gx] = 1
     }
-    return vec2(dx, dz)
   }
 
-  const buildSim = (stRead, stWrite, exRead, exWrite) =>
-    Fn(() => {
-      const i = instanceIndex
-      const fi = float(i)
-      const st = stRead.element(i).toVar()
-      const ex = exRead.element(i).toVar()
-      const pos = vec2(st.x, st.y).toVar()
-      const mode = st.w.toVar()
-      const m = meta.element(0).toVar()
-      const routeOn = m.z.greaterThan(0.5)
-
-      // 侦察蚁的私有路段：第 i 只占第 i 段
-      const segStart = fi.mul(SEG_LEN)
-      // 这一帧要写回的状态
-      const nx = pos.x.toVar()
-      const ny = pos.y.toVar()
-      const heading = st.z.toVar()
-      const nMode = mode.toVar()
-      const nA = ex.x.toVar()
-      const nB = ex.y.toVar()
-      const nC = ex.z.toVar()
-      const nW = ex.w.toVar() // 找到食物那一刻的路线总长，交给群体时要用原始值
-
-      // 全场唯一那堆食物
-      const pile = food.element(0).toVar()
-      const dpile = vec2(pile.x, pile.y).sub(pos)
-      const pileDist = dpile.length()
-      const pileOn = pile.z.greaterThan(0.001)
-
-      /* ---- 侦查：自由探索，闻到味就扑上去，边走边记自己的路 ---- */
-      If(mode.lessThan(0.5), () => {
-        // 平滑游走：朝向慢慢摆，离巢远了会有向内的推力
-        const wob = sin(uTime.mul(2.1).add(fi.mul(3.7))).mul(0.9).add(sin(uTime.mul(0.73).add(fi.mul(1.9))).mul(0.6))
-        const head = st.z.add(wob.mul(uWander).mul(uDelta).mul(0.9))
-        const base = vec2(cos(head), sin(head))
-        const innerW = clamp(pos.length().sub(float(8.5)).mul(0.55), 0, 3.2)
-        const inner = normalize(pos.negate().add(vec2(0.0001, 0.0001))).mul(innerW)
-        const near = clamp(uSmell.sub(pileDist).div(uSmell.max(0.5)), 0, 1)
-        const smell = select(
-          pileOn.and(pileDist.greaterThan(0.05)),
-          normalize(dpile.add(vec2(0.0001, 0.0001))).mul(near.mul(2.6)),
-          vec2(0, 0)
-        )
-        const d = normalize(base.add(inner).add(smell))
-        const step = d.mul(uSpeed.mul(uDelta))
-        const raw = vec2(pos.x, pos.y).add(step)
-        const push = resolveObstacle(raw.x, raw.y)
-        nx.assign(clamp(raw.x.add(push.x), float(-HALF + 0.4), float(HALF - 0.4)))
-        ny.assign(clamp(raw.y.add(push.y), float(-HALF + 0.4), float(HALF - 0.4)))
-        heading.assign(atan(d.y, d.x))
-        // 每走够一个路点间距就记一笔，这是回来时要走的路
-        const jumped = vec2(nx.sub(ex.y), ny.sub(ex.z)).length()
-        If(jumped.greaterThan(STEP).and(nA.lessThan(SEG_LEN - 1)), () => {
-          pathBuf.element(int(segStart.add(nA))).assign(vec2(nx, ny))
-          nA.assign(nA.add(1))
-          nB.assign(nx)
-          nC.assign(ny)
-        })
-        // 咬到食物：掉头沿来路回家报信
-        If(pileOn.and(pileDist.lessThan(FOOD_HIT_R)), () => {
-          nMode.assign(float(MODE_BACK))
-          const arc = nA.max(1).sub(1).mul(STEP)
-          nA.assign(arc)
-          nW.assign(arc)
-        })
-        // 探满一整段还没收获：先回家歇着，别把记录撑爆
-        If(nA.greaterThan(SEG_LEN - 2).and(nMode.lessThan(0.5)), () => {
-          nMode.assign(float(MODE_REST))
-          nA.assign(0)
-        })
-      })
-
-      /* ---- 返程：严格沿自己记下来的路往回走 ---- */
-      If(mode.greaterThan(0.5).and(mode.lessThan(1.5)), () => {
-        const at = pathAt(segStart, nA)
-        nx.assign(at.pos.x)
-        ny.assign(at.pos.y)
-        heading.assign(atan(at.tan.y.negate(), at.tan.x.negate()))
-        nA.assign(nA.sub(uSpeed.mul(uDelta)).max(0))
-        // 路点走完还没到家：直接朝巢走完最后一段
-        If(nA.lessThan(0.02), () => {
-          const back = normalize(pos.negate().add(vec2(0.0001, 0.0001)))
-          const mv = pos.add(back.mul(uSpeed.mul(uDelta)))
-          nx.assign(mv.x)
-          ny.assign(mv.y)
-          heading.assign(atan(back.y, back.x))
-        })
-        // 到家了：把这条路线交给群体（路点数 = 弧长 / 步长），自己回巢待命
-        const home0 = nx.mul(nx).add(ny.mul(ny)).lessThan(NEST_R * NEST_R)
-        If(home0, () => {
-          nMode.assign(float(MODE_REST))
-          // 找到的路明显更近就顶掉旧路线，这就是"踩出近道"
-          const better = nW.lessThan(m.y.mul(STEP).mul(0.8))
-          // 弧长不可能比巢到食物的直线更短，太短的说明不是从巢走出来的
-          const straight = vec2(pile.x, pile.y).length()
-          If(
-            nW.greaterThan(2.0).and(nW.greaterThan(straight.mul(0.9))).and(routeOn.not().or(better)),
-            () => {
-              meta.element(0).assign(vec4(segStart, nW.div(STEP), 1.0, 0))
-            }
-          )
-          nA.assign(0)
-        })
-      })
-
-      /* ---- 搬运：按相位差排在路线上，去/回各一条车道 ---- */
-      If(mode.greaterThan(1.5).and(mode.lessThan(2.5)), () => {
-        const len = m.y.sub(1).mul(STEP).max(0.4)
-        // s 在 0..1 之间循环：前半出去、后半回来
-        const raw = uTime.mul(uPace).div(len).add(fi.sub(SCOUT_N).div(CARRIER_N))
-        const s = raw.sub(raw.floor())
-        const outbound = s.lessThan(0.5)
-        const prog = select(outbound, s.mul(2).mul(len), float(1).sub(s).mul(2).mul(len))
-        const lane = select(outbound, float(LANE), float(-LANE))
-        const p = pathAt(m.x, prog)
-        const target = p.pos.add(vec2(p.tan.y.negate(), p.tan.x).mul(lane))
-        nx.assign(select(routeOn, target.x, pos.x))
-        ny.assign(select(routeOn, target.y, pos.y))
-        heading.assign(
-          atan(select(outbound, p.tan.y, p.tan.y.negate()), select(outbound, p.tan.x, p.tan.x.negate()))
-        )
-        // 跨过食物那一端就取一口
-        If(ex.x.lessThan(0.5).and(s.greaterThan(0.5)).and(routeOn).and(pileOn), () => {
-          food.element(0).assign(vec4(pile.x, pile.y, pile.z.sub(FOOD_BITE).max(0), uTime))
-        })
-        nA.assign(s)
-      })
-
-      /* ---- 待命：在巢里蠕动；没路线时前几只被派出去找 ---- */
-      If(mode.greaterThan(2.5), () => {
-        const spin = select(hash01(fi.add(101)).greaterThan(0.5), float(1), float(-1))
-        const tangent = normalize(vec2(pos.y.negate().mul(spin), pos.x.mul(spin)).add(vec2(0.0001, 0.0001)))
-        const radial = normalize(pos.add(vec2(0.0001, 0.0001)))
-        const ringErr = pos.length().sub(float(0.9))
-        const noise = vec2(hash01(fi.add(23)), hash01(fi.add(29))).sub(0.5).mul(uWander)
-        const nestDir = normalize(tangent.mul(0.7).add(radial.mul(ringErr.mul(-1.1))).add(noise.mul(0.4)))
-        const mv = pos.add(nestDir.mul(uSpeed.mul(0.3).mul(uDelta)))
-        nx.assign(clamp(mv.x, float(-HALF + 0.4), float(HALF - 0.4)))
-        ny.assign(clamp(mv.y, float(-HALF + 0.4), float(HALF - 0.4)))
-        heading.assign(atan(nestDir.y, nestDir.x))
-        // 只有前 SCOUT_N 只做侦察；路线失效时它们重新出发
-        const roll = hash01(fi.add(uTime.mul(60).floor()))
-        // 路线已建好也留 2 只继续探，想找更近的绕法
-        const explore = routeOn.and(pileOn).and(fi.lessThan(1.5))
-        const rate = select(explore, float(0.02), select(routeOn.not(), float(0.08), float(0)))
-        // 必须在巢里才出发，否则记下来的路不从巢开始
-        const atNest = pos.length().lessThan(NEST_R * 1.5)
-        const go = fi.lessThan(SCOUT_N).and(roll.lessThan(rate)).and(atNest)
-        If(go, () => {
-          nMode.assign(float(MODE_SCOUT))
-          nA.assign(0)
-          nB.assign(nx)
-          nC.assign(ny)
-        })
-        // 搬运蚁没路线就继续待在巢里等
-        If(fi.greaterThan(SCOUT_N - 0.5).and(fi.lessThan(SCOUT_N + CARRIER_N - 0.5)).and(routeOn.not()), () => {
-          nMode.assign(float(MODE_CARRY))
-        })
-      })
-
-      // 食物搬空：路线作废，全员回巢重新派人
-      If(routeOn.and(pile.z.lessThan(0.001)).and(fi.lessThan(0.5)), () => {
-        meta.element(0).assign(vec4(0, 0, 0, 0))
-      })
-
-      stWrite.element(i).assign(vec4(nx, ny, heading, nMode))
-      exWrite.element(i).assign(vec4(nA, nB, nC, nW))
-    })().compute(COUNT)
-  const nodes = {
-    AB: { sim: buildSim(stateA, stateB, extraA, extraB) },
-    BA: { sim: buildSim(stateB, stateA, extraB, extraA) },
-  }
-
-  await renderer.computeAsync(computeInit)
-  await renderer.computeAsync(computeMetaInit)
-  await renderer.computeAsync(computePathInit)
+  const texData = new Uint8Array(CELLS * 4)
+  const fieldTex = new THREE.DataTexture(texData, GRID, GRID, THREE.RGBAFormat)
+  fieldTex.minFilter = THREE.LinearFilter
+  fieldTex.magFilter = THREE.LinearFilter
+  fieldTex.needsUpdate = true
 
   /* ---------------- 地面 ---------------- */
   const planeGeo = new THREE.PlaneGeometry(FIELD_SIZE, FIELD_SIZE)
   planeGeo.rotateX(-Math.PI / 2)
-  const groundMat = new THREE.MeshBasicNodeMaterial()
-  groundMat.colorNode = mix(vec3(0.012, 0.028, 0.05), vec3(0.03, 0.07, 0.11), 0.5)
+  const groundMat = new THREE.MeshBasicMaterial({ map: fieldTex })
   const ground = new THREE.Mesh(planeGeo, groundMat)
   ground.position.y = -0.02
   sceneView.scene.add(ground)
 
-  /* ---------------- 蚂蚁 ---------------- */
-  const antGeo = buildAntGeometry()
-  const ANT_SCALE = 0.5
+  /* ---------------- 蚁群 ---------------- */
+  // 每只：x, z, 朝向, 是否返程；另一组：带货, 出巢时长
+  const ants = new Float32Array(ANT_N * 4)
+  const antAux = new Float32Array(ANT_N * 2)
+  const antSeed = new Float32Array(ANT_N)
+  for (let i = 0; i < ANT_N; i++) {
+    const a = Math.random() * Math.PI * 2
+    const r = Math.sqrt(Math.random()) * NEST_R * 0.9
+    ants[i * 4] = Math.cos(a) * r
+    ants[i * 4 + 1] = Math.sin(a) * r
+    ants[i * 4 + 2] = a
+    antSeed[i] = Math.random() * 100
+  }
 
-  const makeAnts = (stateBuf) => {
-    const material = new THREE.MeshStandardNodeMaterial({
-      flatShading: true,
-      roughness: 0.45,
-      metalness: 0.12,
-    })
-    const st = stateBuf.toAttribute()
+  const antGeo = buildAntGeometry()
+  const antStateAttr = new THREE.InstancedBufferAttribute(ants, 4)
+  const antCarryAttr = new THREE.InstancedBufferAttribute(antAux, 2)
+  antGeo.setAttribute('aAnt', antStateAttr)
+  antGeo.setAttribute('aAux', antCarryAttr)
+
+  const uTime = uniform(0)
+  const antMat = new THREE.MeshStandardNodeMaterial({ flatShading: true, roughness: 0.88, metalness: 0 })
+  {
+    const st = attribute('aAnt', 'vec4')
     const pivot = attribute('aLegPivot', 'vec3')
     const phase = attribute('aLegPhase', 'float')
     const amp = attribute('aLegAmp', 'float')
-
-    const swing = sin(uTime.mul(14).add(phase)).mul(amp)
+    const swing = sin(uTime.mul(16).add(phase).add(instanceIndex.toFloat().mul(1.7))).mul(amp)
     const co = cos(swing)
     const si = sin(swing)
     const o = positionLocal.sub(pivot)
-    // 待命蚁在巢里不露面；还在外面往家赶的要看得见
-    const inside = st.x.mul(st.x).add(st.y.mul(st.y)).lessThan(NEST_R * NEST_R)
-    const vis = select(st.w.greaterThan(2.5).and(inside), float(0), float(1))
     const swung = vec3(o.x.mul(co).sub(o.z.mul(si)), o.y, o.x.mul(si).add(o.z.mul(co))).add(pivot)
-    const lp = swung.mul(ANT_SCALE).mul(vis)
-
+    const lp = swung.mul(ANT_SCALE)
     const c = cos(st.z)
     const s = sin(st.z)
-    material.positionNode = vec3(
+    antMat.positionNode = vec3(
       st.x.add(c.mul(lp.x).sub(s.mul(lp.z))),
-      lp.y.add(sin(uTime.mul(28).add(phase)).mul(amp).mul(0.35).mul(vis)),
+      lp.y,
       st.y.add(s.mul(lp.x).add(c.mul(lp.z)))
     )
-    const isBackC = st.w.greaterThan(0.5).and(st.w.lessThan(1.5))
-    const isCarrierC = st.w.greaterThan(1.5).and(st.w.lessThan(2.5))
-    const isScoutC = st.w.lessThan(0.5)
-    // 侦察蚁亮白、返程橙、搬运蓝、待命暗灰
-    const base = mix(vec3(0.24, 0.27, 0.33), vec3(0.46, 0.78, 0.92), isCarrierC)
-    const body = select(isScoutC, vec3(0.95, 0.98, 1.0), base)
-    material.colorNode = select(isBackC, vec3(1.0, 0.62, 0.22), body)
-
-    const mesh = new THREE.InstancedMesh(antGeo, material, COUNT)
-    mesh.frustumCulled = false
-    sceneView.scene.add(mesh)
-    return mesh
+    // 出去的白，扛着货回来的橙
+    antMat.colorNode = select(st.w.greaterThan(0.5), vec3(1.0, 0.52, 0.16), vec3(0.3, 0.26, 0.22))
   }
+  const antMesh = new THREE.InstancedMesh(antGeo, antMat, ANT_N)
+  antMesh.frustumCulled = false
+  sceneView.scene.add(antMesh)
+
+  // 嘴上的那一口（跟蚂蚁共用同一份实例数据）
+  const carriedGeo = new THREE.BoxGeometry(0.15, 0.12, 0.15)
+  carriedGeo.setAttribute('aAnt', antStateAttr)
+  carriedGeo.setAttribute('aAux', antCarryAttr)
+  const carriedMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.6, metalness: 0.05 })
+  {
+    const st = attribute('aAnt', 'vec4')
+    const ax = attribute('aAux', 'vec2')
+    const c = cos(st.z)
+    const s = sin(st.z)
+    const k = select(ax.x.greaterThan(0.5), float(1), float(0))
+    carriedMat.positionNode = vec3(
+      st.x.add(c.mul(k.mul(0.46))).add(positionLocal.x.mul(k)),
+      k.mul(0.34).add(positionLocal.y.mul(k)),
+      st.y.add(s.mul(k.mul(0.46))).add(positionLocal.z.mul(k))
+    )
+    carriedMat.colorNode = vec3(1.0, 0.84, 0.42)
+  }
+  const carriedMesh = new THREE.InstancedMesh(carriedGeo, carriedMat, ANT_N)
+  carriedMesh.frustumCulled = false
+  sceneView.scene.add(carriedMesh)
 
   /* ---------------- 食物 ---------------- */
   const foodGeo = buildFoodGeometry()
-  const foodMesh = (() => {
-    const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.65, metalness: 0.05 })
-    const f = food.toAttribute()
-    const grow = clamp(f.z, 0, 1).sqrt()
-    material.positionNode = vec3(
-      f.x.add(positionLocal.x.mul(grow)),
-      positionLocal.y.mul(grow).mul(0.7).add(0.01),
-      f.y.add(positionLocal.z.mul(grow)).mul(1).add(0)
-    )
-    material.colorNode = mix(vec3(0.95, 0.55, 0.12), vec3(1.0, 0.86, 0.42), clamp(f.z, 0, 1))
-    const mesh = new THREE.InstancedMesh(foodGeo, material, MAX_FOOD)
-    mesh.frustumCulled = false
-    sceneView.scene.add(mesh)
-    return mesh
-  })()
+  const foodMat = new THREE.MeshStandardMaterial({ color: 0xf0a63c, roughness: 0.65, metalness: 0.05 })
+  const foodMesh = new THREE.Mesh(foodGeo, foodMat)
+  foodMesh.visible = false
+  sceneView.scene.add(foodMesh)
 
-  /* ---------------- 嘴上的那一口 ---------------- */
-  const carriedGeo = new THREE.BoxGeometry(0.13, 0.1, 0.13)
-  const carriedMeshes = [stateA, stateB].map((buf) => {
-    const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.6, metalness: 0.05 })
-    const st = buf.toAttribute()
-    const c = cos(st.z)
-    const s = sin(st.z)
-    const k = select(st.w.greaterThan(1.5).and(st.w.lessThan(2.5)), float(1), float(0))
-    material.positionNode = vec3(
-      st.x.add(c.mul(k.mul(0.42))),
-      k.mul(0.36).add(positionLocal.y.mul(k)),
-      st.y.add(s.mul(k.mul(0.42)))
-    ).add(vec3(positionLocal.x.mul(k), 0, positionLocal.z.mul(k)))
-    material.colorNode = vec3(1.0, 0.82, 0.4)
-    const mesh = new THREE.InstancedMesh(carriedGeo, material, COUNT)
-    mesh.frustumCulled = false
-    sceneView.scene.add(mesh)
-    return mesh
-  })
+  const pile = { x: 0, z: 0, left: 0, lastBite: -99 }
+  // 同时抢食物的只数上限，不然全队一波涌上来，节奏全崩
+  const MAX_LOADERS = 8
+  let loaders = 0
 
   /* ---------------- 巢 ---------------- */
-  const nestRingGeo = new THREE.TorusGeometry(1.5, 0.06, 6, 44)
+  const nestRingGeo = new THREE.TorusGeometry(1.4, 0.055, 6, 44)
   nestRingGeo.rotateX(-Math.PI / 2)
-  const nestRing = new THREE.Mesh(
-    nestRingGeo,
-    new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(0.35, 0.95, 1.0) })
-  )
+  const nestRingMat = new THREE.MeshBasicMaterial({ color: 0x59f2ff })
+  const nestRing = new THREE.Mesh(nestRingGeo, nestRingMat)
   nestRing.position.y = 0.02
   sceneView.scene.add(nestRing)
 
-  const nestMoundGeo = new THREE.SphereGeometry(1.05, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2)
-  nestMoundGeo.scale(1, 0.4, 1)
-  const nestMoundMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0.02 })
-  nestMoundMat.colorNode = vec3(0.3, 0.22, 0.15)
-  const nestMound = new THREE.Mesh(nestMoundGeo, nestMoundMat)
-  nestMound.position.y = 0.01
-  sceneView.scene.add(nestMound)
+  const moundGeo = new THREE.SphereGeometry(1.0, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2)
+  moundGeo.scale(1, 0.4, 1)
+  const moundMat = new THREE.MeshStandardMaterial({ color: 0x4d3826, roughness: 0.95 })
+  const mound = new THREE.Mesh(moundGeo, moundMat)
+  mound.position.y = 0.01
+  sceneView.scene.add(mound)
 
-  // 丘顶的洞口
-  const holeGeo = new THREE.CircleGeometry(0.24, 16)
+  const holeGeo = new THREE.CircleGeometry(0.22, 16)
   holeGeo.rotateX(-Math.PI / 2)
-  const holeMat = new THREE.MeshBasicNodeMaterial()
-  holeMat.colorNode = vec3(0.02, 0.02, 0.03)
-  const nestHole = new THREE.Mesh(holeGeo, holeMat)
-  nestHole.position.y = 0.4
-  sceneView.scene.add(nestHole)
+  const holeMat = new THREE.MeshBasicMaterial({ color: 0x05050a })
+  const hole = new THREE.Mesh(holeGeo, holeMat)
+  hole.position.y = 0.39
+  sceneView.scene.add(hole)
 
-  /* ---------------- 障碍物 ---------------- */
-  const obstacleMeshes = OBSTACLES.map((ob) => {
+  /* ---------------- 石头 ---------------- */
+  const rocks = OBSTACLES.map((ob) => {
     const group = new THREE.Group()
     const geo = new THREE.BoxGeometry(ob.hw * 2, 0.7, ob.hd * 2)
-    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.9, metalness: 0.05, flatShading: true })
-    mat.colorNode = vec3(0.055, 0.07, 0.095)
+    const mat = new THREE.MeshStandardMaterial({ color: 0x1b2430, roughness: 0.9, metalness: 0.05, flatShading: true })
     const mesh = new THREE.Mesh(geo, mat)
     mesh.position.y = 0.35
-    group.add(mesh)
-    // 青色描边，跟场景的 accent 统一
     const edgeGeo = new THREE.EdgesGeometry(geo)
     const edgeMat = new THREE.LineBasicMaterial({ color: 0x4cb7e0, transparent: true, opacity: 0.55 })
     const edge = new THREE.LineSegments(edgeGeo, edgeMat)
     edge.position.y = 0.35
-    group.add(edge)
+    group.add(mesh, edge)
     group.position.set(ob.x, 0, ob.z)
     group.rotation.y = -ob.ang
     sceneView.scene.add(group)
     return { group, geo, mat, edgeGeo, edgeMat }
   })
 
-  /* ---------------- 放食物 ---------------- */
-  // GPU 写入才可靠：CPU 改 storage buffer 不会上传，这里用一次性 compute 写
-  const foodPos = uniform(new THREE.Vector2(0, 0))
-  const computePutFood = Fn(() => {
-    food.element(0).assign(vec4(foodPos.x, foodPos.y, 1.0, -99))
-  })().compute(1)
+  /* ---------------- 模拟 ---------------- */
+  const evapRate = () => 0.18 / (params.pheromone * 0.8 + 0.2)
+  const depositAmt = () => 0.02 + params.pheromone * 0.05
 
+  function stepField(dt) {
+    const keep = Math.exp(-evapRate() * dt)
+    const diffuse = 0.045
+    for (let gy = 0; gy < GRID; gy++) {
+      const row = gy * GRID
+      for (let gx = 0; gx < GRID; gx++) {
+        const i = row + gx
+        if (solid[i]) {
+          nextR[i] = 0
+          continue
+        }
+        const l = gx > 0 ? i - 1 : i
+        const r = gx < GRID - 1 ? i + 1 : i
+        const d = gy > 0 ? i - GRID : i
+        const u = gy < GRID - 1 ? i + GRID : i
+        const vr = fieldR[i]
+        const ar = (fieldR[l] + fieldR[r] + fieldR[d] + fieldR[u]) * 0.25
+        nextR[i] = (vr + (ar - vr) * diffuse) * keep
+      }
+    }
+    fieldR.set(nextR)
+  }
+
+  const sampleAt = (arr, x, z) => {
+    const gx = (x + HALF) / CELL - 0.5
+    const gy = (z + HALF) / CELL - 0.5
+    const x0 = Math.floor(gx)
+    const y0 = Math.floor(gy)
+    const tx = gx - x0
+    const ty = gy - y0
+    const at = (ix, iy) => {
+      const cx = ix < 0 ? 0 : ix >= GRID ? GRID - 1 : ix
+      const cy = iy < 0 ? 0 : iy >= GRID ? GRID - 1 : iy
+      return arr[cy * GRID + cx]
+    }
+    const c00 = at(x0, y0)
+    const c10 = at(x0 + 1, y0)
+    const c01 = at(x0, y0 + 1)
+    const c11 = at(x0 + 1, y0 + 1)
+    return (c00 * (1 - tx) + c10 * tx) * (1 - ty) + (c01 * (1 - tx) + c11 * tx) * ty
+  }
+
+  function resolveObstacle(x, z) {
+    let ox = 0
+    let oz = 0
+    for (const ob of OBSTACLES) {
+      const rx = x - ob.x
+      const rz = z - ob.z
+      const lx = rx * ob.cs + rz * ob.sn
+      const lz = rz * ob.cs - rx * ob.sn
+      const bx = ob.hw + 0.4 - Math.abs(lx)
+      const bz = ob.hd + 0.4 - Math.abs(lz)
+      if (bx > 0 && bz > 0) {
+        const useX = bx < bz
+        const fx = useX ? bx * Math.sign(lx || 1) : 0
+        const fz = useX ? 0 : bz * Math.sign(lz || 1)
+        ox += fx * ob.cs - fz * ob.sn
+        oz += fx * ob.sn + fz * ob.cs
+      }
+    }
+    return [ox, oz]
+  }
+
+  // 空间哈希：用于邻蚁分离，避免一窝叠成一坨
+  const NB = 20
+  const NBW = FIELD_SIZE / NB
+  const cellHead = new Int32Array(NB * NB)
+  const cellNext = new Int32Array(ANT_N)
+  const bucketOf = (x, z) => {
+    const cx = Math.min(NB - 1, Math.max(0, Math.floor((x + HALF) / NBW)))
+    const cz = Math.min(NB - 1, Math.max(0, Math.floor((z + HALF) / NBW)))
+    return cz * NB + cx
+  }
+
+  function stepAnts(dt) {
+    const speed = BASE_SPEED * params.speed
+    const deposit = depositAmt()
+    const smell = params.gain
+    const follow = 40 * params.pheromone
+    const wander = params.wander * 0.9
+    const hasFood = pile.left > 0.001
+    const now = uTime.value
+
+    cellHead.fill(-1)
+    for (let i = 0; i < ANT_N; i++) {
+      const k = bucketOf(ants[i * 4], ants[i * 4 + 1])
+      cellNext[i] = cellHead[k]
+      cellHead[k] = i
+    }
+
+    for (let i = 0; i < ANT_N; i++) {
+      const b = i * 4
+      let x = ants[b]
+      let z = ants[b + 1]
+      let head = ants[b + 2]
+      const back = ants[b + 3] > 0.5
+      let carry = antAux[i * 2]
+      let age = antAux[i * 2 + 1]
+      const seed = antSeed[i]
+
+      // 出去找吃的就追这股食物味，回来时认家
+      const own = fieldR
+      const gx = sampleAt(own, x + CELL, z) - sampleAt(own, x - CELL, z)
+      const gz = sampleAt(own, x, z + CELL) - sampleAt(own, x, z - CELL)
+
+      // 头慢慢摆，看着才不像抽搐
+      const wob =
+        Math.sin(now * 1.7 + seed * 4.3) * 0.7 +
+        Math.sin(now * 0.61 + seed * 2.1) * 0.5 +
+        Math.sin(now * 3.9 + seed * 7.7) * 0.55
+      head += wob * wander * dt
+
+      let dx = Math.cos(head) + gx * follow
+      let dz = Math.sin(head) + gz * follow
+
+      // 快到边界就往回拐，别贴着墙蹭
+      const edge = HALF - 1.5
+      if (x > edge) dx -= (x - edge) * 2.2
+      if (x < -edge) dx += (-edge - x) * 2.2
+      if (z > edge) dz -= (z - edge) * 2.2
+      if (z < -edge) dz += (-edge - z) * 2.2
+
+      // 谁都不想跟谁叠一块儿，排着走才像话
+      const sep = 0.46
+      const cb = bucketOf(x, z)
+      const c0x = cb % NB
+      const c0z = (cb - c0x) / NB
+      for (let oz2 = -1; oz2 <= 1; oz2++) {
+        const cz2 = c0z + oz2
+        if (cz2 < 0 || cz2 >= NB) continue
+        for (let ox2 = -1; ox2 <= 1; ox2++) {
+          const cx2 = c0x + ox2
+          if (cx2 < 0 || cx2 >= NB) continue
+          for (let j = cellHead[cz2 * NB + cx2]; j !== -1; j = cellNext[j]) {
+            if (j === i) continue
+            const px = x - ants[j * 4]
+            const pz = z - ants[j * 4 + 1]
+            const d2 = px * px + pz * pz
+            if (d2 < sep * sep && d2 > 1e-6) {
+              const d = Math.sqrt(d2)
+              const push = (1 - d / sep) * 1.6
+              dx += (px / d) * push
+              dz += (pz / d) * push
+            }
+          }
+        }
+      }
+
+      // 闻到吃的就朝那边拐（嗅觉有半径，远了闻不到）
+      if (!back && hasFood) {
+        const fx = pile.x - x
+        const fz = pile.z - z
+        const dist = Math.hypot(fx, fz)
+        const near = Math.min(1, Math.max(0, (smell - dist) / Math.max(0.5, smell)))
+        if (near > 0 && dist > 0.05) {
+          dx += (fx / dist) * near * 1.8
+          dz += (fz / dist) * near * 1.8
+        }
+        if (dist < FOOD_HIT_R && loaders < MAX_LOADERS) {
+          ants[b + 3] = 1
+          carry = 1
+          age = 0
+          loaders++
+        }
+      }
+
+      // 返程认家：巢的位置是知道的，别跟气味较劲——否则会被自己人撒的那团味困住
+      if (back) {
+        const r = Math.hypot(x, z) || 1
+        dx = -x / r
+        dz = -z / r
+      }
+
+      const len = Math.hypot(dx, dz) || 1
+      dx /= len
+      dz /= len
+      head = Math.atan2(dz, dx)
+
+      let nx = x + dx * speed * dt
+      let nz = z + dz * speed * dt
+      const [ox, oz] = resolveObstacle(nx, nz)
+      if (ox || oz) {
+        // 先退到墙外，再顺着墙蹭一小步，不然会顶着墙原地抖
+        nx += ox
+        nz += oz
+        const nl = Math.hypot(ox, oz) || 1
+        const tx = -oz / nl
+        const tz = ox / nl
+        const dir = dx * tx + dz * tz >= 0 ? 1 : -1
+        nx += tx * dir * speed * dt
+        nz += tz * dir * speed * dt
+        dx = tx * dir
+        dz = tz * dir
+      }
+      if (nx > HALF - 0.3) {
+        nx = HALF - 0.3
+        dx = -Math.abs(dx)
+      } else if (nx < -HALF + 0.3) {
+        nx = -HALF + 0.3
+        dx = Math.abs(dx)
+      }
+      if (nz > HALF - 0.3) {
+        nz = HALF - 0.3
+        dz = -Math.abs(dz)
+      } else if (nz < -HALF + 0.3) {
+        nz = -HALF + 0.3
+        dz = Math.abs(dz)
+      }
+      head = Math.atan2(dz, dx)
+
+      // 出去太久还没找到，就当它自己放弃回巢了
+      if (!back && age > 28) {
+        const a = Math.random() * Math.PI * 2
+        const rr = Math.sqrt(Math.random()) * NEST_R * 0.8
+        nx = Math.cos(a) * rr
+        nz = Math.sin(a) * rr
+        age = 0
+        head = a
+      }
+
+      // 边爬边撒：出程撒归巢味，回程撒食物味
+      const cx = Math.min(GRID - 1, Math.max(0, Math.floor((nx + HALF) / CELL)))
+      const cz = Math.min(GRID - 1, Math.max(0, Math.floor((nz + HALF) / CELL)))
+      const ci = cz * GRID + cx
+      if (!solid[ci] && back) {
+        // 扛着货的才撒，但快到家就别撒了，不然巢边一团浓雾把出巢的又拽回来
+        if (nx * nx + nz * nz > 6.25) fieldR[ci] += deposit
+      }
+
+      // 到家：放下货（咬掉一口），转身再出去
+      if (back && nx * nx + nz * nz < NEST_R * NEST_R) {
+        if (carry > 0.5) {
+          if (pile.left > 0.001 && now - pile.lastBite > BITE_INTERVAL) {
+            pile.left = Math.max(0, pile.left - BITE)
+            pile.lastBite = now
+          }
+          loaders = Math.max(0, loaders - 1)
+        }
+        ants[b + 3] = 0
+        carry = 0
+        age = 0
+        head = Math.random() * Math.PI * 2
+      }
+
+      ants[b] = nx
+      ants[b + 1] = nz
+      ants[b + 2] = head
+      antAux[i * 2] = carry
+      antAux[i * 2 + 1] = age + dt
+    }
+
+    antStateAttr.needsUpdate = true
+    antCarryAttr.needsUpdate = true
+  }
+
+  function paintField() {
+    // 纹理的 v 轴跟世界 z 是反的，写的时候翻一行
+    for (let gy = 0; gy < GRID; gy++) {
+      const src = gy * GRID
+      const dst = (GRID - 1 - gy) * GRID * 4
+      for (let gx = 0; gx < GRID; gx++) {
+        const i = src + gx
+        const r = Math.min(1, fieldR[i] * 0.5)
+        const k = dst + gx * 4
+        // 深蓝底上一条暖橙的味路
+        texData[k] = Math.min(255, 4 + r * 250)
+        texData[k + 1] = Math.min(255, 8 + r * 92)
+        texData[k + 2] = Math.min(255, 16 + r * 34)
+        texData[k + 3] = 255
+      }
+    }
+    fieldTex.needsUpdate = true
+  }
+
+  function syncFood() {
+    const on = pile.left > 0.001
+    foodMesh.visible = on
+    if (!on) return
+    foodMesh.position.set(pile.x, 0, pile.z)
+    const s = 0.55 + 0.45 * Math.sqrt(pile.left)
+    foodMesh.scale.setScalar(s)
+  }
+
+  /* ---------------- 放食物 ---------------- */
   const placeFood = (x, z) => {
-    foodPos.value.set(x, z)
-    renderer.compute(computePutFood)
-    renderer.compute(computeMetaInit) // 新食物要重新侦察，旧路线作废
+    pile.x = x
+    pile.z = z
+    pile.left = 1
+    pile.lastBite = uTime.value - 9
+    syncFood()
     return 0
   }
 
@@ -521,8 +536,7 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
     if (!raycaster.ray.intersectPlane(groundPlane, hitPoint)) return (lastTry = 'no-hit')
     const x = THREE.MathUtils.clamp(hitPoint.x, -HALF + 0.6, HALF - 0.6)
     const z = THREE.MathUtils.clamp(hitPoint.z, -HALF + 0.6, HALF - 0.6)
-    // 石头里放不了食物
-    if (inObstacle(x, z)) return (lastTry = 'blocked')
+    if (inObstacle(x, z, 0.9)) return (lastTry = 'blocked')
     lastTry = `ok ${x.toFixed(2)},${z.toFixed(2)}`
     placeFood(x, z)
     params.foodPlaced?.(x, z)
@@ -530,104 +544,25 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
   container.addEventListener('pointerdown', onDown)
   container.addEventListener('pointerup', onUp)
 
-  const antsA = makeAnts(stateA)
-  const antsB = makeAnts(stateB)
-  antsB.visible = false
-
-  // 路线：GPU 里的路点同步到 CPU，用一条线画出来
-  const routePos = new Float32Array(PATH_LEN * 3)
-  const routeLineGeo = new THREE.BufferGeometry()
-  routeLineGeo.setAttribute('position', new THREE.BufferAttribute(routePos, 3))
-  routeLineGeo.setDrawRange(0, 0)
-  const routeLineMat = new THREE.LineBasicMaterial({ color: 0x5cf0ff, transparent: true })
-  const routeLine = new THREE.Line(routeLineGeo, routeLineMat)
-  routeLine.frustumCulled = false
-  sceneView.scene.add(routeLine)
-
-  let routeKey = ''
-  let routeBusy = false
-  let trailMix = 0.55 // 信息素浓度：取食补充、随时间挥发
-  let routeAge = 0 // 这条路线活了多久，刚建好的不许蒸发
-  let lastFoodLeft = 0
-  let evaporateCool = 0
-  const syncRoute = async () => {
-    const mv = new Float32Array(await renderer.getArrayBufferAsync(meta.value))
-    const fv = new Float32Array(await renderer.getArrayBufferAsync(food.value))
-    // 搬运蚁又取走一口：这条路上的味道更浓了
-    if (fv[2] < lastFoodLeft - 0.001) trailMix = Math.min(1, trailMix + 0.2)
-    lastFoodLeft = fv[2]
-    if (mv[2] < 0.5) {
-      if (routeKey) {
-        routeKey = ''
-        routeAge = 0
-        routeLineGeo.setDrawRange(0, 0)
-      }
-      return
-    }
-    const start = Math.round(mv[0])
-    const count = Math.min(Math.round(mv[1]), SEG_LEN)
-    const key = `${start}:${count}`
-    if (key !== routeKey) {
-      // 新建或者换了条更近的路：重新点亮
-      trailMix = Math.min(1, trailMix + 0.45)
-      routeAge = 0
-    }
-    // 味道挥发干净：路线作废，侦察蚁重新出发（这就是"蒸发"）
-    if (trailMix < 0.05 && routeAge > 8 && fv[2] > 0.001 && evaporateCool <= 0) {
-      renderer.compute(computeMetaInit)
-      trailMix = 0
-      routeAge = 0
-      evaporateCool = 3
-      routeKey = ''
-      routeLineGeo.setDrawRange(0, 0)
-      return
-    }
-    if (key === routeKey) return
-    const pv = new Float32Array(await renderer.getArrayBufferAsync(pathBuf.value))
-    for (let k = 0; k < count; k++) {
-      routePos[k * 3] = pv[(start + k) * 2]
-      routePos[k * 3 + 1] = 0.05
-      routePos[k * 3 + 2] = pv[(start + k) * 2 + 1]
-    }
-    routeLineGeo.setDrawRange(0, count)
-    routeLineGeo.attributes.position.needsUpdate = true
-    routeLineGeo.computeBoundingSphere()
-    routeKey = key
-  }
-
-  let flip = false
-  let busy = false
+  /* ---------------- 主循环 ---------------- */
   let disposed = false
   let fpsTimer = 0
   let fpsFrames = 0
+  let paintAcc = 0
 
-  sceneView.animateCallback = async (delta) => {
-    if (busy || disposed) return
-    busy = true
+  sceneView.animateCallback = (delta) => {
+    if (disposed) return
     const dt = Math.min(delta || 0.016, 0.05)
-
-    uDelta.value = dt
     uTime.value += dt
-    uSpeed.value = BASE_SPEED * params.speed
-    uPace.value = BASE_SPEED * 0.6 * params.speed
-    uWander.value = params.wander
-    uSmell.value = params.gain
-    // 信息素蒸发：浓度高→挥发慢；滑杆调小就眼看着路散掉
-    trailMix = Math.max(0, trailMix - dt * (0.05 / Math.max(0.25, params.pheromone)))
-    routeAge += dt
-    if (evaporateCool > 0) evaporateCool -= dt
-    routeLineMat.opacity = Math.min(1, 0.06 + trailMix * 0.95)
 
-    const set = flip ? nodes.BA : nodes.AB
-    try {
-      await renderer.compute(set.sim)
-      flip = !flip
-      antsA.visible = flip
-      antsB.visible = !flip
-      carriedMeshes[0].visible = flip
-      carriedMeshes[1].visible = !flip
-    } finally {
-      busy = false
+    stepField(dt)
+    stepAnts(dt)
+    syncFood()
+
+    paintAcc += dt
+    if (paintAcc > 0.05) {
+      paintAcc = 0
+      paintField()
     }
 
     fpsFrames++
@@ -636,55 +571,35 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
       onFps?.(Math.round(fpsFrames / fpsTimer))
       fpsFrames = 0
       fpsTimer = 0
-      if (!routeBusy) {
-        routeBusy = true
-        syncRoute().finally(() => (routeBusy = false))
-      }
     }
   }
 
+  paintField()
+
   return {
-    count: COUNT,
-    squad: { scout: SCOUT_N, carrier: CARRIER_N },
-    backend: 'WebGPU · Scout → Trail → Queue',
-    async dump() {
-      const a = new Float32Array(await renderer.getArrayBufferAsync(stateA.value))
-      const st = Array.from({ length: 4 }, () => ({ n: 0, sr: 0, max: 0 }))
-      for (let k = 0; k < a.length; k += 4) {
-        const md = Math.round(a[k + 3])
-        const r = Math.hypot(a[k], a[k + 1])
-        if (!st[md]) continue
-        st[md].n++
-        st[md].sr += r
-        st[md].max = Math.max(st[md].max, r)
-      }
-      const mv = new Float32Array(await renderer.getArrayBufferAsync(meta.value))
-      const fv = new Float32Array(await renderer.getArrayBufferAsync(food.value))
-      const ev2 = new Float32Array(await renderer.getArrayBufferAsync(extraA.value))
-      const scouts = []
-      for (let k = 0; k < SCOUT_N; k++) {
-        scouts.push({
-          m: Math.round(a[k * 4 + 3]),
-          x: +a[k * 4].toFixed(1),
-          z: +a[k * 4 + 1].toFixed(1),
-          n: +ev2[k * 4].toFixed(2),
-        })
-      }
-      const piles = []
-      for (let k = 0; k < MAX_FOOD; k++) {
-        if (fv[k * 4 + 2] > 0.001) piles.push({ x: +fv[k * 4].toFixed(2), z: +fv[k * 4 + 1].toFixed(2), left: +fv[k * 4 + 2].toFixed(2) })
+    count: ANT_N,
+    squad: { total: ANT_N },
+    backend: 'WebGPU · Pheromone Field',
+    dump() {
+      let out = 0
+      let back = 0
+      let carrying = 0
+      for (let i = 0; i < ANT_N; i++) {
+        if (ants[i * 4 + 3] > 0.5) back++
+        else out++
+        if (antAux[i * 2] > 0.5) carrying++
       }
       return {
-        modes: st.map((s) => ({ n: s.n, avgR: +(s.sr / Math.max(1, s.n)).toFixed(2), maxR: +s.max.toFixed(2) })),
-        route: { start: mv[0], points: mv[1], on: mv[2], slot: mv[3] },
-        trail: +trailMix.toFixed(2),
-        obstacles: OBSTACLES.map((o) => ({ x: o.x, z: o.z, hw: o.hw, hd: o.hd })),
-        scouts,
-        piles,
+        out,
+        back,
+        carrying,
+        head: Array.from({ length: 5 }, (_, k) => [+ants[k * 4].toFixed(2), +ants[k * 4 + 1].toFixed(2)]),
+        food: pile.left > 0.001 ? { x: +pile.x.toFixed(2), z: +pile.z.toFixed(2), left: +pile.left.toFixed(2) } : null,
+        rocks: OBSTACLES.map((o) => ({ x: o.x, z: o.z })),
       }
     },
-    /** 直接丢一堆食物（也可给外部脚本调用） */
     dropFood(x, z) {
+      if (inObstacle(x, z, 0.9)) return -1
       return placeFood(x, z)
     },
     lastTry() {
@@ -699,38 +614,35 @@ export async function createChemoWebGPU({ container, options, params, onFps }) {
       container.removeEventListener('pointerup', onUp)
       sceneView.scene?.remove(
         ground,
-        antsA,
-        antsB,
-        routeLine,
+        antMesh,
+        carriedMesh,
         foodMesh,
         nestRing,
-        nestMound,
-        nestHole,
-        ...carriedMeshes,
-        ...obstacleMeshes.map((o) => o.group)
+        mound,
+        hole,
+        ...rocks.map((r) => r.group)
       )
-      obstacleMeshes.forEach((o) => {
-        o.geo.dispose()
-        o.mat.dispose()
-        o.edgeGeo.dispose()
-        o.edgeMat.dispose()
-      })
       groundMat.dispose()
-      routeLineGeo.dispose()
-      routeLineMat.dispose()
-      antsA.material.dispose()
-      antsB.material.dispose()
-      foodMesh.material.dispose()
-      carriedMeshes.forEach((m) => m.material.dispose())
       planeGeo.dispose()
+      fieldTex.dispose()
+      antMat.dispose()
       antGeo.dispose()
-      foodGeo.dispose()
+      carriedMat.dispose()
       carriedGeo.dispose()
+      foodMat.dispose()
+      foodGeo.dispose()
       nestRingGeo.dispose()
-      nestMoundGeo.dispose()
-      nestMoundMat.dispose()
+      nestRingMat.dispose()
+      moundGeo.dispose()
+      moundMat.dispose()
       holeGeo.dispose()
       holeMat.dispose()
+      rocks.forEach((r) => {
+        r.geo.dispose()
+        r.mat.dispose()
+        r.edgeGeo.dispose()
+        r.edgeMat.dispose()
+      })
       sceneView.dispose?.()
     },
   }
@@ -753,12 +665,6 @@ function buildFoodGeometry() {
     parts.push(g)
   }
   return mergeGeometries(parts)
-}
-
-// 0..1 伪随机
-function hash01(node) {
-  const x = sin(node.mul(12.9898)).mul(43758.5453)
-  return x.sub(x.floor())
 }
 
 // 一只低模蚂蚁：局部 +X 为前进方向、脚落在 y=0，每条腿带髋部枢轴供着色器摆动

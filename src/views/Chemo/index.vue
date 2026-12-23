@@ -42,7 +42,7 @@
       </button>
       <p v-if="dropping" class="tip">{{ t('chemo.dropTip') }}</p>
       <div class="stat">
-        <span>{{ t('chemo.scout') }} {{ squad.scout }} · {{ t('chemo.carrier') }} {{ squad.carrier }}</span>
+        <span>{{ t('chemo.ants') }} {{ squad.total }}</span>
         <span>{{ fps }} FPS</span>
       </div>
     </section>
@@ -59,7 +59,7 @@ const container = ref(null)
 const fps = ref(0)
 const backend = ref('BOOTING')
 const dropping = ref(false)
-const squad = reactive({ scout: 0, carrier: 0 })
+const squad = reactive({ total: 0 })
 
 const params = reactive({
   speed: 1,
@@ -121,8 +121,7 @@ onMounted(async () => {
     handle.dispose?.()
     return
   }
-  squad.scout = handle.squad?.scout ?? 0
-  squad.carrier = handle.squad?.carrier ?? 0
+  squad.total = handle.squad?.total ?? 0
   backend.value = handle.backend
 })
 
