@@ -185,6 +185,22 @@ onMounted(() => {
       if (controls) {
         controls.object = orthoCam
         controls.target.copy(TARGET)
+        // 正交相机的 min/maxDistance 不生效，缩放只认 zoom
+        controls.minZoom = 0.62
+        controls.maxZoom = 5.0
+        // 平移限制在以初始 target 为心的球内，避免拖出画面主体
+        const MAX_PAN = 92
+        const panOffset = new THREE.Vector3()
+        const pullBack = new THREE.Vector3()
+        controls.addEventListener('change', () => {
+          panOffset.copy(controls.target).sub(TARGET)
+          const len = panOffset.length()
+          if (len <= MAX_PAN) return
+          // 超出就沿原方向拉回到球面，相机与 target 同步位移以保持视角不变
+          pullBack.copy(panOffset).multiplyScalar(MAX_PAN / len).add(TARGET).sub(controls.target)
+          controls.target.add(pullBack)
+          orthoCam.position.add(pullBack)
+        })
         controls.update()
       }
     } else {
@@ -192,8 +208,8 @@ onMounted(() => {
       orthoCam.right = halfW
       orthoCam.top = halfH
       orthoCam.bottom = -halfH
-      // 控制器缩放会改 zoom，画幅以 left/right 为准，这里归位避免叠加放大
-      orthoCam.zoom = 1
+      // 画幅以 left/right 为准重算，zoom 只保留用户的缩放并夹在允许范围内
+      orthoCam.zoom = THREE.MathUtils.clamp(orthoCam.zoom, 0.62, 5.0)
       orthoCam.updateProjectionMatrix()
     }
     // 容器尺寸刚改完，等一帧让 SceneView 把渲染尺寸对上
@@ -323,29 +339,51 @@ onMounted(() => {
     geese.instanceMatrix.needsUpdate = true
   }
 
-  // 官方 Water 只铺中前景江面，远处仍留纸色平涂（近水有纹、远水留白的传统水法）
+  // 官方 Water 完全接管模型水面：范围同 SM_water，四周边缘淡出成纸色留白
   const addWater = () => {
     const tex = new THREE.TextureLoader().load(WATER_NORMAL_URL)
     tex.wrapS = THREE.RepeatWrapping
     tex.wrapT = THREE.RepeatWrapping
     tex.repeat.set(9, 5)
 
-    water = new Water(new THREE.PlaneGeometry(380, 312, 1, 1), {
-      textureWidth: 512,
-      textureHeight: 512,
+    // 尺寸与位置严格对齐 GLB 里的 SM_water：x ±374、z 120..-300，中心 z=-90
+    water = new Water(new THREE.PlaneGeometry(748, 420, 1, 1), {
+      // 低分辨率反射图自带模糊，避免掠射角下把山影采成硬横带
+      textureWidth: 256,
+      textureHeight: 256,
       waterNormals: tex,
       sunDirection: new THREE.Vector3(0.2, 0.92, 0.34).normalize(),
-      sunColor: 0xf2ebda,
-      waterColor: 0xeae1cf,
-      distortionScale: 0.18,
+      sunColor: 0xe9e8e3,
+      // 取 SM_water 顶点色 C_WATER(0.892,0.884,0.868) 的 sRGB 值，冷灰白
+      waterColor: 0xe3e2dd,
+      distortionScale: 0.12,
       fog: false,
     })
-    water.material.uniforms.size.value = 11.0
-    water.material.uniforms.alpha.value = 0.52
+    water.material.uniforms.size.value = 12.0
+
+    // 反射会把山体青绿带进水面、四周边缘还要淡出成纸色，都要改 shader 输出
+    water.material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        'gl_FragColor = vec4( outgoingLight, alpha );',
+        [
+          '// 向纸上的水色靠拢，压掉反射带来的灰绿与偏暗',
+          'outgoingLight = mix( vec3( 0.631, 0.636, 0.651 ), outgoingLight, 0.35 );',
+          '// 平面范围 x ±374 / z 120..-300，中心 (0,-90)；按到四边的归一化距离淡出，消掉矩形硬边',
+          'float nz = ( worldPosition.z + 90.0 ) / 210.0;',
+          'float fadeFar = smoothstep( 0.55, 1.0, -nz );',
+          'float fadeNear = smoothstep( 0.90, 1.0, nz );',
+          'float fadeSide = smoothstep( 0.88, 1.0, abs( worldPosition.x ) / 374.0 );',
+          'float edgeFade = max( max( fadeFar, fadeSide ), fadeNear );',
+          'gl_FragColor = vec4( outgoingLight, alpha * ( 1.0 - edgeFade ) );',
+        ].join('\n\t\t\t\t\t'),
+      )
+    }
+
+    water.material.uniforms.alpha.value = 0.92
     water.material.transparent = true
     water.material.depthWrite = false
     water.rotation.x = -Math.PI / 2
-    water.position.set(0, 0.12, -35)
+    water.position.set(0, 0.15, -90)
     water.renderOrder = 2
     sceneView.scene.add(water)
   }
@@ -361,6 +399,11 @@ onMounted(() => {
       // 水墨平涂：墨色浓淡直接取顶点色；_ol 为勾边壳，只留轮廓
       root.traverse((obj) => {
         if (!obj.isMesh) return
+        // 模型水面连同 170 条墨笔水纹一起交给 Water，避免两套波纹打架
+        if (obj.name.startsWith('SM_water')) {
+          obj.visible = false
+          return
+        }
         obj.castShadow = false
         obj.receiveShadow = false
         obj.frustumCulled = false
