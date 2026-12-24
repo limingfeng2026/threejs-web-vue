@@ -186,14 +186,14 @@ def fine_tree(x, y, z, s, col=None):
             tip = (mid[0] + math.cos(a2) * l2, mid[1] + math.sin(a2) * l2,
                    mid[2] + l2 * rng.uniform(0.30, 0.85))
             limb(tree, mid, tip, s * 0.011, s * 0.004, C_TRUNK)
-            ink_clump(tree, tip, s * rng.uniform(0.19, 0.27), col)
+            ink_clump(tree, tip, s * rng.uniform(0.25, 0.35), col)
             if rng.random() < 0.5:
                 ink_clump(tree, (tip[0] + rng.uniform(-0.1, 0.1) * s,
                                  tip[1] + rng.uniform(-0.1, 0.1) * s,
                                  tip[2] + rng.uniform(0.02, 0.10) * s),
-                          s * rng.uniform(0.12, 0.17), col, layers=2)
+                          s * rng.uniform(0.16, 0.23), col, layers=2)
             leaf_points(tree, tip, 3, s * 0.075, col)
-        ink_clump(tree, mid, s * rng.uniform(0.13, 0.19), col, layers=2)
+        ink_clump(tree, mid, s * rng.uniform(0.17, 0.25), col, layers=2)
 
 
 def willow_tree(x, y, z, s):
@@ -260,13 +260,13 @@ BLD = [
 
 
 def near_bld(x, y, k=1.0):
-    return any((x - bx) ** 2 + (y - by) ** 2 < (r * k) ** 2 for bx, by, r in BLD)
+    return any((x - bx) ** 2 + (y - by) ** 2 < (r * k * 0.55) ** 2 for bx, by, r in BLD)
 
 
 # ---------------------------------------------------------------- 种树
 isle_ct = bank_e = bank_w = 0
 tries = 0
-while tries < 30000 and (isle_ct < 150 or bank_e < 520 or bank_w < 620):
+while tries < 90000 and (isle_ct < 380 or bank_e < 1100 or bank_w < 1300):
     tries += 1
     x = rng.uniform(-WORLD * 0.5, WORLD * 0.5)
     y = rng.uniform(-WORLD * 0.45, WORLD * 0.48)
@@ -274,29 +274,29 @@ while tries < 30000 and (isle_ct < 150 or bank_e < 520 or bank_w < 620):
     if w > 0.45:
         continue
     if isl > 0.5:
-        if isle_ct >= 150:
+        if isle_ct >= 380:
             continue
         if near_bld(x, y):
             continue
-        s = rng.uniform(4.8, 7.8)
-        fine_tree(x, y, ground_z(x, y) - 0.2, s)
+        s = rng.uniform(1.8, 3.0)
+        fine_tree(x, y, ground_z(x, y) - 0.08, s)
         isle_ct += 1
     elif x < -60:
-        if bank_w >= 620 or near_bld(x, y, 0.85):
+        if bank_w >= 1300 or near_bld(x, y, 0.6):
             continue
-        s = rng.uniform(8.0, 15.5)
-        fine_tree(x, y, ground_z(x, y) - 0.3, s)
+        s = rng.uniform(3.6, 7.0)
+        fine_tree(x, y, ground_z(x, y) - 0.12, s)
         bank_w += 1
     else:
-        if bank_e >= 520 or near_bld(x, y, 0.85):
+        if bank_e >= 1100 or near_bld(x, y, 0.6):
             continue
-        s = rng.uniform(7.0, 13.5)
-        fine_tree(x, y, ground_z(x, y) - 0.3, s)
+        s = rng.uniform(3.2, 6.0)
+        fine_tree(x, y, ground_z(x, y) - 0.12, s)
         bank_e += 1
 
 # ---------------------------------------------------------------- 栽柳
 wl = 0
-for y in np.arange(-420.0, 470.0, 2.4):
+for y in np.arange(-420.0, 470.0, 1.7):
     for side in (-1, 1):
         sx = shore_of(y, side)
         if sx is None:
@@ -306,7 +306,7 @@ for y in np.arange(-420.0, 470.0, 2.4):
         x = sx + side * rng.uniform(0.6, 3.4)
         if samp(x, y)[2] > 0.4 or near_bld(x, y, 0.7):
             continue
-        willow_tree(x, y, ground_z(x, y) - 0.3, rng.uniform(9.0, 14.0))
+        willow_tree(x, y, ground_z(x, y) - 0.12, rng.uniform(3.4, 5.3))
         wl += 1
 # 洲上沿边也栽一圈
 yi = -190.0
@@ -315,7 +315,7 @@ while yi < 300.0:
         if samp(xx, yi)[3] > 0.5 and samp(xx, yi)[2] < 0.4:
             for dx in (-1.2, 1.2):
                 if samp(xx + dx, yi)[2] > 0.45 or near_bld(xx + dx, yi, 0.7):
-                    willow_tree(xx + dx * 0.8, yi, ground_z(xx + dx * 0.8, yi) - 0.2, rng.uniform(5.0, 7.5))
+                    willow_tree(xx + dx * 0.8, yi, ground_z(xx + dx * 0.8, yi) - 0.08, rng.uniform(1.9, 2.9))
                     wl += 1
             break
     yi += 6.0
@@ -330,7 +330,7 @@ while yi < 306.0:
         if isl > 0.5 and w < 0.35 and rng.random() < 0.07 and not near_bld(xx, yi):
             jx = xx + rng.uniform(-0.7, 0.7)
             jy = yi + rng.uniform(-0.7, 0.7)
-            fine_tree(jx, jy, ground_z(jx, jy) - 0.2, rng.uniform(5.0, 9.0))
+            fine_tree(jx, jy, ground_z(jx, jy) - 0.08, rng.uniform(1.9, 3.4))
             isle_dense += 1
         xx += 1.5
     yi += 1.7
@@ -338,21 +338,21 @@ while yi < 306.0:
 # 远坡林带：只留冠层的墨团，密而成片（坡上远看不散成一根根）
 far_ct = 0
 ft = 0
-while ft < 60000 and far_ct < 1500:
+while ft < 140000 and far_ct < 3200:
     ft += 1
     x = rng.uniform(-WORLD * 0.5, WORLD * 0.5)
     y = rng.uniform(-WORLD * 0.48, WORLD * 0.48)
     h, dd, w, isl = samp(x, y)
-    if w > 0.35 or isl > 0.5 or dd < 80 or near_bld(x, y, 0.95):
+    if w > 0.35 or isl > 0.5 or dd < 80 or near_bld(x, y, 0.7):
         continue
-    s = rng.uniform(7.5, 14.0)
-    z = ground_z(x, y) - 0.3
+    s = rng.uniform(4.6, 8.4)
+    z = ground_z(x, y) - 0.12
     col = tree_ink(rng.random() < 0.30)
     limb(tree, (x, y, z), (x, y, z + s * 0.28), s * 0.026, s * 0.013, C_TRUNK)
-    ink_clump(tree, (x, y, z + s * 0.42), s * rng.uniform(0.30, 0.44), col, layers=2)
+    ink_clump(tree, (x, y, z + s * 0.42), s * rng.uniform(0.40, 0.58), col, layers=2)
     if rng.random() < 0.65:
         ink_clump(tree, (x + rng.uniform(-0.18, 0.18) * s, y + rng.uniform(-0.18, 0.18) * s,
-                         z + s * rng.uniform(0.30, 0.40)), s * rng.uniform(0.18, 0.30), col, layers=2)
+                         z + s * rng.uniform(0.30, 0.40)), s * rng.uniform(0.24, 0.40), col, layers=2)
     far_ct += 1
 
 tob = tree.make()
@@ -370,6 +370,11 @@ sc.render.resolution_y = 1080
 sc.render.filepath = r'C:\Users\yx-user\AppData\Local\Temp\ink\or13.png'
 bpy.ops.render.render(write_still=True)
 print('LIFE_OK isle=%d west=%d east=%d willow=%d verts=%d' % (isle_ct, bank_w, bank_e, wl, len(tob.data.vertices)))
+
+
+
+
+
 
 
 

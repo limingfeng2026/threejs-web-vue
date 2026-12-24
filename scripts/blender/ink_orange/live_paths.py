@@ -81,7 +81,7 @@ def quad(p0, p1, p2, p3, col):
     F.append((a, b, c, d))
 
 
-def pave_line(pts, width=5.0, lift=0.34):
+def pave_line(pts, width=1.9, lift=0.20):
     """沿折线铺石板，逐块换色"""
     for i in range(len(pts) - 1):
         ax, ay = pts[i]
@@ -91,7 +91,7 @@ def pave_line(pts, width=5.0, lift=0.34):
         if L < 1e-4:
             continue
         nx, ny = -dy / L, dx / L
-        steps = max(1, int(L / 3.2))
+        steps = max(1, int(L / 1.3))
         for s in range(steps):
             t0, t1 = s / steps, (s + 1) / steps
             x0, y0 = ax + dx * t0, ay + dy * t0
@@ -104,7 +104,7 @@ def pave_line(pts, width=5.0, lift=0.34):
                  (x1 + nx * hw, y1 + ny * hw, z1), (x1 - nx * hw, y1 - ny * hw, z1), col)
 
 
-def dock(y, side, inset=22.0, steps=7):
+def dock(y, side, inset=9.0, steps=7):
     """码头石阶：从岸上往水里逐级下落"""
     xs = np.arange(-330.0, 330.0, 0.8)
     wet = np.array([samp(x, y)[2] > 0.5 for x in xs])
@@ -112,14 +112,14 @@ def dock(y, side, inset=22.0, steps=7):
     if len(idx) < 3:
         return
     sx = xs[idx[0]] - inset * 0.30 if side < 0 else xs[idx[-1]] + inset * 0.30
-    w = 14.0
+    w = 6.0
     for k in range(steps):
-        x = sx + side * (-1) * k * 2.6
-        z = ground_z(x, y) + 0.3 - k * 0.9
+        x = sx + side * (-1) * k * 1.1
+        z = ground_z(x, y) + 0.14 - k * 0.36
         if z < RIVER_Z - 1.0:
             break
         hw = w * 0.5
-        quad((x - 1.4, y - hw, z), (x + 1.4, y - hw, z), (x + 1.4, y + hw, z), (x - 1.4, y + hw, z), C_STONE)
+        quad((x - 0.6, y - hw, z), (x + 0.6, y - hw, z), (x + 0.6, y + hw, z), (x - 0.6, y + hw, z), C_STONE)
 
 
 # ---------------------------------------------------------------- 沿岸石板路
@@ -132,9 +132,9 @@ for side in (-1, 1):
         if len(idx) < 3:
             continue
         sx = xs[idx[0]] if side < 0 else xs[idx[-1]]
-        pts.append((sx + side * 13.0, y))
+        pts.append((sx + side * 5.6, y))
     for i in range(len(pts) - 1):
-        pave_line([pts[i], pts[i + 1]], 6.0)
+        pave_line([pts[i], pts[i + 1]], 2.4)
 
 # ---------------------------------------------------------------- 聚落连路
 CLUSTERS = [(-30, 20), (-26, 158), (-42, -186), (-20, -40), (-16, -95), (-26, -20),
@@ -149,12 +149,12 @@ for cx, cy in CLUSTERS:
     if len(idx) < 3:
         continue
     shore = xs[idx[0]] if side < 0 else xs[idx[-1]]
-    road_x = shore + side * 13.0
+    road_x = shore + side * 5.6
     # 折两段，顺坡而下
     p0 = (cx, cy)
-    p1 = (cx + (road_x - cx) * 0.5, cy + rng.uniform(-14, 14))
+    p1 = (cx + (road_x - cx) * 0.5, cy + rng.uniform(-6, 6))
     p2 = (road_x, cy)
-    pave_line([p0, p1, p2], 4.2)
+    pave_line([p0, p1, p2], 1.7)
 
 # ---------------------------------------------------------------- 码头
 for y in (-186.0, -60.0, 40.0, 158.0, 250.0):
@@ -178,3 +178,4 @@ ob = bpy.data.objects.new('SM_paths', me)
 bpy.context.scene.collection.objects.link(ob)
 bpy.ops.wm.save_mainfile()
 print('PATHS_OK verts=%d faces=%d' % (len(V), len(F)))
+

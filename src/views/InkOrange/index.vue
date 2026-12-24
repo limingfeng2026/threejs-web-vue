@@ -79,8 +79,8 @@ const options = {
     enablePan: true,
     enableZoom: true,
 
-    minDistance: 120,
-    maxDistance: 2600,
+    minDistance: 70,
+    maxDistance: 2200,
     minPolarAngle: 0.06,
     maxPolarAngle: Math.PI * 0.495,
   },
@@ -103,7 +103,7 @@ let onResize = null
 
 // 透视相机：站在江上高处俯看两岸，机位与 Blender 正交图同角度
 const FOV = 32
-const HOME = new THREE.Vector3(-55, 620, 470)
+const HOME = new THREE.Vector3(-55, 400, 340)
 const TARGET = new THREE.Vector3(-55, 0, 40)
 let orthoCam = null
 
@@ -183,8 +183,8 @@ onMounted(() => {
       if (controls) {
         controls.object = orthoCam
         controls.target.copy(TARGET)
-        controls.minDistance = 120
-        controls.maxDistance = 2600
+        controls.minDistance = 70
+        controls.maxDistance = 2200
         controls.update()
       }
     }
@@ -199,7 +199,7 @@ onMounted(() => {
 
   // 落墨后由远及近推进
   const FLY_MS = 3200
-  const FLY_FROM = new THREE.Vector3(-420, 1500, 1560)
+  const FLY_FROM = new THREE.Vector3(-380, 1200, 1300)
   const startFlyIn = () => {
     if (!orthoCam) return
     orthoCam.position.copy(FLY_FROM)
@@ -257,10 +257,14 @@ onMounted(() => {
         'gl_FragColor = vec4( outgoingLight, alpha );',
         [
           '// 压掉反射带进来的灰绿，向纸上的水色靠拢',
-          'outgoingLight = mix( vec3( 0.352, 0.392, 0.384 ), outgoingLight, 0.30 );',
+          'outgoingLight = mix( vec3( 0.404, 0.435, 0.435 ), outgoingLight, 0.24 );',
+          '{',
+          '\tfloat wl = dot( outgoingLight, vec3( 0.299, 0.587, 0.114 ) );',
+          '\toutgoingLight = mix( vec3( wl ), outgoingLight, 0.45 );',
+          '}',
           '// 远江渐隐入雾，雾色与宣纸底同色，收住画面上缘',
-          'float mist = clamp( ( -vWorldPosition.z - 300.0 ) / 210.0, 0.0, 1.0 );',
-          'outgoingLight = mix( outgoingLight, vec3( 0.949, 0.910, 0.847 ), mist * 0.92 );',
+          'float mist = clamp( ( -vWorldPosition.z - 360.0 ) / 230.0, 0.0, 1.0 );',
+          'outgoingLight = mix( outgoingLight, vec3( 0.949, 0.910, 0.847 ), mist * 0.62 );',
           'gl_FragColor = vec4( outgoingLight, alpha );',
         ].join('\n\t\t\t\t\t'),
       )
@@ -286,9 +290,10 @@ onMounted(() => {
   let boats = null
 
   const makeBoat = (s) => {
-    const L = 17 * s
-    const W = 4.4 * s
-    const H = 1.7 * s
+    // 真实比例：一单位≈12m，乌篷船二三十米长
+    const L = 2.6 * s
+    const W = 0.74 * s
+    const H = 0.30 * s
     const g = new THREE.Group()
     const hullGeo = new THREE.BoxGeometry(L, H, W, 10, 1, 1)
     const p = hullGeo.attributes.position
@@ -430,7 +435,18 @@ onMounted(() => {
         mat.onBeforeCompile = (shader) => {
           shader.fragmentShader = shader.fragmentShader.replace(
             '#include <color_fragment>',
-            '#include <color_fragment>\n\tdiffuseColor.rgb = pow( diffuseColor.rgb, vec3( 0.62 ) ) * 1.02;',
+            [
+              '#include <color_fragment>',
+              '{',
+              '\tvec3 c = diffuseColor.rgb;',
+              '\tfloat l = dot( c, vec3( 0.299, 0.587, 0.114 ) );',
+              '\tc = pow( c, vec3( 0.55 ) );',            // 提亮，抵掉顶点色偏暗
+              '\tc = mix( vec3( l ), c, 0.66 );',         // 降饱和，向墨色靠
+              '\tc = mix( c, vec3( 0.949, 0.910, 0.847 ), 0.06 );', // 纸上留白感
+              '\tc = pow( c, vec3( 1.16 ) );',            // 收对比，压住灰
+              '\tdiffuseColor.rgb = c;',
+              '}',
+            ].join('\n'),
           )
         }
         obj.material = mat
@@ -745,6 +761,8 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
 
 
 

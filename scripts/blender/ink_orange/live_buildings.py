@@ -340,6 +340,11 @@ import random
 random.seed(11)
 PLACED = []  # 已落房子 (x, y, 半径)，保证互不重叠
 
+# 真实比例：世界单位≈12.2m，房屋按米折算后再整体收一档，避免过小的看不见
+KB = 0.32
+spots = [(x, y, kind, {k: (v * KB if isinstance(v, float) else v) for k, v in kw.items()})
+         for x, y, kind, kw in spots]
+
 
 def free_of(hx, hy, rad):
     return all((hx - px) ** 2 + (hy - py) ** 2 > (rad + pr) ** 2 for px, py, pr in PLACED)
@@ -356,28 +361,28 @@ for x, y, kind, kw in spots:
         pagoda(x, y, z, **kw)
         PLACED.append((x, y, kw.get('w', 10.0) * 0.8))
     else:
-        # 聚落：按街巷网格排布，五式混杂
-        n = kw['n']
-        cols = 4
+        # 聚落：按街巷网格排布，五式混杂（比例缩小后加密铺满）
+        n = int(kw['n'] * 3.4)
+        cols = 7
         rows = max(2, int(math.ceil(n / float(cols))))
-        sy_step = random.uniform(20.0, 27.0)
-        sxx_step = random.uniform(18.0, 25.0)
+        sy_step = random.uniform(7.0, 9.6)
+        sxx_step = random.uniform(6.4, 9.0)
         placed = 0
         for r in range(rows):
             for q in range(cols):
                 if placed >= n:
                     break
-                hx = x + (q - (cols - 1) * 0.5) * sxx_step + random.uniform(-3.0, 3.0)
-                hy = y + (r - (rows - 1) * 0.5) * sy_step + random.uniform(-3.0, 3.0)
-                hw = random.uniform(7.0, 12.0)
-                hd = random.uniform(5.5, 9.0)
+                hx = x + (q - (cols - 1) * 0.5) * sxx_step + random.uniform(-1.1, 1.1)
+                hy = y + (r - (rows - 1) * 0.5) * sy_step + random.uniform(-1.1, 1.1)
+                hw = random.uniform(2.3, 3.9)
+                hd = random.uniform(1.9, 3.1)
                 if sample(hx, hy)[2] > 0.4:
                     continue
                 hh = ground_z(hx, hy)
                 if hh < 2.2 or not flat_ok(hx, hy) or not free_of(hx, hy, max(hw, hd) * 0.62):
                     continue
                 st = random.choices((0, 1, 2, 3, 4), (0.40, 0.22, 0.16, 0.14, 0.08))[0]
-                house(hx, hy, hh, hw, hd, random.uniform(2.6, 4.2), st)
+                house(hx, hy, hh, hw, hd, random.uniform(0.85, 1.40), st)
                 PLACED.append((hx, hy, max(hw, hd) * 0.62))
                 placed += 1
 # ---------------------------------------------------------------- 生成
