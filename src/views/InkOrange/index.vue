@@ -56,10 +56,9 @@ const WATER_NORMAL_URL = `${import.meta.env.BASE_URL}3d/textures/waternormals.pn
 
 // Blender 导出转 Y-up：世界坐标 (x, z, -y)
 const ANNO_LIST = [
-  { pos: [-8, 7, 62], label: 'annoIsle', sub: 'annoIsleSub' },
-  { pos: [64, 1.5, -46], label: 'annoRiver', sub: 'annoRiverSub' },
-  { pos: [-116, 104, 78], label: 'annoMount', sub: 'annoMountSub' },
-  { pos: [-8, 9, -138], label: 'annoBridge' },
+  { pos: [-82, 10, -30], label: 'annoIsle', sub: 'annoIsleSub' },
+  { pos: [-150, 1.5, 250], label: 'annoRiver', sub: 'annoRiverSub' },
+  { pos: [-250, 52, -40], label: 'annoMount', sub: 'annoMountSub' },
 ]
 
 const options = {
@@ -79,12 +78,11 @@ const options = {
     dampingFactor: 0.08,
     enablePan: true,
     enableZoom: true,
-    minDistance: 10,
-    maxDistance: 3000,
-    minAzimuthAngle: -0.08,
-    maxAzimuthAngle: 0.08,
-    minPolarAngle: Math.PI * 0.30,
-    maxPolarAngle: Math.PI * 0.44,
+
+    minDistance: 120,
+    maxDistance: 2600,
+    minPolarAngle: 0.06,
+    maxPolarAngle: Math.PI * 0.495,
   },
   postProcessing: {
     enabled: true,
@@ -103,65 +101,95 @@ let sceneView = null
 let alive = true
 let onResize = null
 
-// 与 Blender 对齐：正交画幅宽 600、俯角 16°、机位 (0,270,780)
-const ORTHO_W = 660
-const HOME = new THREE.Vector3(0, 270, 740)
-const TARGET = new THREE.Vector3(0, 0, -200)
+// 透视相机：站在江上高处俯看两岸，机位与 Blender 正交图同角度
+const FOV = 32
+const HOME = new THREE.Vector3(-55, 620, 470)
+const TARGET = new THREE.Vector3(-55, 0, 40)
 let orthoCam = null
+
+// 宣纸底：暖白纤维噪点 + 折痕晕染，作场景背景
+const makePaper = () => {
+  const S = 1024
+  const cv = document.createElement('canvas')
+  cv.width = S
+  cv.height = S
+  const g = cv.getContext('2d')
+  g.fillStyle = '#f2e8d6'
+  g.fillRect(0, 0, S, S)
+  // 大块晕染
+  for (let i = 0; i < 90; i++) {
+    const x = Math.random() * S
+    const y = Math.random() * S
+    const r = 40 + Math.random() * 180
+    const grd = g.createRadialGradient(x, y, 0, x, y, r)
+    const dark = Math.random() > 0.5
+    grd.addColorStop(0, dark ? 'rgba(196,180,152,0.055)' : 'rgba(255,252,244,0.075)')
+    grd.addColorStop(1, 'rgba(0,0,0,0)')
+    g.fillStyle = grd
+    g.beginPath()
+    g.arc(x, y, r, 0, Math.PI * 2)
+    g.fill()
+  }
+  // 纸纤维
+  for (let i = 0; i < 2600; i++) {
+    const x = Math.random() * S
+    const y = Math.random() * S
+    const len = 4 + Math.random() * 34
+    const ang = Math.random() * Math.PI * 2
+    g.strokeStyle = Math.random() > 0.4
+      ? `rgba(190,174,146,${0.03 + Math.random() * 0.05})`
+      : `rgba(255,253,246,${0.05 + Math.random() * 0.08})`
+    g.lineWidth = 0.5 + Math.random() * 0.9
+    g.beginPath()
+    g.moveTo(x, y)
+    g.quadraticCurveTo(
+      x + Math.cos(ang + 0.5) * len * 0.5, y + Math.sin(ang + 0.5) * len * 0.5,
+      x + Math.cos(ang) * len, y + Math.sin(ang) * len,
+    )
+    g.stroke()
+  }
+  // 四边压暗一点，像纸的卷边
+  const vg = g.createRadialGradient(S / 2, S / 2, S * 0.28, S / 2, S / 2, S * 0.78)
+  vg.addColorStop(0, 'rgba(0,0,0,0)')
+  vg.addColorStop(1, 'rgba(150,132,106,0.16)')
+  g.fillStyle = vg
+  g.fillRect(0, 0, S, S)
+  const tex = new THREE.CanvasTexture(cv)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  return tex
+}
 
 onMounted(() => {
   sceneView = new SceneView(container.value, options)
   const { renderer, controls } = sceneView
 
+  sceneView.scene.background = makePaper()
+  sceneView.scene.backgroundIntensity = 1
+
   renderer.toneMapping = THREE.NoToneMapping
   renderer.outputColorSpace = THREE.SRGBColorSpace
 
-  // 16:9 contain：短边定画幅，长边外扩多看到画幅外的纸色
-  const frameSize = (w) => {
-    const aspect = window.innerWidth / Math.max(window.innerHeight, 1)
-    const target = 16 / 9
-    if (aspect >= target) {
-      const hh = w / 2 / target
-      return { hw: hh * aspect, hh }
-    }
-    return { hw: w / 2, hh: w / 2 / aspect }
-  }
-
+  // 透视机位：只对齐视线，画幅交给相机自身
   const applyOrtho = () => {
-    const { hw, hh } = frameSize(ORTHO_W)
     if (!orthoCam) {
-      orthoCam = new THREE.OrthographicCamera(-hw, hw, hh, -hh, 1, 6000)
+      orthoCam = sceneView.camera
+      orthoCam.fov = FOV
+      orthoCam.near = 0.5
+      orthoCam.far = 6000
       orthoCam.position.copy(HOME)
-      orthoCam.lookAt(TARGET)
-      orthoCam.updateProjectionMatrix()
       sceneView.setCamera(orthoCam)
       if (controls) {
         controls.object = orthoCam
         controls.target.copy(TARGET)
-        controls.minZoom = 0.6
-        controls.maxZoom = 4.2
-        // 平移限制在以初始 target 为心的球内，避免把主体拖出画面
-        const MAX_PAN = 180
-        const panOffset = new THREE.Vector3()
-        const pullBack = new THREE.Vector3()
-        controls.addEventListener('change', () => {
-          panOffset.copy(controls.target).sub(TARGET)
-          const len = panOffset.length()
-          if (len <= MAX_PAN) return
-          pullBack.copy(panOffset).multiplyScalar(MAX_PAN / len).add(TARGET).sub(controls.target)
-          controls.target.add(pullBack)
-          orthoCam.position.add(pullBack)
-        })
+        controls.minDistance = 120
+        controls.maxDistance = 2600
         controls.update()
       }
-    } else {
-      orthoCam.left = -hw
-      orthoCam.right = hw
-      orthoCam.top = hh
-      orthoCam.bottom = -hh
-      orthoCam.zoom = THREE.MathUtils.clamp(orthoCam.zoom, 0.6, 4.2)
-      orthoCam.updateProjectionMatrix()
     }
+    orthoCam.aspect = window.innerWidth / Math.max(window.innerHeight, 1)
+    orthoCam.updateProjectionMatrix()
     setTimeout(() => { if (sceneView) sceneView.resizeView() }, 60)
   }
 
@@ -169,24 +197,14 @@ onMounted(() => {
   onResize = applyOrtho
   window.addEventListener('resize', onResize)
 
-  // 落墨后由远及近推进：机位归位 + 画幅收束同步
+  // 落墨后由远及近推进
   const FLY_MS = 3200
-  const FLY_FROM = new THREE.Vector3(150, 520, 1160)
-  const FLY_W = 1360
+  const FLY_FROM = new THREE.Vector3(-420, 1500, 1560)
   const startFlyIn = () => {
     if (!orthoCam) return
     orthoCam.position.copy(FLY_FROM)
-    const total = FLY_FROM.distanceTo(HOME)
-    sceneView.flyTo(orthoCam.position, { x: HOME.x, y: HOME.y, z: HOME.z }, FLY_MS, (v) => {
-      const e = 1 - v.distanceTo(HOME) / total
-      const { hw, hh } = frameSize(FLY_W + (ORTHO_W - FLY_W) * e)
-      orthoCam.left = -hw
-      orthoCam.right = hw
-      orthoCam.top = hh
-      orthoCam.bottom = -hh
-      orthoCam.zoom = 1
-      orthoCam.updateProjectionMatrix()
-    }, TWEEN.Easing.Cubic.InOut).then(() => setTimeout(applyOrtho, 0))
+    sceneView.flyTo(orthoCam.position, { x: HOME.x, y: HOME.y, z: HOME.z }, FLY_MS, null,
+      TWEEN.Easing.Cubic.InOut).then(() => setTimeout(applyOrtho, 0))
   }
 
   // 分区标注走 SceneView 文本层，投影由组件每帧结算
@@ -222,7 +240,7 @@ onMounted(() => {
     tex.wrapT = THREE.RepeatWrapping
     tex.repeat.set(6, 14)
 
-    water = new Water(new THREE.PlaneGeometry(760, 1560, 1, 1), {
+    water = new Water(new THREE.PlaneGeometry(300, 1700, 1, 1), {
       textureWidth: 256,
       textureHeight: 256,
       waterNormals: tex,
@@ -240,9 +258,9 @@ onMounted(() => {
         [
           '// 压掉反射带进来的灰绿，向纸上的水色靠拢',
           'outgoingLight = mix( vec3( 0.352, 0.392, 0.384 ), outgoingLight, 0.30 );',
-          '// 远江渐隐入雾，收住画面上缘',
-          'float mist = clamp( ( -vWorldPosition.z - 90.0 ) / 110.0, 0.0, 1.0 );',
-          'outgoingLight = mix( outgoingLight, vec3( 0.923, 0.869, 0.784 ), mist * 0.86 );',
+          '// 远江渐隐入雾，雾色与宣纸底同色，收住画面上缘',
+          'float mist = clamp( ( -vWorldPosition.z - 300.0 ) / 210.0, 0.0, 1.0 );',
+          'outgoingLight = mix( outgoingLight, vec3( 0.949, 0.910, 0.847 ), mist * 0.92 );',
           'gl_FragColor = vec4( outgoingLight, alpha );',
         ].join('\n\t\t\t\t\t'),
       )
@@ -252,9 +270,66 @@ onMounted(() => {
     water.material.transparent = true
     water.material.depthWrite = false
     water.rotation.x = -Math.PI / 2
-    water.position.set(0, 0.25, -200)
+    water.position.set(-96, -2.6, 60)
     water.renderOrder = 2
     sceneView.scene.add(water)
+  }
+
+  // 江上小舟：乌篷船数只，缓缓漂移、轻晃
+  const BOATS = [
+    { x: -104, z: 232, a: 0.10, s: 1.45, sp: 3.2 },
+    { x: -120, z: 96, a: -0.22, s: 1.15, sp: -2.4 },
+    { x: -76, z: -54, a: 0.06, s: 1.30, sp: 2.8 },
+    { x: -110, z: -176, a: 0.26, s: 1.05, sp: -3.0 },
+    { x: -88, z: 316, a: -0.08, s: 1.20, sp: 2.2 },
+  ]
+  let boats = null
+
+  const makeBoat = (s) => {
+    const L = 17 * s
+    const W = 4.4 * s
+    const H = 1.7 * s
+    const g = new THREE.Group()
+    const hullGeo = new THREE.BoxGeometry(L, H, W, 10, 1, 1)
+    const p = hullGeo.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i)
+      const t = Math.abs(x) / (L * 0.5)
+      // 船首船尾收窄翘起，中段吃水深
+      p.setZ(i, p.getZ(i) * (1 - Math.pow(t, 1.8) * 0.82))
+      if (p.getY(i) > 0) p.setY(i, p.getY(i) + t * t * H * 1.5)
+      else p.setY(i, p.getY(i) + t * t * H * 0.7)
+    }
+    hullGeo.computeVertexNormals()
+    const hull = new THREE.Mesh(hullGeo, new THREE.MeshBasicMaterial({ color: 0x3b423b }))
+    g.add(hull)
+    // 乌篷：半圆筒
+    const canopyGeo = new THREE.CylinderGeometry(W * 0.42, W * 0.42, L * 0.42, 10, 1, true, 0, Math.PI)
+    canopyGeo.rotateZ(Math.PI / 2)
+    const canopy = new THREE.Mesh(canopyGeo, new THREE.MeshBasicMaterial({
+      color: 0x1f2321, side: THREE.DoubleSide,
+    }))
+    canopy.position.set(-L * 0.04, H * 0.95, 0)
+    g.add(canopy)
+    // 竹篙
+    const pole = new THREE.Mesh(
+      new THREE.BoxGeometry(L * 0.62, 0.28 * s, 0.28 * s),
+      new THREE.MeshBasicMaterial({ color: 0x3a3630 }),
+    )
+    pole.position.set(L * 0.34, H * 1.15, W * 0.24)
+    pole.rotation.z = -0.22
+    g.add(pole)
+    return g
+  }
+
+  const addBoats = () => {
+    boats = BOATS.map((b) => {
+      const g = makeBoat(b.s)
+      g.position.set(b.x, -2.1, b.z)
+      g.rotation.y = b.a
+      sceneView.scene.add(g)
+      return { g, b, t: Math.random() * Math.PI * 2 }
+    })
   }
 
   // 江上白鹭：几群点状鸟在峡口上空盘旋，给静态水墨一点气韵
@@ -345,15 +420,25 @@ onMounted(() => {
         if (!obj.isMesh) return
         obj.castShadow = false
         obj.receiveShadow = false
-        obj.material = new THREE.MeshBasicMaterial({
+        // 顶点色直读偏暗，做一次提蒙（近似 Blender 色调映射）后交回着色
+        const mat = new THREE.MeshBasicMaterial({
           vertexColors: true,
           side: THREE.DoubleSide,
           depthWrite: true,
+          color: 0xffffff,
         })
+        mat.onBeforeCompile = (shader) => {
+          shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <color_fragment>',
+            '#include <color_fragment>\n\tdiffuseColor.rgb = pow( diffuseColor.rgb, vec3( 0.62 ) ) * 1.02;',
+          )
+        }
+        obj.material = mat
       })
       sceneView.scene.add(root)
       addAnnotations()
       addWater()
+      addBoats()
       addBirds()
       loading.value = false
       clearTimeout(loadGuard)
@@ -371,6 +456,16 @@ onMounted(() => {
     uTime.value = elapsed
     updateBirds(elapsed)
     if (water) water.material.uniforms.time.value += delta * 0.22
+    if (boats) {
+      boats.forEach((o) => {
+        o.t += delta
+        o.g.position.z += o.b.sp * delta
+        if (o.g.position.z > 460) o.g.position.z = -460
+        if (o.g.position.z < -460) o.g.position.z = 460
+        o.g.position.y = -2.1 + Math.sin(o.t * 1.3) * 0.32
+        o.g.rotation.z = Math.sin(o.t * 0.9) * 0.045
+      })
+    }
   }
 
   sceneView.start()
@@ -650,3 +745,10 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
+
+
+
+
+
