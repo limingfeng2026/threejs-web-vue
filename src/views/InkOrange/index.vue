@@ -65,22 +65,22 @@ const options = {
   bgColor: PAPER,
   environment: false,
   shadowMapEnabled: false,
-  camera: { fov: 30, near: 0.1, far: 1000 },
+  camera: { fov: 45, near: 0.1, far: 1000 },
   floor: { enabled: false },
   floorReflection: { enabled: false },
   ambLight: { enabled: false },
   hemiLight: { enabled: false },
   dirLight: { enabled: false },
   // 用 SceneView 自带雾：颜色与宣纸底同色，近处无雾、远处融进纸里
-  fog: { enabled: true, type: 'Fog', color: 0xdfe0d3, near: 820, far: 2050 },
+  fog: { enabled: true, type: 'Fog', color: 0xdfe0d3, near: 680, far: 1780 },
   control: {
     enabled: true,
     enableDamping: true,
-    dampingFactor: 0.08,
+    dampingFactor: 0.1,
     enablePan: true,
     enableZoom: true,
     minDistance: 10,
-    maxDistance: 200,
+    maxDistance: 50,
     minPolarAngle: 0.06,
     maxPolarAngle: Math.PI * 0.45,
   },
@@ -253,12 +253,8 @@ onMounted(() => {
     water.material.uniforms.size.value = 14.0
 
     water.material.onBeforeCompile = (shader) => {
-      // Water 自带着色器没有世界坐标 varying，自己补一个
-      shader.vertexShader = 'varying vec3 vWPos;\n' + shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\n\tvWPos = ( modelMatrix * vec4( position, 1.0 ) ).xyz;',
-      )
-      shader.fragmentShader = 'varying vec3 vWPos;\n' + shader.fragmentShader.replace(
+      // Water 自带顶点着色器已输出 worldPosition，直接复用，不再自造 varying
+      shader.fragmentShader = shader.fragmentShader.replace(
         'gl_FragColor = vec4( outgoingLight, alpha );',
         [
           '// 压掉反射带进来的灰绿，向纸上的水色靠拢',
@@ -267,10 +263,15 @@ onMounted(() => {
           '\tfloat wl = dot( outgoingLight, vec3( 0.299, 0.587, 0.114 ) );',
           '\toutgoingLight = mix( vec3( wl ), outgoingLight, 0.45 );',
           '}',
-          '// 江面首尾两端化开，避免露出水面矩形硬边',
-          'float wz = max( smoothstep( 120.0, 505.0, vWPos.z ),',
-          '                smoothstep( -120.0, -505.0, vWPos.z ) );',
-          'gl_FragColor = vec4( outgoingLight, alpha * ( 1.0 - clamp( wz, 0.0, 1.0 ) ) );',
+          '// 江面四边一起化开：首尾方向 + 两岸方向，都不留矩形硬边',
+          'float wFar = 1.0 - smoothstep( -505.0, -120.0, worldPosition.z );', // 远端
+          'float wNear = smoothstep( 120.0, 505.0, worldPosition.z );',        // 近端
+          'float wz = max( wFar, wNear );',
+          'float ax = abs( worldPosition.x + 96.0 );',
+          'float wx = smoothstep( 96.0, 149.0, ax );',
+          'float wEdge = clamp( max( wz, wx ), 0.0, 1.0 );',
+          'wEdge = wEdge * wEdge * ( 3.0 - 2.0 * wEdge );',
+          'gl_FragColor = vec4( outgoingLight, alpha * ( 1.0 - wEdge ) );',
         ].join('\n\t\t\t\t\t'),
       )
     }
@@ -803,6 +804,9 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
+
 
 
 
