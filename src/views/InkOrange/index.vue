@@ -264,11 +264,11 @@ onMounted(() => {
           '\toutgoingLight = mix( vec3( wl ), outgoingLight, 0.45 );',
           '}',
           '// 江面四边一起化开：首尾方向 + 两岸方向，都不留矩形硬边',
-          'float wFar = 1.0 - smoothstep( -505.0, -120.0, worldPosition.z );', // 远端
-          'float wNear = smoothstep( 120.0, 505.0, worldPosition.z );',        // 近端
+          'float wFar = 1.0 - smoothstep( -505.0, -400.0, worldPosition.z );', // 远端
+          'float wNear = smoothstep( 400.0, 505.0, worldPosition.z );',        // 近端
           'float wz = max( wFar, wNear );',
           'float ax = abs( worldPosition.x + 96.0 );',
-          'float wx = smoothstep( 96.0, 149.0, ax );',
+          'float wx = smoothstep( 132.0, 149.0, ax );',
           'float wEdge = clamp( max( wz, wx ), 0.0, 1.0 );',
           'wEdge = wEdge * wEdge * ( 3.0 - 2.0 * wEdge );',
           'gl_FragColor = vec4( outgoingLight, alpha * ( 1.0 - wEdge ) );',
@@ -434,7 +434,7 @@ onMounted(() => {
       const edgeU = {
         uBMin: { value: new THREE.Vector2(box.min.x, box.min.z) },
         uBMax: { value: new THREE.Vector2(box.max.x, box.max.z) },
-        uEdge: { value: 210 },
+        uEdge: { value: 130 },
       }
       root.traverse((obj) => {
         if (!obj.isMesh) return
@@ -481,7 +481,7 @@ onMounted(() => {
                 'vec2 ctr = ( uBMin + uBMax ) * 0.5;',
                 'vec2 halfSize = ( uBMax - uBMin ) * 0.5;',
                 'float rr = length( ( vWP.xz - ctr ) / halfSize );',
-                'float radial = 1.0 - smoothstep( 0.62, 1.06, rr );',
+                'float radial = 1.0 - smoothstep( 0.86, 1.02, rr );',
                 'float fEdge = clamp( fx * fz, 0.0, 1.0 ) * radial;',
                 'gl_FragColor.a *= fEdge * fEdge * ( 3.0 - 2.0 * fEdge );',
                 '#include <colorspace_fragment>',
@@ -804,6 +804,7 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
 
 
 
