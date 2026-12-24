@@ -397,6 +397,126 @@ onMounted(() => {
     sceneView.scene.add(water)
   }
 
+  // ===== 烟囱与炊烟：囱体按房屋包围盒自动定位，烟用屏幕对齐粒子 =====
+  const CHIMNEY_POS = []
+  const SMOKING = new Set(['L1', 'L3', 'R1'])
+  let smoke = null
+
+  const makePuffTexture = () => {
+    const c = document.createElement('canvas')
+    c.width = c.height = 64
+    const g = c.getContext('2d')
+    const grad = g.createRadialGradient(32, 32, 1, 32, 32, 31)
+    grad.addColorStop(0, 'rgba(255,255,255,1)')
+    grad.addColorStop(0.45, 'rgba(255,255,255,0.88)')
+    grad.addColorStop(0.78, 'rgba(252,250,245,0.28)')
+    grad.addColorStop(1, 'rgba(250,248,242,0)')
+    g.fillStyle = grad
+    g.fillRect(0, 0, 64, 64)
+    return new THREE.CanvasTexture(c)
+  }
+
+  const addChimneys = (root) => {
+    root.updateMatrixWorld(true)
+    const boxes = {}
+    root.traverse((o) => {
+      const m = /^SM_house_(\w+)_(body|roof)$/.exec(o.name)
+      if (!m) return
+      boxes[m[1]] = boxes[m[1]] || {}
+      boxes[m[1]][m[2]] = new THREE.Box3().setFromObject(o)
+    })
+
+    const shaftMat = new THREE.MeshBasicMaterial({ color: 0x4d524d })
+    const capMat = new THREE.MeshBasicMaterial({ color: 0x33382f })
+    const group = new THREE.Group()
+    CHIMNEY_POS.length = 0
+
+    Object.keys(boxes).forEach((key, i) => {
+      const { body, roof } = boxes[key]
+      if (!body || !roof) return
+      const side = i % 2 ? 1 : -1
+      const cx = (body.min.x + body.max.x) / 2
+      const cz = (body.min.z + body.max.z) / 2
+      const x = cx + side * ((roof.max.x - roof.min.x) / 2) * 0.44
+      const z = cz + side * 0.6
+      const base = body.max.y - 1
+      const top = roof.max.y + 1.7
+
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(1.5, top - base, 1.5), shaftMat)
+      shaft.position.set(x, (base + top) / 2, z)
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.55, 2.1), capMat)
+      cap.position.set(x, top + 0.1, z)
+      group.add(shaft, cap)
+
+      // 只留三处炊烟：左村两栋 + 右村一栋，其余烟囱静默
+      if (SMOKING.has(key)) {
+        CHIMNEY_POS.push(new THREE.Vector3(x, top + 0.4, z))
+      }
+    })
+
+    sceneView.scene.add(group)
+  }
+
+  const addSmoke = () => {
+    const count = CHIMNEY_POS.length
+    if (!count) return
+    const per = 26
+    const total = count * per
+    const origins = new Float32Array(total * 3)
+    const seeds = new Float32Array(total)
+    for (let i = 0; i < total; i++) {
+      const p = CHIMNEY_POS[i % count]
+      origins[i * 3] = p.x
+      origins[i * 3 + 1] = p.y
+      origins[i * 3 + 2] = p.z
+      seeds[i] = Math.random()
+    }
+
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(origins.slice(), 3))
+    geo.setAttribute('aOrigin', new THREE.BufferAttribute(origins, 3))
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1))
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uTime: uTime, uPx: { value: 1 }, uTex: { value: makePuffTexture() } },
+      // 粒子在着色器里自己算上升与扩散，正交相机下按像素/世界单位换算尺寸
+      vertexShader: [
+        'uniform float uTime;',
+        'uniform float uPx;',
+        'attribute vec3 aOrigin;',
+        'attribute float aSeed;',
+        'varying float vLife;',
+        'void main() {',
+        '\tfloat life = fract( uTime * 0.13 + aSeed );',
+        '\tvLife = life;',
+        '\tvec3 p = aOrigin;',
+        '\tp.x += life * 9.5 + sin( aSeed * 6.28 + life * 3.4 ) * 2.6 * life;',
+        '\tp.z += life * 3.2 + cos( aSeed * 4.7 + life * 2.6 ) * 1.8 * life;',
+        '\tp.y += life * 10.5 + life * life * 4.0;',
+        '\tgl_Position = projectionMatrix * modelViewMatrix * vec4( p, 1.0 );',
+        '\tgl_PointSize = mix( 2.2, 14.5, life ) * uPx;',
+        '}',
+      ].join('\n'),
+      fragmentShader: [
+        'uniform sampler2D uTex;',
+        'varying float vLife;',
+        'void main() {',
+        '\tvec4 tex = texture2D( uTex, gl_PointCoord );',
+        '\tfloat fade = smoothstep( 0.0, 0.10, vLife ) * ( 1.0 - smoothstep( 0.45, 1.0, vLife ) );',
+        '\tvec3 col = mix( vec3( 0.80, 0.80, 0.78 ), vec3( 0.99, 0.98, 0.95 ), pow( tex.a, 0.55 ) );',
+        '\tgl_FragColor = vec4( col, tex.a * fade * 0.72 );',
+        '}',
+      ].join('\n'),
+      transparent: true,
+      depthWrite: false,
+    })
+
+    smoke = new THREE.Points(geo, mat)
+    smoke.frustumCulled = false
+    smoke.renderOrder = 3
+    sceneView.scene.add(smoke)
+  }
+
   // 兜底：重模型在弱设备上加载慢，超时也先揭开画面（须先声明，回调里会引用）
   const loadGuard = setTimeout(() => { if (alive) loading.value = false }, 9000)
 
@@ -434,6 +554,8 @@ onMounted(() => {
       addAnnotations()
       addGeese()
       addWater()
+      addChimneys(root)
+      addSmoke()
       loading.value = false
       clearTimeout(loadGuard)
       startFlyIn()
@@ -451,6 +573,11 @@ onMounted(() => {
     uTime.value = elapsed
     updateGeese(elapsed)
     if (water) water.material.uniforms.time.value += delta * 0.28
+    // 正交相机：把世界单位换算成绘制缓冲像素，缩放时烟团尺寸才跟着镜头走
+    if (smoke) {
+      const px = sceneView.renderer.domElement.height / 2
+      smoke.material.uniforms.uPx.value = px * sceneView.camera.projectionMatrix.elements[5]
+    }
   }
 
   // 拖动/缩放后标注要跟着机位重算
