@@ -71,7 +71,8 @@ const options = {
   ambLight: { enabled: false },
   hemiLight: { enabled: false },
   dirLight: { enabled: false },
-  fog: { enabled: false },
+  // 用 SceneView 自带雾：颜色与宣纸底同色，近处无雾、远处融进纸里
+  fog: { enabled: true, type: 'Fog', color: 0xf2e8d6, near: 980, far: 2350 },
   control: {
     enabled: true,
     enableDamping: true,
@@ -79,8 +80,8 @@ const options = {
     enablePan: true,
     enableZoom: true,
 
-    minDistance: 70,
-    maxDistance: 2200,
+    minDistance: 80,
+    maxDistance: 3400,
     minPolarAngle: 0.06,
     maxPolarAngle: Math.PI * 0.495,
   },
@@ -102,9 +103,9 @@ let alive = true
 let onResize = null
 
 // 透视相机：站在江上高处俯看两岸，机位与 Blender 正交图同角度
-const FOV = 32
-const HOME = new THREE.Vector3(-55, 400, 340)
-const TARGET = new THREE.Vector3(-55, 0, 40)
+const FOV = 38
+const HOME = new THREE.Vector3(-60, 330, 700)
+const TARGET = new THREE.Vector3(-60, 46, 30)
 let orthoCam = null
 
 // 宣纸底：暖白纤维噪点 + 折痕晕染，作场景背景
@@ -183,8 +184,8 @@ onMounted(() => {
       if (controls) {
         controls.object = orthoCam
         controls.target.copy(TARGET)
-        controls.minDistance = 70
-        controls.maxDistance = 2200
+        controls.minDistance = 80
+        controls.maxDistance = 3400
         controls.update()
       }
     }
@@ -199,7 +200,7 @@ onMounted(() => {
 
   // 落墨后由远及近推进
   const FLY_MS = 3200
-  const FLY_FROM = new THREE.Vector3(-380, 1200, 1300)
+  const FLY_FROM = new THREE.Vector3(-520, 2100, 1900)
   const startFlyIn = () => {
     if (!orthoCam) return
     orthoCam.position.copy(FLY_FROM)
@@ -240,7 +241,7 @@ onMounted(() => {
     tex.wrapT = THREE.RepeatWrapping
     tex.repeat.set(6, 14)
 
-    water = new Water(new THREE.PlaneGeometry(300, 1700, 1, 1), {
+    water = new Water(new THREE.PlaneGeometry(300, 1040, 1, 1), {
       textureWidth: 256,
       textureHeight: 256,
       waterNormals: tex,
@@ -248,7 +249,7 @@ onMounted(() => {
       sunColor: 0xa8b0aa,
       waterColor: 0xa9b4ae,
       distortionScale: 0.1,
-      fog: false,
+      fog: true,
     })
     water.material.uniforms.size.value = 14.0
 
@@ -262,10 +263,10 @@ onMounted(() => {
           '\tfloat wl = dot( outgoingLight, vec3( 0.299, 0.587, 0.114 ) );',
           '\toutgoingLight = mix( vec3( wl ), outgoingLight, 0.45 );',
           '}',
-          '// 远江渐隐入雾，雾色与宣纸底同色，收住画面上缘',
-          'float mist = clamp( ( -vWorldPosition.z - 360.0 ) / 230.0, 0.0, 1.0 );',
-          'outgoingLight = mix( outgoingLight, vec3( 0.949, 0.910, 0.847 ), mist * 0.62 );',
-          'gl_FragColor = vec4( outgoingLight, alpha );',
+          '// 江面首尾两端化开，避免露出水面矩形硬边',
+          'float wz = max( smoothstep( 400.0, 505.0, vWorldPosition.z ),',
+          '                smoothstep( -400.0, -505.0, vWorldPosition.z ) );',
+          'gl_FragColor = vec4( outgoingLight, alpha * ( 1.0 - clamp( wz, 0.0, 1.0 ) ) );',
         ].join('\n\t\t\t\t\t'),
       )
     }
@@ -274,7 +275,7 @@ onMounted(() => {
     water.material.transparent = true
     water.material.depthWrite = false
     water.rotation.x = -Math.PI / 2
-    water.position.set(-96, -2.6, 60)
+    water.position.set(-96, -2.6, 20)
     water.renderOrder = 2
     sceneView.scene.add(water)
   }
@@ -331,7 +332,8 @@ onMounted(() => {
     boats = BOATS.map((b) => {
       const g = makeBoat(b.s)
       g.position.set(b.x, -2.1, b.z)
-      g.rotation.y = b.a
+      // 船身长轴沿江（z 向），船头指向行进方向
+      g.rotation.y = b.sp > 0 ? -Math.PI / 2 : Math.PI / 2
       sceneView.scene.add(g)
       return { g, b, t: Math.random() * Math.PI * 2 }
     })
@@ -421,6 +423,14 @@ onMounted(() => {
     (gltf) => {
       if (!alive) return
       const root = gltf.scene
+      // 地形外轮廓：四周一圈渐隐，避免看见模型硬边
+      root.updateWorldMatrix(true, true)
+      const box = new THREE.Box3().setFromObject(root)
+      const edgeU = {
+        uBMin: { value: new THREE.Vector2(box.min.x, box.min.z) },
+        uBMax: { value: new THREE.Vector2(box.max.x, box.max.z) },
+        uEdge: { value: 62 },
+      }
       root.traverse((obj) => {
         if (!obj.isMesh) return
         obj.castShadow = false
@@ -430,24 +440,43 @@ onMounted(() => {
           vertexColors: true,
           side: THREE.DoubleSide,
           depthWrite: true,
+          transparent: true,
           color: 0xffffff,
         })
         mat.onBeforeCompile = (shader) => {
-          shader.fragmentShader = shader.fragmentShader.replace(
-            '#include <color_fragment>',
-            [
-              '#include <color_fragment>',
-              '{',
-              '\tvec3 c = diffuseColor.rgb;',
-              '\tfloat l = dot( c, vec3( 0.299, 0.587, 0.114 ) );',
-              '\tc = pow( c, vec3( 0.55 ) );',            // 提亮，抵掉顶点色偏暗
-              '\tc = mix( vec3( l ), c, 0.66 );',         // 降饱和，向墨色靠
-              '\tc = mix( c, vec3( 0.949, 0.910, 0.847 ), 0.06 );', // 纸上留白感
-              '\tc = pow( c, vec3( 1.16 ) );',            // 收对比，压住灰
-              '\tdiffuseColor.rgb = c;',
-              '}',
-            ].join('\n'),
+          Object.assign(shader.uniforms, edgeU)
+          shader.vertexShader = 'varying vec3 vWP;\n' + shader.vertexShader.replace(
+            '#include <project_vertex>',
+            '#include <project_vertex>\n\tvWP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;',
           )
+          shader.fragmentShader = 'varying vec3 vWP;\n'
+            + 'uniform vec2 uBMin;\nuniform vec2 uBMax;\nuniform float uEdge;\n'
+            + shader.fragmentShader.replace(
+              '#include <color_fragment>',
+              [
+                '#include <color_fragment>',
+                '{',
+                '\tvec3 c = diffuseColor.rgb;',
+                '\tfloat l = dot( c, vec3( 0.299, 0.587, 0.114 ) );',
+                '\tc = pow( c, vec3( 0.55 ) );',            // 提亮，抵掉顶点色偏暗
+                '\tc = mix( vec3( l ), c, 0.66 );',         // 降饱和，向墨色靠
+                '\tc = mix( c, vec3( 0.92, 0.88, 0.80 ), 0.06 );', // 纸上留白感
+                '\tc = pow( c, vec3( 1.16 ) );',            // 收对比，压住灰
+                '\tdiffuseColor.rgb = c;',
+                '}',
+              ].join('\n'),
+            ).replace(
+              '#include <colorspace_fragment>',
+              [
+                '// 地块边界化开：四边按距离渐隐，不出现直线硬边',
+                'float fx = smoothstep( 0.0, uEdge, vWP.x - uBMin.x )',
+                '         * smoothstep( 0.0, uEdge, uBMax.x - vWP.x );',
+                'float fz = smoothstep( 0.0, uEdge, vWP.z - uBMin.y )',
+                '         * smoothstep( 0.0, uEdge, uBMax.y - vWP.z );',
+                'gl_FragColor.a *= clamp( fx * fz, 0.0, 1.0 );',
+                '#include <colorspace_fragment>',
+              ].join('\n'),
+            )
         }
         obj.material = mat
       })
@@ -478,8 +507,12 @@ onMounted(() => {
         o.g.position.z += o.b.sp * delta
         if (o.g.position.z > 460) o.g.position.z = -460
         if (o.g.position.z < -460) o.g.position.z = 460
+        // 顺着江心缓弯横移，不贴岸
+        o.g.position.x = o.b.x + Math.sin(o.g.position.z * 0.012 + o.t * 0.2) * 3.2
         o.g.position.y = -2.1 + Math.sin(o.t * 1.3) * 0.32
-        o.g.rotation.z = Math.sin(o.t * 0.9) * 0.045
+        // 船艏随流向微摆
+        o.g.rotation.y = (o.b.sp > 0 ? -Math.PI / 2 : Math.PI / 2) + Math.sin(o.t * 0.7) * 0.03
+        o.g.rotation.z = Math.sin(o.t * 0.9) * 0.035
       })
     }
   }
@@ -761,6 +794,13 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
+
+
+
+
+
 
 
 
