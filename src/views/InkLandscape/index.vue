@@ -44,6 +44,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import * as THREE from 'three'
 import TWEEN from 'three/examples/jsm/libs/tween.module'
+import { Water } from 'three/examples/jsm/objects/Water.js'
 import SceneView from '@/components/SceneView/index.js'
 
 const { t } = useI18n()
@@ -65,6 +66,16 @@ let alive = true
 let onResize = null
 
 const MODEL_URL = `${import.meta.env.BASE_URL}models/ink-landscape/autumn-river-v2.glb`
+const WATER_NORMAL_URL = `${import.meta.env.BASE_URL}3d/textures/waternormals.png`
+
+// 三群大雁：圆心 / 高度 / 半径 / 椭圆压扁 / 角速度（负号反向盘旋）
+// 高度按 14° 俯角的正交画幅反推，太高会飞出画面上沿
+const FLOCKS = [
+  { cx: -22, cy: 40, cz: -148, r: 32, squash: 0.52, speed: 0.085, n: 17 },
+  { cx: 36, cy: 45, cz: -134, r: 24, squash: 0.58, speed: -0.11, n: 13 },
+  { cx: -56, cy: 34, cz: -166, r: 27, squash: 0.46, speed: 0.068, n: 12 },
+]
+const GEESE_COUNT = FLOCKS.reduce((s, f) => s + f.n, 0)
 
 const options = {
   bgColor: 0xe7ddce,
@@ -225,6 +236,120 @@ onMounted(() => {
     ).then(() => setTimeout(applyOrtho, 0))
   }
 
+  // ===== 大雁群 / 水面：每帧更新用到的句柄与共享时钟 =====
+  const uTime = { value: 0 }
+  const clock = new THREE.Clock()
+  const dummy = new THREE.Object3D()
+  const tmpEuler = new THREE.Euler()
+  let geese = null
+  let geeseData = []
+  let water = null
+
+  // 头朝 +z，两翼向后张开成"人"字，翼尖靠相位上下摆
+  const addGeese = () => {
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+      0, 0, 0.42,
+      -0.09, 0, -0.02, 0.09, 0, -0.02,
+      -1.02, 0, -0.64, 1.02, 0, -0.64,
+    ]), 3))
+    geo.setIndex([0, 1, 3, 0, 4, 2])
+
+    const phases = new Float32Array(GEESE_COUNT)
+    for (let i = 0; i < GEESE_COUNT; i++) phases[i] = Math.random() * Math.PI * 2
+    geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phases, 1))
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x3d4441,
+      transparent: true,
+      opacity: 0.74,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = uTime
+      sh.vertexShader = sh.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uTime;\nattribute float aPhase;',
+        )
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\ntransformed.y += abs(position.x) * sin(uTime * 5.6 + aPhase) * 0.55;',
+        )
+    }
+
+    geeseData = []
+    FLOCKS.forEach((f) => {
+      for (let i = 0; i < f.n; i++) {
+        const ratio = i / Math.max(f.n - 1, 1)
+        geeseData.push({
+          cx: f.cx,
+          cz: f.cz,
+          cy: f.cy + (Math.random() - 0.5) * 4.5,
+          r: f.r * (0.68 + Math.random() * 0.46),
+          squash: f.squash,
+          speed: f.speed * (0.85 + Math.random() * 0.3),
+          phase: ratio * Math.PI * 1.7 + Math.random() * 0.4,
+          scale: 0.85 + Math.random() * 0.5,
+          bob: Math.random() * Math.PI * 2,
+        })
+      }
+    })
+
+    geese = new THREE.InstancedMesh(geo, mat, GEESE_COUNT)
+    geese.frustumCulled = false
+    sceneView.scene.add(geese)
+  }
+
+  const updateGeese = (elapsed) => {
+    if (!geese) return
+    for (let i = 0; i < geeseData.length; i++) {
+      const g = geeseData[i]
+      const a = g.phase + elapsed * g.speed
+      dummy.position.set(
+        g.cx + Math.cos(a) * g.r,
+        g.cy + Math.sin(elapsed * 0.55 + g.bob) * 0.9,
+        g.cz + Math.sin(a) * g.r * g.squash,
+      )
+      // 头朝切线，再向圆心侧倾，否则近乎平视会把翼展看扁成一条线
+      const yaw = Math.atan2(-Math.sin(a) * g.speed, Math.cos(a) * g.squash * g.speed)
+      dummy.quaternion.setFromEuler(tmpEuler.set(0, yaw, 0))
+      dummy.rotateZ(-Math.sign(g.speed) * 1.15)
+      dummy.scale.setScalar(g.scale)
+      dummy.updateMatrix()
+      geese.setMatrixAt(i, dummy.matrix)
+    }
+    geese.instanceMatrix.needsUpdate = true
+  }
+
+  // 官方 Water 只铺中前景江面，远处仍留纸色平涂（近水有纹、远水留白的传统水法）
+  const addWater = () => {
+    const tex = new THREE.TextureLoader().load(WATER_NORMAL_URL)
+    tex.wrapS = THREE.RepeatWrapping
+    tex.wrapT = THREE.RepeatWrapping
+    tex.repeat.set(9, 5)
+
+    water = new Water(new THREE.PlaneGeometry(380, 312, 1, 1), {
+      textureWidth: 512,
+      textureHeight: 512,
+      waterNormals: tex,
+      sunDirection: new THREE.Vector3(0.2, 0.92, 0.34).normalize(),
+      sunColor: 0xf2ebda,
+      waterColor: 0xeae1cf,
+      distortionScale: 0.18,
+      fog: false,
+    })
+    water.material.uniforms.size.value = 11.0
+    water.material.uniforms.alpha.value = 0.52
+    water.material.transparent = true
+    water.material.depthWrite = false
+    water.rotation.x = -Math.PI / 2
+    water.position.set(0, 0.12, -35)
+    water.renderOrder = 2
+    sceneView.scene.add(water)
+  }
+
   // 兜底：重模型在弱设备上加载慢，超时也先揭开画面（须先声明，回调里会引用）
   const loadGuard = setTimeout(() => { if (alive) loading.value = false }, 9000)
 
@@ -255,6 +380,8 @@ onMounted(() => {
       })
       sceneView.scene.add(root)
       addAnnotations()
+      addGeese()
+      addWater()
       loading.value = false
       clearTimeout(loadGuard)
       startFlyIn()
@@ -265,6 +392,14 @@ onMounted(() => {
       clearTimeout(loadGuard)
     }
   )
+
+  // 大雁盘旋 + 水面流动：走组件的每帧回调，不自建渲染循环
+  sceneView.animateCallback = (delta) => {
+    const elapsed = clock.getElapsedTime()
+    uTime.value = elapsed
+    updateGeese(elapsed)
+    if (water) water.material.uniforms.time.value += delta * 0.28
+  }
 
   // 拖动/缩放后标注要跟着机位重算
   sceneView.start()
