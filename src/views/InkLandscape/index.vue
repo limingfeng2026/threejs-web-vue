@@ -432,6 +432,8 @@ onMounted(() => {
     CHIMNEY_POS.length = 0
 
     Object.keys(boxes).forEach((key, i) => {
+      // 只给冒烟的三栋立囱：左村两栋 + 右村一栋
+      if (!SMOKING.has(key)) return
       const { body, roof } = boxes[key]
       if (!body || !roof) return
       const side = i % 2 ? 1 : -1
@@ -448,10 +450,7 @@ onMounted(() => {
       cap.position.set(x, top + 0.1, z)
       group.add(shaft, cap)
 
-      // 只留三处炊烟：左村两栋 + 右村一栋，其余烟囱静默
-      if (SMOKING.has(key)) {
-        CHIMNEY_POS.push(new THREE.Vector3(x, top + 0.4, z))
-      }
+      CHIMNEY_POS.push(new THREE.Vector3(x, top + 0.4, z))
     })
 
     sceneView.scene.add(group)
