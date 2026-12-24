@@ -72,7 +72,7 @@ const options = {
   hemiLight: { enabled: false },
   dirLight: { enabled: false },
   // 用 SceneView 自带雾：颜色与宣纸底同色，近处无雾、远处融进纸里
-  fog: { enabled: true, type: 'Fog', color: 0xdfe0d3, near: 980, far: 2350 },
+  fog: { enabled: true, type: 'Fog', color: 0xdfe0d3, near: 820, far: 2050 },
   control: {
     enabled: true,
     enableDamping: true,
@@ -268,8 +268,8 @@ onMounted(() => {
           '\toutgoingLight = mix( vec3( wl ), outgoingLight, 0.45 );',
           '}',
           '// 江面首尾两端化开，避免露出水面矩形硬边',
-          'float wz = max( smoothstep( 240.0, 505.0, vWPos.z ),',
-          '                smoothstep( -240.0, -505.0, vWPos.z ) );',
+          'float wz = max( smoothstep( 120.0, 505.0, vWPos.z ),',
+          '                smoothstep( -120.0, -505.0, vWPos.z ) );',
           'gl_FragColor = vec4( outgoingLight, alpha * ( 1.0 - clamp( wz, 0.0, 1.0 ) ) );',
         ].join('\n\t\t\t\t\t'),
       )
@@ -433,7 +433,7 @@ onMounted(() => {
       const edgeU = {
         uBMin: { value: new THREE.Vector2(box.min.x, box.min.z) },
         uBMax: { value: new THREE.Vector2(box.max.x, box.max.z) },
-        uEdge: { value: 125 },
+        uEdge: { value: 210 },
       }
       root.traverse((obj) => {
         if (!obj.isMesh) return
@@ -472,12 +472,17 @@ onMounted(() => {
             ).replace(
               '#include <colorspace_fragment>',
               [
-                '// 地块边界化开：四边按距离渐隐，不出现直线硬边',
+                '// 地块边界化开：四边按距离长渐变，再叠一层由中心向外的椭圆晕开',
                 'float fx = smoothstep( 0.0, uEdge, vWP.x - uBMin.x )',
                 '         * smoothstep( 0.0, uEdge, uBMax.x - vWP.x );',
                 'float fz = smoothstep( 0.0, uEdge, vWP.z - uBMin.y )',
                 '         * smoothstep( 0.0, uEdge, uBMax.y - vWP.z );',
-                'gl_FragColor.a *= clamp( fx * fz, 0.0, 1.0 );',
+                'vec2 ctr = ( uBMin + uBMax ) * 0.5;',
+                'vec2 halfSize = ( uBMax - uBMin ) * 0.5;',
+                'float rr = length( ( vWP.xz - ctr ) / halfSize );',
+                'float radial = 1.0 - smoothstep( 0.62, 1.06, rr );',
+                'float fEdge = clamp( fx * fz, 0.0, 1.0 ) * radial;',
+                'gl_FragColor.a *= fEdge * fEdge * ( 3.0 - 2.0 * fEdge );',
                 '#include <colorspace_fragment>',
               ].join('\n'),
             )
@@ -798,6 +803,8 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
 
 
 
