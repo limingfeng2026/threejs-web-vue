@@ -111,6 +111,12 @@ const routes = [
     meta: { titleKey: 'inkLandscape.title', scene: true },
   },
   {
+    path: '/ink-orange',
+    name: 'InkOrange',
+    component: () => import('@/views/InkOrange/index.vue'),
+    meta: { titleKey: 'inkOrange.title', scene: true },
+  },
+  {
     path: '/model-library',
     name: 'ModelLibrary',
     component: () => import('@/views/ModelLibrary/index.vue'),

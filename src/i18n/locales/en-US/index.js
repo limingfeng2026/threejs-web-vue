@@ -79,6 +79,10 @@ export default {
       title: 'Autumn River Sketch',
       desc: 'A light-ochre ink landscape: receding mountains fade layer by layer, the river is left largely blank, and the near bank holds white walls, dark tiles and a red-leaved autumn tree with a canopied boat.',
     },
+    inkOrange: {
+      title: 'Orange Isle in Ink',
+      desc: 'An ink landscape modelled from a satellite view of the Xiang River: an S-curved channel, a long narrow isle, Yuelu ridges on the west bank, and a far gorge dissolving into mist.',
+    },
     modelLibrary: {
       title: 'Model Library · Showcase',
       desc: 'Twenty million triangles delivered in 6MB: Draco for geometry, WebP for textures, not a single detail dropped, auto-framed with a slow turntable.',

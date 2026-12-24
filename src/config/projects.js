@@ -121,6 +121,12 @@ export const projectList = [
     thumbnail: thumb('ink-landscape.jpg'),
   },
   {
+    path: '/ink-orange',
+    key: 'inkOrange',
+    tags: ['inkArt', 'glbModel'],
+    thumbnail: thumb('ink-orange.jpg'),
+  },
+  {
     path: '/chem-lab',
     key: 'chemLab',
     tags: ['glbModel', 'sceneBuild', 'flame'],
