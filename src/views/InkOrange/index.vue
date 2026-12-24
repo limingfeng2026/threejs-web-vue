@@ -79,10 +79,10 @@ const options = {
     dampingFactor: 0.1,
     enablePan: true,
     enableZoom: true,
-    minDistance: 10,
-    maxDistance: 50,
+    minDistance: 5,
+    maxDistance: 30,
     minPolarAngle: 0.06,
-    maxPolarAngle: Math.PI * 0.45,
+    maxPolarAngle: Math.PI * 0.5,
   },
   postProcessing: {
     enabled: true,
@@ -434,7 +434,7 @@ onMounted(() => {
       const edgeU = {
         uBMin: { value: new THREE.Vector2(box.min.x, box.min.z) },
         uBMax: { value: new THREE.Vector2(box.max.x, box.max.z) },
-        uEdge: { value: 130 },
+        uEdge: { value: 190 },
       }
       root.traverse((obj) => {
         if (!obj.isMesh) return
@@ -473,16 +473,12 @@ onMounted(() => {
             ).replace(
               '#include <colorspace_fragment>',
               [
-                '// 地块边界化开：四边按距离长渐变，再叠一层由中心向外的椭圆晕开',
+                '// 地块边界化开：只沿四条边按距离渐隐，不做圆形裁剪',
                 'float fx = smoothstep( 0.0, uEdge, vWP.x - uBMin.x )',
                 '         * smoothstep( 0.0, uEdge, uBMax.x - vWP.x );',
                 'float fz = smoothstep( 0.0, uEdge, vWP.z - uBMin.y )',
                 '         * smoothstep( 0.0, uEdge, uBMax.y - vWP.z );',
-                'vec2 ctr = ( uBMin + uBMax ) * 0.5;',
-                'vec2 halfSize = ( uBMax - uBMin ) * 0.5;',
-                'float rr = length( ( vWP.xz - ctr ) / halfSize );',
-                'float radial = 1.0 - smoothstep( 0.86, 1.02, rr );',
-                'float fEdge = clamp( fx * fz, 0.0, 1.0 ) * radial;',
+                'float fEdge = clamp( fx * fz, 0.0, 1.0 );',
                 'gl_FragColor.a *= fEdge * fEdge * ( 3.0 - 2.0 * fEdge );',
                 '#include <colorspace_fragment>',
               ].join('\n'),
@@ -804,6 +800,7 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
 
 
 
