@@ -156,26 +156,24 @@ onMounted(() => {
   const applyOrtho = () => {
     const el = container.value
     if (!el) return
-    const vw = window.innerWidth
-    const vh = window.innerHeight
-    let ch = vh
-    // 视口比画更窄时把画布压成 16:9 居中，避免上下大片空白
-    if (vw / vh < 16 / 9) {
-      ch = Math.floor((vw * 9) / 16)
-      el.style.height = `${ch}px`
-      el.style.top = '50%'
-      el.style.bottom = 'auto'
-      el.style.transform = 'translateY(-50%)'
+    // 画布始终铺满视口，不再按比例压扁
+    el.style.height = ''
+    el.style.top = ''
+    el.style.bottom = ''
+    el.style.transform = ''
+
+    const aspect = window.innerWidth / Math.max(window.innerHeight, 1)
+    const targetAspect = 16 / 9
+    // 画幅按 16:9 构图 contain：短边定尺寸，长边外扩多看到画幅外的纸色
+    let halfW
+    let halfH
+    if (aspect >= targetAspect) {
+      halfH = ORTHO_W / 2 / targetAspect
+      halfW = halfH * aspect
     } else {
-      el.style.height = ''
-      el.style.top = ''
-      el.style.bottom = ''
-      el.style.transform = ''
+      halfW = ORTHO_W / 2
+      halfH = halfW / aspect
     }
-    // 以高度为基准取景：纵向构图恒定完整，窗口更宽时只是左右多看到画幅外
-    const aspect = vw / Math.max(ch, 1)
-    const halfH = ORTHO_W / 2 / (16 / 9)
-    const halfW = halfH * aspect
     if (!orthoCam) {
       orthoCam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 1, 1200)
       orthoCam.position.set(0, 68.5, 122.5)
@@ -242,12 +240,20 @@ onMounted(() => {
         const e = 1 - v.distanceTo(HOME) / total
         const w = FLY_W + (ORTHO_W - FLY_W) * e
         const aspect = window.innerWidth / Math.max(window.innerHeight, 1)
-        // 与 applyOrtho 同口径：高度定画幅，宽度按比例外扩
-        const hh = w / 2 / (16 / 9)
+        // 与 applyOrtho 同口径的 16:9 contain
+        let hw
+        let hh
+        if (aspect >= 16 / 9) {
+          hh = w / 2 / (16 / 9)
+          hw = hh * aspect
+        } else {
+          hw = w / 2
+          hh = hw / aspect
+        }
         orthoCam.top = hh
         orthoCam.bottom = -hh
-        orthoCam.left = -hh * aspect
-        orthoCam.right = hh * aspect
+        orthoCam.left = -hw
+        orthoCam.right = hw
         orthoCam.zoom = 1
         orthoCam.updateProjectionMatrix()
       },
@@ -349,8 +355,8 @@ onMounted(() => {
     tex.wrapT = THREE.RepeatWrapping
     tex.repeat.set(9, 5)
 
-    // 尺寸与位置严格对齐 GLB 里的 SM_water：x ±374、z 120..-300，中心 z=-90
-    water = new Water(new THREE.PlaneGeometry(748, 420, 1, 1), {
+    // 平面 z 从 260 铺到 -300（近端越过画幅下沿），保证画面底部满水，淡出全落在画布外
+    water = new Water(new THREE.PlaneGeometry(748, 560, 1, 1), {
       // 低分辨率反射图自带模糊，避免掠射角下把山影采成硬横带
       textureWidth: 256,
       textureHeight: 256,
@@ -371,8 +377,8 @@ onMounted(() => {
         [
           '// 向纸上的水色靠拢，压掉反射带来的灰绿与偏暗',
           'outgoingLight = mix( vec3( 0.631, 0.636, 0.651 ), outgoingLight, 0.35 );',
-          '// 平面范围 x ±374 / z 120..-300，中心 (0,-90)；按到四边的归一化距离淡出，消掉矩形硬边',
-          'float nz = ( worldPosition.z + 90.0 ) / 210.0;',
+          '// 平面范围 x ±374 / z 260..-300，中心 (0,-20)；按到四边的归一化距离淡出，消掉矩形硬边',
+          'float nz = ( worldPosition.z + 20.0 ) / 280.0;',
           'float fadeFar = smoothstep( 0.55, 1.0, -nz );',
           'float fadeNear = smoothstep( 0.90, 1.0, nz );',
           'float fadeSide = smoothstep( 0.88, 1.0, abs( worldPosition.x ) / 374.0 );',
@@ -386,7 +392,7 @@ onMounted(() => {
     water.material.transparent = true
     water.material.depthWrite = false
     water.rotation.x = -Math.PI / 2
-    water.position.set(0, 0.15, -90)
+    water.position.set(0, 0.15, -20)
     water.renderOrder = 2
     sceneView.scene.add(water)
   }
