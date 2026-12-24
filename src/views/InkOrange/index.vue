@@ -50,7 +50,7 @@ const { t } = useI18n()
 const container = ref(null)
 const loading = ref(true)
 
-const PAPER = 0xe7ddce
+const PAPER = 0xdfe0d3
 const MODEL_URL = `${import.meta.env.BASE_URL}models/ink-orange/orange-isle-v1.glb`
 const WATER_NORMAL_URL = `${import.meta.env.BASE_URL}3d/textures/waternormals.png`
 
@@ -72,7 +72,7 @@ const options = {
   hemiLight: { enabled: false },
   dirLight: { enabled: false },
   // 用 SceneView 自带雾：颜色与宣纸底同色，近处无雾、远处融进纸里
-  fog: { enabled: true, type: 'Fog', color: 0xf2e8d6, near: 980, far: 2350 },
+  fog: { enabled: true, type: 'Fog', color: 0xdfe0d3, near: 980, far: 2350 },
   control: {
     enabled: true,
     enableDamping: true,
@@ -115,7 +115,7 @@ const makePaper = () => {
   cv.width = S
   cv.height = S
   const g = cv.getContext('2d')
-  g.fillStyle = '#f2e8d6'
+  g.fillStyle = '#dfe0d3'
   g.fillRect(0, 0, S, S)
   // 大块晕染
   for (let i = 0; i < 90; i++) {
@@ -124,7 +124,7 @@ const makePaper = () => {
     const r = 40 + Math.random() * 180
     const grd = g.createRadialGradient(x, y, 0, x, y, r)
     const dark = Math.random() > 0.5
-    grd.addColorStop(0, dark ? 'rgba(196,180,152,0.055)' : 'rgba(255,252,244,0.075)')
+    grd.addColorStop(0, dark ? 'rgba(158,166,148,0.06)' : 'rgba(247,248,238,0.075)')
     grd.addColorStop(1, 'rgba(0,0,0,0)')
     g.fillStyle = grd
     g.beginPath()
@@ -138,8 +138,8 @@ const makePaper = () => {
     const len = 4 + Math.random() * 34
     const ang = Math.random() * Math.PI * 2
     g.strokeStyle = Math.random() > 0.4
-      ? `rgba(190,174,146,${0.03 + Math.random() * 0.05})`
-      : `rgba(255,253,246,${0.05 + Math.random() * 0.08})`
+      ? `rgba(150,158,140,${0.03 + Math.random() * 0.05})`
+      : `rgba(248,249,240,${0.05 + Math.random() * 0.08})`
     g.lineWidth = 0.5 + Math.random() * 0.9
     g.beginPath()
     g.moveTo(x, y)
@@ -152,7 +152,7 @@ const makePaper = () => {
   // 四边压暗一点，像纸的卷边
   const vg = g.createRadialGradient(S / 2, S / 2, S * 0.28, S / 2, S / 2, S * 0.78)
   vg.addColorStop(0, 'rgba(0,0,0,0)')
-  vg.addColorStop(1, 'rgba(150,132,106,0.16)')
+  vg.addColorStop(1, 'rgba(120,128,112,0.16)')
   g.fillStyle = vg
   g.fillRect(0, 0, S, S)
   const tex = new THREE.CanvasTexture(cv)
@@ -460,7 +460,7 @@ onMounted(() => {
                 '\tfloat l = dot( c, vec3( 0.299, 0.587, 0.114 ) );',
                 '\tc = pow( c, vec3( 0.55 ) );',            // 提亮，抵掉顶点色偏暗
                 '\tc = mix( vec3( l ), c, 0.66 );',         // 降饱和，向墨色靠
-                '\tc = mix( c, vec3( 0.92, 0.88, 0.80 ), 0.06 );', // 纸上留白感
+                '\tc = mix( c, vec3( 0.855, 0.867, 0.807 ), 0.08 );', // 纸上留白感
                 '\tc = pow( c, vec3( 1.16 ) );',            // 收对比，压住灰
                 '\tdiffuseColor.rgb = c;',
                 '}',
@@ -539,7 +539,7 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100vh;
   overflow: hidden;
-  background: #e7ddce;
+  background: #dfe0d3;
 }
 .ink-canvas {
   position: absolute;
@@ -560,8 +560,8 @@ onBeforeUnmount(() => {
   inset: 0;
   pointer-events: none;
   background:
-    radial-gradient(120% 96% at 50% 46%, rgba(255, 250, 240, 0) 52%, rgba(150, 130, 100, 0.16) 100%),
-    linear-gradient(180deg, rgba(206, 196, 176, 0.14), rgba(255, 252, 245, 0) 22%);
+    radial-gradient(120% 96% at 50% 46%, rgba(223, 224, 211, 0) 52%, rgba(110, 118, 102, 0.16) 100%),
+    linear-gradient(180deg, rgba(176, 182, 164, 0.14), rgba(223, 224, 211, 0) 22%);
 }
 /* 上缘雾：远处江天化入纸白 */
 .mist-top {
@@ -569,11 +569,11 @@ onBeforeUnmount(() => {
   inset: 0;
   pointer-events: none;
   background: linear-gradient(180deg,
-    rgba(246, 240, 229, 0.94) 0%,
-    rgba(246, 240, 229, 0.74) 8%,
-    rgba(246, 240, 229, 0.40) 16%,
-    rgba(246, 240, 229, 0.16) 26%,
-    rgba(246, 240, 229, 0) 38%);
+    rgba(223, 224, 211, 0.94) 0%,
+    rgba(223, 224, 211, 0.74) 8%,
+    rgba(223, 224, 211, 0.40) 16%,
+    rgba(223, 224, 211, 0.16) 26%,
+    rgba(223, 224, 211, 0) 38%);
 }
 
 /* 题款 */
@@ -656,8 +656,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: #e7ddce;
-  color: rgba(96, 86, 70, 0.72);
+  background: #dfe0d3;
+  color: rgba(78, 86, 72, 0.72);
   transition: opacity 0.75s ease, visibility 0.75s;
 }
 .ink-loading::after {
