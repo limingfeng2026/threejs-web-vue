@@ -65,7 +65,7 @@ const options = {
   bgColor: PAPER,
   environment: false,
   shadowMapEnabled: false,
-  camera: { fov: 30, near: 0.1, far: 5000 },
+  camera: { fov: 30, near: 0.1, far: 1000 },
   floor: { enabled: false },
   floorReflection: { enabled: false },
   ambLight: { enabled: false },
@@ -79,11 +79,10 @@ const options = {
     dampingFactor: 0.08,
     enablePan: true,
     enableZoom: true,
-
-    minDistance: 80,
-    maxDistance: 3400,
+    minDistance: 10,
+    maxDistance: 200,
     minPolarAngle: 0.06,
-    maxPolarAngle: Math.PI * 0.495,
+    maxPolarAngle: Math.PI * 0.45,
   },
   postProcessing: {
     enabled: true,
@@ -104,8 +103,8 @@ let onResize = null
 
 // 透视相机：站在江上高处俯看两岸，机位与 Blender 正交图同角度
 const FOV = 38
-const HOME = new THREE.Vector3(-60, 330, 700)
-const TARGET = new THREE.Vector3(-60, 46, 30)
+const HOME = new THREE.Vector3(-60, 250, 760)
+const TARGET = new THREE.Vector3(-60, 52, 20)
 let orthoCam = null
 
 // 宣纸底：暖白纤维噪点 + 折痕晕染，作场景背景
@@ -198,9 +197,9 @@ onMounted(() => {
   onResize = applyOrtho
   window.addEventListener('resize', onResize)
 
-  // 落墨后由远及近推进
-  const FLY_MS = 3200
-  const FLY_FROM = new THREE.Vector3(-520, 2100, 1900)
+  // 进场：从俯瞰江面的高空缓缓落到平视长卷
+  const FLY_MS = 4200
+  const FLY_FROM = new THREE.Vector3(-60, 1180, 150)
   const startFlyIn = () => {
     if (!orthoCam) return
     orthoCam.position.copy(FLY_FROM)
@@ -254,7 +253,12 @@ onMounted(() => {
     water.material.uniforms.size.value = 14.0
 
     water.material.onBeforeCompile = (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace(
+      // Water 自带着色器没有世界坐标 varying，自己补一个
+      shader.vertexShader = 'varying vec3 vWPos;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n\tvWPos = ( modelMatrix * vec4( position, 1.0 ) ).xyz;',
+      )
+      shader.fragmentShader = 'varying vec3 vWPos;\n' + shader.fragmentShader.replace(
         'gl_FragColor = vec4( outgoingLight, alpha );',
         [
           '// 压掉反射带进来的灰绿，向纸上的水色靠拢',
@@ -264,8 +268,8 @@ onMounted(() => {
           '\toutgoingLight = mix( vec3( wl ), outgoingLight, 0.45 );',
           '}',
           '// 江面首尾两端化开，避免露出水面矩形硬边',
-          'float wz = max( smoothstep( 400.0, 505.0, vWorldPosition.z ),',
-          '                smoothstep( -400.0, -505.0, vWorldPosition.z ) );',
+          'float wz = max( smoothstep( 240.0, 505.0, vWPos.z ),',
+          '                smoothstep( -240.0, -505.0, vWPos.z ) );',
           'gl_FragColor = vec4( outgoingLight, alpha * ( 1.0 - clamp( wz, 0.0, 1.0 ) ) );',
         ].join('\n\t\t\t\t\t'),
       )
@@ -429,7 +433,7 @@ onMounted(() => {
       const edgeU = {
         uBMin: { value: new THREE.Vector2(box.min.x, box.min.z) },
         uBMax: { value: new THREE.Vector2(box.max.x, box.max.z) },
-        uEdge: { value: 62 },
+        uEdge: { value: 125 },
       }
       root.traverse((obj) => {
         if (!obj.isMesh) return
@@ -794,6 +798,8 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
 
 
 
