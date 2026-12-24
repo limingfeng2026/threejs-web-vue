@@ -36,4 +36,5 @@ app.use(i18n)
 app.use(ElementPlus)
 document.documentElement.lang = i18n.global.locale.value
 
-app.mount('#app')
+// 等首次导航落地再挂载：否则首帧读到的还是空路由，场景页会先渲染出菜单栏再被裁掉
+router.isReady().finally(() => app.mount('#app'))

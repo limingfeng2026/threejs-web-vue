@@ -5,6 +5,17 @@
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Three.js 场景集</title>
+    <style>
+      /* 挂载前的首屏底色，跟主题变量保持一致，避免白闪 */
+      html { background: #f4f7fb; }
+      html.dark { background: #060a13; }
+    </style>
+    <script>
+      // 挂载前就把主题类定好，暗色用户不会先看到一帧亮色底
+      if (localStorage.getItem('app-theme') === 'dark') {
+        document.documentElement.classList.add('dark')
+      }
+    </script>
   </head>
   <body>
     <div id="app"></div>
