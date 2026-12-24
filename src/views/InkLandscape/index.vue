@@ -65,7 +65,7 @@ let sceneView = null
 let alive = true
 let onResize = null
 
-const MODEL_URL = `${import.meta.env.BASE_URL}models/ink-landscape/autumn-river-v2.glb`
+const MODEL_URL = `${import.meta.env.BASE_URL}models/ink-landscape/autumn-river-v3.glb`
 const WATER_NORMAL_URL = `${import.meta.env.BASE_URL}3d/textures/waternormals.png`
 
 // 三群大雁：圆心 / 高度 / 半径 / 椭圆压扁 / 角速度（负号反向盘旋）
@@ -524,18 +524,12 @@ onMounted(() => {
     (gltf) => {
       if (!alive) return
       const root = gltf.scene
-      // 水墨平涂：墨色浓淡直接取顶点色；_ol 为勾边壳，只留轮廓
+      // 水墨平涂：墨色浓淡直接取顶点色；SM_outline 是合并后的勾边壳，只留轮廓
       root.traverse((obj) => {
         if (!obj.isMesh) return
-        // 模型水面连同 170 条墨笔水纹一起交给 Water，避免两套波纹打架
-        if (obj.name.startsWith('SM_water')) {
-          obj.visible = false
-          return
-        }
         obj.castShadow = false
         obj.receiveShadow = false
-        obj.frustumCulled = false
-        if (obj.name.endsWith('_ol')) {
+        if (obj.name === 'SM_outline' || obj.name.endsWith('_ol')) {
           obj.material = new THREE.MeshBasicMaterial({
             color: 0x3a3f3c,
             side: THREE.FrontSide,
