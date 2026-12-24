@@ -81,7 +81,7 @@ const options = {
   bgColor: 0xe7ddce,
   environment: false,
   shadowMapEnabled: false,
-  camera: { fov: 30, near: 1, far: 2000 },
+  camera: { fov: 30, near: 0.1, far: 3000 },
   floor: { enabled: false },
   floorReflection: { enabled: false },
   ambLight: { enabled: false },
@@ -172,9 +172,10 @@ onMounted(() => {
       el.style.bottom = ''
       el.style.transform = ''
     }
+    // 以高度为基准取景：纵向构图恒定完整，窗口更宽时只是左右多看到画幅外
     const aspect = vw / Math.max(ch, 1)
-    const halfW = ORTHO_W / 2
-    const halfH = halfW / aspect
+    const halfH = ORTHO_W / 2 / (16 / 9)
+    const halfW = halfH * aspect
     if (!orthoCam) {
       orthoCam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 1, 1200)
       orthoCam.position.set(0, 68.5, 122.5)
@@ -241,10 +242,12 @@ onMounted(() => {
         const e = 1 - v.distanceTo(HOME) / total
         const w = FLY_W + (ORTHO_W - FLY_W) * e
         const aspect = window.innerWidth / Math.max(window.innerHeight, 1)
-        orthoCam.left = -w / 2
-        orthoCam.right = w / 2
-        orthoCam.top = w / 2 / aspect
-        orthoCam.bottom = -w / 2 / aspect
+        // 与 applyOrtho 同口径：高度定画幅，宽度按比例外扩
+        const hh = w / 2 / (16 / 9)
+        orthoCam.top = hh
+        orthoCam.bottom = -hh
+        orthoCam.left = -hh * aspect
+        orthoCam.right = hh * aspect
         orthoCam.zoom = 1
         orthoCam.updateProjectionMatrix()
       },
