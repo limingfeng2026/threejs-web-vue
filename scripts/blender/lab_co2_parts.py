@@ -15,16 +15,23 @@ OUT_DIR = H.OUT_DIR
 
 
 def build_stopper(mat):
-    """双孔橡胶塞：倒圆台（上大下小），顶部两个孔位标记。"""
-    rubber = H.make_solid('MAT_stopper_rubber', (0.09, 0.10, 0.11), 0.88, 0.0)
-    body = H.add_cyl('stopper_body', 0.011, 0.030, 0.015, rubber, radius_top=0.016, seg=56)
-    hole = H.make_solid('MAT_hole_dark', (0.025, 0.027, 0.030), 0.6, 0.0)
-    holes = []
-    for sx in (-0.007, 0.007):
-        h = H.add_cyl('hole', 0.0032, 0.0024, 0.0284, hole, seg=24)
-        h.location.x = sx
-        holes.append(h)
-    return [body] + holes
+    """双孔橡胶塞：倒圆台，两个贯穿孔位（大孔插漏斗、小孔插导气管）。"""
+    rubber = H.make_solid('MAT_stopper_rubber', (0.10, 0.11, 0.125), 0.86, 0.0)
+    body = H.add_cyl('stopper_body', 0.0115, 0.030, 0.015, rubber, radius_top=0.017, seg=64)
+    dark = H.make_solid('MAT_hole_dark', (0.015, 0.017, 0.020), 0.72, 0.0)
+    for sx, r in ((-0.0068, 0.0062), (0.0068, 0.0034)):
+        cut = H.add_cyl('hole_cut', r, 0.046, 0.015, dark, seg=32)
+        cut.location.x = sx
+        cut.location.z = 0.015
+        mod = body.modifiers.new(name='bool', type='BOOLEAN')
+        mod.operation = 'DIFFERENCE'
+        mod.object = cut
+    # 直接烘焙倒角 + 布尔，孔壁用深色材质，避免依赖导出时应用布尔
+    bpy.context.view_layer.objects.active = body
+    body.select_set(True)
+    for m in list(body.modifiers):
+        bpy.ops.object.modifier_apply(modifier=m.name)
+    return [body]
 
 
 def build_delivery_tube(mat):
