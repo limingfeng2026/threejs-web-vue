@@ -331,6 +331,8 @@ export default {
     credit3: '江流東去，洲頭自立',
     credit4: '設色既成，天地皆活',
     enterPainting: '請閣下入畫',
+    boardBoat: '上船',
+    leaveBoat: '下船',
   },
   modelLibrary: {
     title: '模型庫',
@@ -434,6 +436,7 @@ export default {
     }
   }
 }
+
 
 
 

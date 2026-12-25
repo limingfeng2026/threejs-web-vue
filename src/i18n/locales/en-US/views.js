@@ -336,6 +336,8 @@ export default {
     credit3: 'The river runs east, the isle stands alone',
     credit4: 'Colour laid down, the whole world breathes',
     enterPainting: 'Step into the painting',
+    boardBoat: 'Board the boat',
+    leaveBoat: 'Back to shore',
   },
   modelLibrary: {
     title: 'Model Library',
@@ -439,6 +441,7 @@ export default {
     }
   }
 }
+
 
 
 

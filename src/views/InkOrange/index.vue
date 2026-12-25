@@ -51,6 +51,11 @@
     <!-- 入画时墨滴砸在纸上的一下 -->
     <div class="ink-dive" :class="{ 'is-on': diveOn }"></div>
 
+    <!-- 上船后的下船按钮 -->
+    <button v-show="aboard" class="ink-leave" type="button" @click="leaveBoat">
+      {{ t('inkOrange.leaveBoat') }}
+    </button>
+
     <div class="ink-loading" :class="{ 'is-done': !loading }">
       <svg class="ink-filter" aria-hidden="true">
         <filter id="inkBlot">
@@ -146,6 +151,19 @@ const CREDITS = ['credit1', 'credit2', 'credit3', 'credit4']
 const creditsOn = ref(false)
 const enterOn = ref(false)
 const diveOn = ref(false)
+
+// 上船：每条船头上挂一个 3ds 文字的「上船」小签，点了就跟船走
+const aboard = ref(false)
+const boatsReady = ref(false)
+let boatsRef = null
+let followBoat = null
+let boardedIdx = -1
+const lastBoatPos = new THREE.Vector3()
+const followDelta = new THREE.Vector3()
+const projV = new THREE.Vector3()
+// 具体实现要拿相机与控制器，等 SceneView 初始化后挂进来
+const boardHooks = { board: null, leave: null }
+const leaveBoat = () => { if (boardHooks.leave) boardHooks.leave() }
 // 汉字按竖排逐字显影；拉丁文换横排
 const isCJK = computed(() => /[\u4e00-\u9fa5]/.test(t('inkOrange.credit1')))
 const creditColumns = computed(() => {
@@ -361,8 +379,21 @@ onMounted(() => {
     setTimeout(() => { if (alive) enterOn.value = false }, DIVE_MS - 1300)
     sceneView.flyTo(orthoCam.position, DIVE_POS, DIVE_MS, null, TWEEN.Easing.Quartic.InOut).then(() => {
       setTimeout(applyOrtho, 0)
-      if (alive) enterOn.value = false
+      if (alive) {
+        enterOn.value = false
+        boatsReady.value = true
+      }
     })
+  }
+
+  // 只补间视点：机位交给 sceneView.flyTo（它会锁控制器，不会被 update 反推）
+  const tweenTarget = (toTarget, ms) => {
+    if (!controls) return
+    const ta = controls.target.clone()
+    const tb = new THREE.Vector3(toTarget.x, toTarget.y, toTarget.z)
+    new TWEEN.Tween({ k: 0 }).to({ k: 1 }, ms).easing(TWEEN.Easing.Cubic.InOut)
+      .onUpdate((o) => { controls.target.lerpVectors(ta, tb, o.k) })
+      .start()
   }
 
   // 分区标注走 SceneView 文本层，投影由组件每帧结算
@@ -601,7 +632,7 @@ onMounted(() => {
   }
 
   const addBoats = () => {
-    boats = BOATS.map((b) => {
+    boats = BOATS.map((b, i) => {
       const g = makeBoat(b.s)
       g.position.set(b.x, -2.1, b.z)
       // 船身长轴沿江（z 向），船头指向行进方向
@@ -609,7 +640,103 @@ onMounted(() => {
       const ch = pathAt(b.z)
       if (ch) g.position.x = ch.c
       sceneView.scene.add(g)
-      return { g, b, t: Math.random() * Math.PI * 2, ph: Math.random() * Math.PI * 2 }
+      // 船头的「上船」小签走 3ds 文字层，跟着船在水上漂
+      const el = document.createElement('div')
+      el.className = 'ink-board'
+      el.textContent = t('inkOrange.boardBoat')
+      el.addEventListener('click', (e) => { e.stopPropagation(); boardTo(i) })
+      const btn = sceneView.createText({
+        element: el,
+        type: '3ds',
+        position: { x: g.position.x, y: g.position.y + 4.6 * b.s, z: g.position.z },
+      })
+      btn.scale.set(0.05, 0.05, 0.05)
+      btn.visible = false
+      sceneView.scene.add(btn)
+      return { g, b, t: Math.random() * Math.PI * 2, ph: Math.random() * Math.PI * 2, btn }
+    })
+    boatsRef = boats
+  }
+
+  // 上船：镜头贴到船后上方，之后每帧跟着船平移；只能转视角，不能平移
+  const boardTo = (i) => {
+    const o = boats && boats[i]
+    if (!o || !orthoCam || !controls || !boatsReady.value) return
+    aboard.value = true
+    boardedIdx = i
+    const dir = o.b.sp > 0 ? 1 : -1
+    // 站到船尾、视线顺着船头方向，才算"在船上"
+    // 站到船头：机位落在首端甲板上，视线顺着航向看出去
+    const toPos = {
+      x: o.g.position.x,
+      y: o.g.position.y + 2.4 * o.b.s,
+      z: o.g.position.z + dir * 0.9 * o.b.s,
+    }
+    const toTarget = { x: o.g.position.x, y: o.g.position.y - 0.2 * o.b.s, z: o.g.position.z + dir * 20 }
+    controls.enablePan = false
+    controls.enableZoom = false
+    controls.minDistance = 2.5
+    controls.maxDistance = 60
+    if (controls.panLimit) controls.panLimit.enabled = false
+    // 走 SceneView 自带补间：它会上 _animateLocks，别让 OrbitControls 每帧反推把机位顶回去
+    tweenTarget(toTarget, 1400)
+    sceneView.flyTo(orthoCam.position, toPos, 1500, null, TWEEN.Easing.Cubic.InOut).then(() => {
+      if (!alive) return
+      followBoat = o.g
+      lastBoatPos.copy(o.g.position)
+    })
+  }
+
+  const leaveTo = () => {
+    if (!orthoCam || !controls) return
+    aboard.value = false
+    boardedIdx = -1
+    followBoat = null
+    tweenTarget({ x: TARGET.x, y: TARGET.y, z: TARGET.z }, 1600)
+    sceneView.flyTo(orthoCam.position, { x: HOME.x, y: HOME.y, z: HOME.z }, 1700, null,
+      TWEEN.Easing.Cubic.InOut).then(() => {
+        if (!alive || !controls) return
+        controls.enablePan = true
+        controls.enableZoom = true
+        controls.minDistance = 320
+        controls.maxDistance = 3000
+        if (controls.panLimit) controls.panLimit.enabled = true
+      })
+  }
+  boardHooks.board = boardTo
+  boardHooks.leave = leaveTo
+
+  // 3ds 小签挂在 CSS3D 层上，命中被画布挡着，改成按投影位置在画布上拾取
+  const pickBoat = (ev) => {
+    if (!boats || !boatsReady.value || aboard.value || !container.value) return
+    const rect = container.value.getBoundingClientRect()
+    const px = ev.clientX - rect.left
+    const py = ev.clientY - rect.top
+    const cam = sceneView.camera
+    let best = -1
+    let bestD = 46
+    boats.forEach((o, i) => {
+      if (!o.btn || !o.btn.visible) return
+      projV.set(o.g.position.x, o.g.position.y + 4.6 * o.b.s, o.g.position.z).project(cam)
+      if (projV.z > 1) return
+      const x = (projV.x * 0.5 + 0.5) * rect.width
+      const y = (-projV.y * 0.5 + 0.5) * rect.height
+      const d = Math.hypot(x - px, y - py)
+      if (d < bestD) { bestD = d; best = i }
+    })
+    if (best >= 0) boardTo(best)
+  }
+  if (container.value) container.value.addEventListener('click', pickBoat)
+
+  // 小签跟着船头上下漂，等入场动画走完才露脸；贴太近的船不挂签（会糊满屏）
+  const placeBoatBtns = () => {
+    if (!boats) return
+    const camPos = sceneView.camera.position
+    boats.forEach((o) => {
+      if (!o.btn) return
+      o.btn.position.set(o.g.position.x, o.g.position.y + 4.6 * o.b.s, o.g.position.z)
+      const dist = o.g.position.distanceTo(camPos)
+      o.btn.visible = boatsReady.value && !aboard.value && dist > 120 && dist < 950
     })
   }
 
@@ -821,7 +948,9 @@ onMounted(() => {
     // 别钻到底下：不用硬改相机坐标（会被 OrbitControls 顶回去，画面发抖），
     // 改成收窄最大俯仰角，让控制器自己把视点压在脚下地面之上
     if (orthoCam && controls) {
-      const floor = Math.max(heightAt(orthoCam.position.x, orthoCam.position.z) + 9, 4)
+      // 上船后是贴着江面的低机位，+9 的余量会把视角硬顶高，此时按江面算
+      const pad = aboard.value ? 0 : 9
+      const floor = Math.max(heightAt(orthoCam.position.x, orthoCam.position.z) + pad, aboard.value ? -3 : 4)
       const d = orthoCam.position.distanceTo(controls.target)
       if (d > 0.5) {
         const cosMin = THREE.MathUtils.clamp((floor - controls.target.y) / d, -1, 1)
@@ -830,6 +959,16 @@ onMounted(() => {
     }
     if (colorize) colorize.update(delta)
     if (season) season.update(delta)
+    // 上船后：相机与视点整体随船平移（不硬定机位，鼠标仍可绕船转）
+    if (followBoat && orthoCam && controls) {
+      followDelta.subVectors(followBoat.position, lastBoatPos)
+      lastBoatPos.copy(followBoat.position)
+      // 船到江尽头会瞬移到另一端，这一下别把相机一起甩过去
+      if (followDelta.length() < 12) {
+        orthoCam.position.add(followDelta)
+        controls.target.add(followDelta)
+      }
+    }
     if (water) water.material.uniforms.time.value += delta * 0.22
     if (boats) {
       boats.forEach((o) => {
@@ -850,6 +989,7 @@ onMounted(() => {
         o.g.rotation.z = Math.sin(o.t * 0.9) * 0.035
       })
     }
+    placeBoatBtns()
   }
 
   sceneView.start()
@@ -1141,6 +1281,30 @@ onBeforeUnmount(() => {
   100% { opacity: 0; transform: scale(1.7); }
 }
 
+/* 上船后的下船按钮 */
+.ink-leave {
+  position: absolute;
+  right: 30px;
+  bottom: 92px;
+  z-index: 270;
+  padding: 8px 18px 9px;
+  font-family: 'KaiTi', '楷体', serif;
+  font-size: 15px;
+  letter-spacing: 0.2em;
+  text-indent: 0.2em;
+  color: rgba(246, 241, 228, 0.95);
+  background: rgba(58, 52, 44, 0.78);
+  border: 1px solid rgba(240, 234, 219, 0.5);
+  border-radius: 999px;
+  box-shadow: 0 4px 16px rgba(40, 44, 36, 0.24);
+  cursor: pointer;
+  transition: background 0.25s ease, transform 0.25s ease;
+}
+.ink-leave:hover {
+  background: rgba(120, 44, 36, 0.86);
+  transform: translateY(-2px);
+}
+
 .ink-loading {
   position: absolute;
   inset: 0;
@@ -1388,7 +1552,37 @@ onBeforeUnmount(() => {
 @media (max-width: 1100px) {
   .ink-anno-label { font-size: 28px; }
 }
+/* 船头的「上船」小签：纸底墨字，一点朱红边，悬在船头上方 */
+.ink-board {
+  display: inline-block;
+  padding: 9px 22px 11px;
+  font-family: 'STXingkai', '华文行楷', 'KaiTi', '楷体', serif;
+  font-size: 40px;
+  line-height: 1.1;
+  letter-spacing: 0.1em;
+  text-indent: 0.1em;
+  color: rgba(30, 33, 27, 0.94);
+  background: linear-gradient(180deg, rgba(249, 244, 232, 0.96), rgba(231, 224, 205, 0.94));
+  border: 2px solid rgba(126, 44, 36, 0.55);
+  border-radius: 5px;
+  box-shadow: 0 6px 20px rgba(48, 40, 32, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: color 0.25s ease, background 0.3s ease, border-color 0.25s ease;
+}
+.ink-board:hover {
+  color: rgba(252, 246, 235, 0.98);
+  background: linear-gradient(180deg, rgba(152, 50, 38, 0.96), rgba(114, 36, 28, 0.96));
+  border-color: rgba(246, 238, 224, 0.7);
+}
 </style>
+
+
+
+
+
+
 
 
 
