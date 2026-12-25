@@ -357,6 +357,8 @@ onMounted(() => {
     if (controls) controls.target.set(DIVE_TARGET.x, DIVE_TARGET.y, DIVE_TARGET.z)
     diveOn.value = true
     setTimeout(() => { diveOn.value = false }, 1500)
+    // 镜头快落定前让字慢慢淡开，不要硬切
+    setTimeout(() => { if (alive) enterOn.value = false }, DIVE_MS - 1300)
     sceneView.flyTo(orthoCam.position, DIVE_POS, DIVE_MS, null, TWEEN.Easing.Quartic.InOut).then(() => {
       setTimeout(applyOrtho, 0)
       if (alive) enterOn.value = false
@@ -776,12 +778,12 @@ onMounted(() => {
           if (!alive) return
           creditsOn.value = false
           toolsReady.value = true
-          // 设色既成：请阁下入画（一直留到俯冲落定）→ 稍停一拍 → 顺着墨滴俯冲入画
+          // 设色既成：请阁下入画一露脸就起俯冲，字留到镜头落定
           enterOn.value = true
           setTimeout(() => {
             if (!alive) return
             startDive()
-          }, 2200)
+          }, 160)
         },
       })
       // 设色起手的同时上开篇字幕
@@ -1094,7 +1096,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.6s ease;
+  transition: opacity 1.4s ease;
 }
 .ink-enter span {
   font-family: 'STXingkai', '华文行楷', 'KaiTi', '楷体', serif;
@@ -1387,6 +1389,7 @@ onBeforeUnmount(() => {
   .ink-anno-label { font-size: 28px; }
 }
 </style>
+
 
 
 
