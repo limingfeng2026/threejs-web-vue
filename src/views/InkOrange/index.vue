@@ -698,12 +698,14 @@ onMounted(() => {
     const elapsed = clock.getElapsedTime()
     uTime.value = elapsed
     updateBirds(elapsed)
-    // 相机别钻到地底：按脚下地形高度托住最低视点
-    if (orthoCam) {
+    // 别钻到底下：不用硬改相机坐标（会被 OrbitControls 顶回去，画面发抖），
+    // 改成收窄最大俯仰角，让控制器自己把视点压在脚下地面之上
+    if (orthoCam && controls) {
       const floor = Math.max(heightAt(orthoCam.position.x, orthoCam.position.z) + 9, 4)
-      if (orthoCam.position.y < floor) {
-        orthoCam.position.y = floor
-        if (controls) controls.update()
+      const d = orthoCam.position.distanceTo(controls.target)
+      if (d > 0.5) {
+        const cosMin = THREE.MathUtils.clamp((floor - controls.target.y) / d, -1, 1)
+        controls.maxPolarAngle = Math.min(Math.PI * 0.495, Math.max(0.12, Math.acos(cosMin)))
       }
     }
     if (colorize) colorize.update(delta)
