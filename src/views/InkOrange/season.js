@@ -5,17 +5,19 @@ export const seasonU = {
   uSpring: { value: 0 },
 }
 
-// 季节着色：先把原色轻轻带出来，再把绿色倾向只压在偏绿的色相上
+// 季节着色：只对树叶生效（uLeaf=1 的网格），其余保持水墨原样
 export const SEASON_GLSL = [
   'uniform float uSpring;',
-  'vec3 seasonDye( vec3 col, vec3 dye, vec3 hue, float l ) {',
-  '  if ( uSpring <= 0.001 ) return col;',
-  '  float k = clamp( uSpring, 0.0, 1.0 );',
+  'uniform float uLeaf;',
+  'vec3 seasonDye( vec3 col, vec3 dye, vec3 hue, float l, float lr ) {',
+  '  float leafness = smoothstep( 0.155, 0.205, lr );', // 枝干更暗，不进绿
+  '  float k = clamp( uSpring, 0.0, 1.0 ) * uLeaf * leafness;',
+  '  if ( k <= 0.001 ) return col;',
   '  vec3 base = mix( col, dye, k * 0.62 );',
-  '  vec3 sp = normalize( vec3( 0.66, 0.86, 0.60 ) );',
+  '  vec3 sp = normalize( vec3( 0.55, 0.84, 0.44 ) );',
   '  float g = smoothstep( 0.55, 0.99, dot( normalize( hue ), sp ) );',
   '  float warm = smoothstep( 0.12, 0.45, hue.r - max( hue.g, hue.b ) );', // 秋叶赭红在春天要转绿
-  '  vec3 green = clamp( vec3( inkLift( l ) ) * sp * 1.10, 0.0, 1.0 );',
+  '  vec3 green = clamp( vec3( inkLift( l ) ) * sp * 1.02, 0.0, 1.0 );',
   '  green = mix( green, vec3( l ), smoothstep( 0.86, 0.99, l ) * 0.92 );',
   '  return mix( base, green, clamp( k * ( 0.20 + 0.55 * g + 0.85 * warm ), 0.0, 1.0 ) );',
   '}',
@@ -92,3 +94,5 @@ export function createSeason({ scene }) {
 
   return { setSpring, update, dispose, get on() { return on } }
 }
+
+

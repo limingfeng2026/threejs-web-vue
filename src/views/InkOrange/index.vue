@@ -81,7 +81,7 @@ const onToolClick = (id) => {
   TOOL_HANDLERS[id]?.(next)
 }
 
-const PAPER = 0xf0efea
+const PAPER = 0xe8e3d4
 const MODEL_URL = `${import.meta.env.BASE_URL}models/ink-orange/orange-isle-v1.glb`
 const WATER_NORMAL_URL = `${import.meta.env.BASE_URL}3d/textures/waternormals.png`
 
@@ -147,7 +147,7 @@ const makePaper = () => {
   cv.width = S
   cv.height = S
   const g = cv.getContext('2d')
-  g.fillStyle = '#f0efea'
+  g.fillStyle = '#e8e3d4'
   g.fillRect(0, 0, S, S)
   // 大块晕染
   for (let i = 0; i < 90; i++) {
@@ -300,7 +300,6 @@ onMounted(() => {
           '\toutgoingLight = vec3( mix( wl, 0.90, 0.34 ) );',
           '\tvec3 whue = inkHue( vec3( 0.42, 0.50, 0.48 ) );',
           '\toutgoingLight = inkReveal( outgoingLight, inkDye( whue, wl ), worldPosition.xz );',
-          '\toutgoingLight = seasonDye( outgoingLight, inkDye( whue, wl ), whue, wl );',
           '}',
           '// 江面四边一起化开：首尾方向 + 两岸方向，都不留矩形硬边',
           'float wFar = 1.0 - smoothstep( -505.0, -400.0, worldPosition.z );', // 远端
@@ -529,8 +528,9 @@ onMounted(() => {
           transparent: true,
           color: 0xffffff,
         })
+        const leafOn = /tree|willow/i.test(obj.name || '') ? 1 : 0
         mat.onBeforeCompile = (shader) => {
-          Object.assign(shader.uniforms, edgeU, inkColorU, seasonU)
+          Object.assign(shader.uniforms, edgeU, inkColorU, seasonU, { uLeaf: { value: leafOn } })
           shader.vertexShader = 'varying vec3 vWP;\n' + shader.vertexShader.replace(
             '#include <project_vertex>',
             '#include <project_vertex>\n\tvWP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;',
@@ -544,14 +544,15 @@ onMounted(() => {
                 '#include <color_fragment>',
                 '{',
                 '\tvec3 c = diffuseColor.rgb;',
+                '\tfloat lr = dot( c, vec3( 0.299, 0.587, 0.114 ) );',
                 '\tfloat l = dot( c, vec3( 0.299, 0.587, 0.114 ) );',
                 '\tl = pow( l, 0.62 );',        // 提亮，抵掉顶点色偏暗
-                '\tl = mix( l, 1.0, 0.06 );',   // 纸上留白
+                '\tl = mix( l, 1.0, 0.035 );',   // 纸上留白
                 '\tl = pow( l, 1.40 );',        // 收对比，浓处见墨
                 '\tvec3 hue = inkHue( c );',
                 '\tvec3 dye = inkDye( hue, l );', // 模型原色显影
                 '\tvec3 col = inkReveal( vec3( l ), dye, vWP.xz );', // 墨底，设色后落点回原本的色相
-                '\tdiffuseColor.rgb = seasonDye( col, dye, hue, l );', // 季节色相叠加
+                '\tdiffuseColor.rgb = seasonDye( col, dye, hue, l, lr );', // 季节色相叠加
                 '}',
               ].join('\n'),
             ).replace(
@@ -641,7 +642,7 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100vh;
   overflow: hidden;
-  background: #f0efea;
+  background: #e8e3d4;
 }
 .ink-canvas {
   position: absolute;
@@ -797,7 +798,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: #f0efea;
+  background: #e8e3d4;
   color: rgba(78, 86, 72, 0.72);
   transition: opacity 0.75s ease, visibility 0.75s;
 }
@@ -935,6 +936,9 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
+
 
 
 
