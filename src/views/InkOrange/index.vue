@@ -17,6 +17,21 @@
 
     <p class="ink-tip">{{ t('inkOrange.hint') }}</p>
 
+    <!-- 页脚水墨工具条：设色 + 四季 -->
+    <div class="ink-tools">
+      <button
+        v-for="tool in TOOLS"
+        :key="tool.id"
+        class="ink-tool"
+        :class="{ 'is-on': activeTool === tool.id }"
+        type="button"
+        @click="onToolClick(tool.id)"
+      >
+        <i class="ink-tool-dot" :style="{ background: tool.dot }"></i>
+        <span>{{ t(`inkOrange.${tool.key}`) }}</span>
+      </button>
+    </div>
+
     <div class="ink-loading" :class="{ 'is-done': !loading }">
       <svg class="ink-filter" aria-hidden="true">
         <filter id="inkBlot">
@@ -41,11 +56,20 @@ import * as THREE from 'three'
 import TWEEN from 'three/examples/jsm/libs/tween.module'
 import { Water } from 'three/examples/jsm/objects/Water.js'
 import SceneView from '@/components/SceneView/index.js'
+import { TOOLS, TOOL_HANDLERS } from './inkTools.js'
 
 const { t } = useI18n()
 
 const container = ref(null)
 const loading = ref(true)
+const activeTool = ref('')
+
+// 工具条点击：具体效果由各模块注册到 TOOL_HANDLERS，本步只切换选中态
+const onToolClick = (id) => {
+  activeTool.value = activeTool.value === id ? '' : id
+  const fn = TOOL_HANDLERS[id]
+  if (fn) fn(activeTool.value === id)
+}
 
 const PAPER = 0xf0efea
 const MODEL_URL = `${import.meta.env.BASE_URL}models/ink-orange/orange-isle-v1.glb`
@@ -680,6 +704,62 @@ onBeforeUnmount(() => {
   letter-spacing: 1.6px;
   color: rgba(120, 105, 84, 0.6);
   pointer-events: none;
+}
+
+/* 页脚水墨工具条 */
+.ink-tools {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: rgba(248, 246, 240, 0.72);
+  box-shadow: 0 2px 18px rgba(70, 66, 58, 0.12), inset 0 0 0 1px rgba(120, 112, 96, 0.22);
+  backdrop-filter: blur(3px);
+  z-index: 30;
+}
+.ink-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px 7px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #3a352c;
+  font-family: 'STXingkai', '华文行楷', 'KaiTi', '楷体', serif;
+  font-size: 17px;
+  letter-spacing: 0.14em;
+  text-indent: 0.14em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.25s ease, color 0.25s ease, transform 0.2s ease;
+}
+.ink-tool-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  filter: blur(0.4px);
+  opacity: 0.85;
+  transition: transform 0.25s ease, opacity 0.25s ease;
+}
+.ink-tool:hover {
+  background: rgba(60, 55, 48, 0.08);
+}
+.ink-tool:hover .ink-tool-dot {
+  transform: scale(1.25);
+  opacity: 1;
+}
+.ink-tool.is-on {
+  background: rgba(44, 40, 34, 0.9);
+  color: #f4f1e8;
+  box-shadow: 0 4px 14px rgba(44, 40, 34, 0.28);
+}
+.ink-tool.is-on .ink-tool-dot {
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
 }
 
 .ink-loading {
