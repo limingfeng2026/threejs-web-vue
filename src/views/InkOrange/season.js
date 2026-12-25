@@ -47,7 +47,7 @@ export const SEASON_GLSL = [
   '  if ( uAutumn > 0.001 && leaf > 0.001 ) {',
   '    float k = clamp( uAutumn, 0.0, 1.0 ) * leaf;',
   '    vec3 base = mix( col, dye, k * 0.55 );',
-  '    vec3 gold = mix( vec3( 0.74, 0.52, 0.12 ), vec3( 1.00, 0.86, 0.30 ), smoothstep( 0.05, 0.30, l ) );',
+  '    vec3 gold = mix( vec3( 0.66, 0.24, 0.07 ), vec3( 0.96, 0.55, 0.15 ), smoothstep( 0.05, 0.30, l ) );',
   '    gold = mix( gold, vec3( l ), smoothstep( 0.88, 0.99, l ) * 0.90 );',
   '    col = mix( base, gold, clamp( k * 0.95, 0.0, 1.0 ) );',
   '  }',
@@ -264,10 +264,10 @@ const pointsMaterial = (map) => new THREE.ShaderMaterial({
 })
 
 const LEAF_COLORS = [
-  [0.86, 0.54, 0.16],
-  [0.78, 0.36, 0.12],
-  [0.92, 0.70, 0.26],
-  [0.62, 0.30, 0.10],
+  [0.88, 0.33, 0.09],
+  [0.72, 0.17, 0.06],
+  [0.95, 0.50, 0.13],
+  [0.56, 0.13, 0.05],
 ]
 
 // 地形高度查询：把地形顶点落成一张粗高程图，粒子才好"落在地上"而不是穿进山里
@@ -659,6 +659,7 @@ export function createSeason({ scene, terrain, getCamera }) {
     get on() { return state },
   }
 }
+
 
 
 
