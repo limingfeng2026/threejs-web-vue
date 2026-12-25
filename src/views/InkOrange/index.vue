@@ -665,14 +665,13 @@ onMounted(() => {
     aboard.value = true
     boardedIdx = i
     const dir = o.b.sp > 0 ? 1 : -1
-    // 站到船尾、视线顺着船头方向，才算"在船上"
-    // 站到船头：机位落在首端甲板上，视线顺着航向看出去
+    // 站到船头：机位抬高并略往后退，既能俯看船首又顺着航向看出去
     const toPos = {
       x: o.g.position.x,
-      y: o.g.position.y + 2.4 * o.b.s,
-      z: o.g.position.z + dir * 0.9 * o.b.s,
+      y: o.g.position.y + 4.0 * o.b.s,
+      z: o.g.position.z - dir * 7 * o.b.s,
     }
-    const toTarget = { x: o.g.position.x, y: o.g.position.y - 0.2 * o.b.s, z: o.g.position.z + dir * 20 }
+    const toTarget = { x: o.g.position.x, y: o.g.position.y + 0.3 * o.b.s, z: o.g.position.z + dir * 20 }
     controls.enablePan = false
     controls.enableZoom = false
     controls.minDistance = 2.5
