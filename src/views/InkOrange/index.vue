@@ -1026,32 +1026,34 @@ onBeforeUnmount(() => {
 .ink-anno-item {
   position: absolute;
   display: flex;
-  flex-direction: column;
+  flex-direction: row-reverse;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
+  padding: 10px 7px;
+  background: #b0392c;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(255, 244, 230, 0.5), 0 2px 10px rgba(96, 34, 24, 0.22);
   white-space: nowrap;
-  opacity: 0.92;
+  opacity: 0.94;
   pointer-events: none;
 }
 .ink-anno-label {
+  writing-mode: vertical-rl;
   font-family: 'STXingkai', '华文行楷', 'KaiTi', '楷体', serif;
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 600;
-  letter-spacing: 0.3em;
-  margin-right: -0.3em;
-  color: rgba(34, 30, 26, 0.88);
-  text-shadow: 0 0 3px rgba(246, 240, 228, 0.9), 0 0 10px rgba(246, 240, 228, 0.7);
+  letter-spacing: 0.18em;
+  color: rgba(255, 248, 240, 0.97);
 }
 .ink-anno-sub {
+  writing-mode: vertical-rl;
   font-family: 'KaiTi', '楷体', serif;
-  font-size: 12px;
-  letter-spacing: 0.22em;
-  margin-right: -0.22em;
-  color: rgba(62, 55, 45, 0.66);
-  text-shadow: 0 0 5px rgba(246, 240, 228, 0.85);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  color: rgba(255, 240, 228, 0.78);
 }
 @media (max-width: 1100px) {
-  .ink-anno-label { font-size: 18px; }
+  .ink-anno-label { font-size: 17px; }
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
