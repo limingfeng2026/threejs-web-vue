@@ -340,6 +340,20 @@ import random
 random.seed(11)
 PLACED = []  # 已落房子 (x, y, 半径)，保证互不重叠
 
+# 城区加密：两岸内陆按网格补聚落，把江岸城市铺满
+_g = random.Random(7)
+_cand = []
+for gy in range(-280, 340, 30):
+    for gx in range(-340, 70, 28):
+        if sample(gx, gy)[2] > 0.4:
+            continue
+        if any((gx - sx) ** 2 + (gy - sy) ** 2 < 24.0 ** 2 for sx, sy, _k, _w in spots):
+            continue
+        _cand.append((gx, gy))
+_g.shuffle(_cand)
+for gx, gy in _cand[:54]:
+    spots.append((gx, gy, 'cluster', dict(n=_g.choice((10, 12, 14, 16)))))
+
 # 真实比例：世界单位≈12.2m，房屋按米折算后再整体收一档，避免过小的看不见
 KB = 0.32
 spots = [(x, y, kind, {k: (v * KB if isinstance(v, float) else v) for k, v in kw.items()})
@@ -411,8 +425,9 @@ sc.camera = cam
 sc.render.resolution_x = 1920
 sc.render.resolution_y = 1080
 sc.render.filepath = r'C:\Users\yx-user\AppData\Local\Temp\ink\or12.png'
-bpy.ops.render.render(write_still=True)
-print('BLD_OK verts=%d faces=%d' % (len(V), len(F)))
+# 渲染交给 cam 脚本
+print('BLD_OK verts=%d faces=%d spots=%d' % (len(V), len(F), len(spots)))
+
 
 
 
