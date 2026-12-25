@@ -385,11 +385,12 @@ export function createSeason({ scene, terrain, getCamera }) {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+    fog: false,
     opacity: 0,
   })
   const sun = new THREE.Sprite(sunMat)
-  sun.scale.set(300, 300, 1)
-  sun.position.set(-70, 0, -560)
+  sun.scale.set(120, 120, 1)
+  sun.position.set(-150, 0, -1450)
   sun.visible = false
   scene.add(sun)
 
@@ -637,9 +638,9 @@ export function createSeason({ scene, terrain, getCamera }) {
     sun.visible = pm > 0.01
     if (sun.visible) {
       const rise = Math.min(1, pm / 0.85)
-      sun.position.y = 2 + 96 * rise * rise * (3 - 2 * rise)
-      sunMat.opacity = 0.9 * rise
-      const s = 260 + 90 * rise
+      sun.position.y = 2 + 150 * rise * rise * (3 - 2 * rise)
+      sunMat.opacity = 0.8 * rise
+      const s = 130 + 55 * rise
       sun.scale.set(s, s, 1)
     }
   }
@@ -658,6 +659,7 @@ export function createSeason({ scene, terrain, getCamera }) {
     get on() { return state },
   }
 }
+
 
 
 
