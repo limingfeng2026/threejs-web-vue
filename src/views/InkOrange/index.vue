@@ -32,10 +32,15 @@
       </button>
     </div>
 
-    <!-- 设色时的开篇字幕 -->
-    <div class="ink-credits" :class="{ 'is-on': creditsOn }">
-      <p v-for="(c, i) in CREDITS" :key="c" :class="['ink-credit', 'line-' + (i + 1)]">
-        {{ t(`inkOrange.${c}`) }}
+    <!-- 设色时的开篇题诗：竖排四列，从上到下、从左到右逐字显影 -->
+    <div class="ink-credits" :class="{ 'is-on': creditsOn, 'is-latin': !isCJK }">
+      <p v-for="(col, i) in creditColumns" :key="i" class="ink-credit">
+        <span
+          v-for="(item, j) in col"
+          :key="j"
+          class="ch"
+          :style="{ animationDelay: item.delay + 's' }"
+        >{{ item.ch }}</span>
       </p>
     </div>
 
@@ -90,7 +95,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import * as THREE from 'three'
 import TWEEN from 'three/examples/jsm/libs/tween.module'
@@ -141,6 +146,12 @@ const CREDITS = ['credit1', 'credit2', 'credit3', 'credit4']
 const creditsOn = ref(false)
 const enterOn = ref(false)
 const diveOn = ref(false)
+// 汉字按竖排逐字显影；拉丁文换横排
+const isCJK = computed(() => /[\u4e00-\u9fa5]/.test(t('inkOrange.credit1')))
+const creditColumns = computed(() => {
+  let seq = 0
+  return CREDITS.map((key) => [...t(`inkOrange.${key}`)].map((ch) => ({ ch, delay: (seq++) * 0.19 })))
+})
 const toolOn = reactive(Object.fromEntries(TOOLS.map((t) => [t.id, false])))
 
 // 工具条点击：设色独立，四季互斥，可同时生效
@@ -336,7 +347,7 @@ onMounted(() => {
       })
   }
 
-  // 入画：请阁下入画之后，镜头顺着墨滴砸下的一下俯冲进画面
+  // 入画：请阁下入画之后，镜头顺着墨滴砸下的一下俯冲进画面，字留到落定才收
   const DIVE_MS = 3200
   const DIVE_POS = { x: -92, y: 44, z: 262 }
   const DIVE_TARGET = { x: -96, y: 7, z: -70 }
@@ -348,6 +359,7 @@ onMounted(() => {
     setTimeout(() => { diveOn.value = false }, 1500)
     sceneView.flyTo(orthoCam.position, DIVE_POS, DIVE_MS, null, TWEEN.Easing.Quartic.InOut).then(() => {
       setTimeout(applyOrtho, 0)
+      if (alive) enterOn.value = false
     })
   }
 
@@ -764,12 +776,11 @@ onMounted(() => {
           if (!alive) return
           creditsOn.value = false
           toolsReady.value = true
-          // 设色既成：请阁下入画 → 稍停一拍 → 顺着墨滴俯冲入画
+          // 设色既成：请阁下入画（一直留到俯冲落定）→ 稍停一拍 → 顺着墨滴俯冲入画
           enterOn.value = true
           setTimeout(() => {
             if (!alive) return
             startDive()
-            setTimeout(() => { enterOn.value = false }, 650)
           }, 2200)
         },
       })
@@ -1016,17 +1027,19 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
 }
 
-/* 设色时的开篇字幕：一行一句，淡入淡出 */
+/* 设色时的开篇题诗：竖排四列，从上到下、从左到右逐字显影 */
 .ink-credits {
   position: absolute;
   inset: 0;
   z-index: 300;
   display: flex;
+  flex-direction: row-reverse;
   align-items: center;
   justify-content: center;
+  gap: 1.4em;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.5s ease;
+  transition: opacity 0.6s ease;
 }
 .ink-credits.is-on {
   opacity: 1;
@@ -1039,29 +1052,37 @@ onBeforeUnmount(() => {
   background: radial-gradient(ellipse at 50% 50%, rgba(240, 234, 219, 0.92) 0%, rgba(240, 234, 219, 0.66) 34%, rgba(240, 234, 219, 0) 70%);
 }
 .ink-credit {
-  position: absolute;
   margin: 0;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
   font-family: 'KaiTi', '楷体', serif;
-  font-size: clamp(20px, 2.3vw, 34px);
-  letter-spacing: 0.34em;
-  text-indent: 0.34em;
-  white-space: nowrap;
+  font-size: clamp(17px, 1.9vw, 28px);
+  line-height: 1.5;
+  letter-spacing: 0.16em;
   color: rgba(26, 30, 24, 0.95);
   text-shadow: 0 0 26px rgba(246, 240, 228, 0.96), 0 0 8px rgba(246, 240, 228, 0.9);
+}
+.ink-credit .ch {
+  display: inline-block;
   opacity: 0;
 }
-.ink-credits.is-on .ink-credit {
-  animation: creditLine 2.2s ease both;
+.ink-credits.is-on .ink-credit .ch {
+  animation: charIn 1s ease both;
 }
-.ink-credits.is-on .line-1 { animation-delay: 0.2s; }
-.ink-credits.is-on .line-2 { animation-delay: 2.4s; }
-.ink-credits.is-on .line-3 { animation-delay: 4.6s; }
-.ink-credits.is-on .line-4 { animation-delay: 6.8s; }
-@keyframes creditLine {
-  0% { opacity: 0; transform: translateY(12px); filter: blur(5px); }
-  20% { opacity: 1; transform: translateY(0); filter: blur(0); }
-  74% { opacity: 1; }
-  100% { opacity: 0; transform: translateY(-10px); filter: blur(4px); }
+@keyframes charIn {
+  0% { opacity: 0; filter: blur(6px); }
+  100% { opacity: 1; filter: blur(0); }
+}
+/* 拉丁字母排不竖，落回横排逐字显影 */
+.ink-credits.is-latin {
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6em;
+}
+.ink-credits.is-latin .ink-credit {
+  writing-mode: horizontal-tb;
+  font-size: clamp(15px, 1.5vw, 22px);
+  letter-spacing: 0.2em;
 }
 /* 入画邀请 */
 .ink-enter {
@@ -1366,6 +1387,8 @@ onBeforeUnmount(() => {
   .ink-anno-label { font-size: 28px; }
 }
 </style>
+
+
 
 
 
