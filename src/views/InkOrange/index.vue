@@ -58,7 +58,7 @@ import { Water } from 'three/examples/jsm/objects/Water.js'
 import SceneView from '@/components/SceneView/index.js'
 import { TOOLS, TOOL_HANDLERS, TOOL_GROUP } from './inkTools.js'
 import { inkColorU, INK_COLOR_GLSL, createColorize } from './colorize.js'
-import { seasonU, SEASON_GLSL, createSeason } from './season.js'
+import { seasonU, SEASON_GLSL, SEASON_PAPER, createSeason } from './season.js'
 
 const { t } = useI18n()
 
@@ -314,6 +314,9 @@ onMounted(() => {
           '\toutgoingLight = vec3( mix( wl, 0.90, 0.34 ) );',
           '\tvec3 whue = inkHue( vec3( 0.42, 0.50, 0.48 ) );',
           '\toutgoingLight = inkReveal( outgoingLight, inkDye( whue, wl ), worldPosition.xz );',
+          '// 江面跟着季节走：夏日暖橙、冬日泛冷白',
+          '\toutgoingLight = mix( outgoingLight, outgoingLight * vec3( 1.10, 1.00, 0.80 ), uSummer * 0.6 );',
+          '\toutgoingLight = mix( outgoingLight, vec3( 0.90, 0.93, 0.95 ), uWinter * 0.35 );',
           '}',
           '// 江面四边一起化开：首尾方向 + 两岸方向，都不留矩形硬边',
           'float wFar = 1.0 - smoothstep( -505.0, -400.0, worldPosition.z );', // 远端
@@ -566,7 +569,7 @@ onMounted(() => {
                 '\tvec3 hue = inkHue( c );',
                 '\tvec3 dye = inkDye( hue, l );', // 模型原色显影
                 '\tvec3 col = inkReveal( vec3( l ), dye, vWP.xz );', // 墨底，设色后落点回原本的色相
-                '\tdiffuseColor.rgb = seasonDye( col, dye, hue, l, lr );', // 季节色相叠加
+                '\tdiffuseColor.rgb = seasonTint( col, dye, hue, l, lr );', // 季节色相叠加
                 '}',
               ].join('\n'),
             ).replace(
@@ -594,7 +597,10 @@ onMounted(() => {
       colorize = createColorize({ scene: sceneView.scene, terrain: terrainMesh })
       TOOL_HANDLERS.color = (on) => colorize.toggle(on)
       season = createSeason({ scene: sceneView.scene })
-      TOOL_HANDLERS.spring = (on) => { season.setSpring(on); applyPaper(on ? PAPER_SPRING : PAPER) }
+      TOOL_HANDLERS.spring = (on) => { season.setSpring(on); applyPaper(on ? SEASON_PAPER.spring : PAPER) }
+      TOOL_HANDLERS.summer = (on) => { season.setSummer(on); applyPaper(on ? SEASON_PAPER.summer : PAPER) }
+      TOOL_HANDLERS.autumn = (on) => { season.setAutumn(on); applyPaper(on ? SEASON_PAPER.autumn : PAPER) }
+      TOOL_HANDLERS.winter = (on) => { season.setWinter(on); applyPaper(on ? SEASON_PAPER.winter : PAPER) }
       loading.value = false
       clearTimeout(loadGuard)
       startFlyIn()
@@ -950,6 +956,7 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
 
 
 
