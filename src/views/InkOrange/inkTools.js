@@ -9,3 +9,12 @@ export const TOOLS = [
 
 // 后续各效果模块统一按 id 注册，本步只占位
 export const TOOL_HANDLERS = {}
+
+// 设色是独立开关，四季之间互斥，两者可以同时生效
+export const TOOL_GROUP = {
+  color: 'paint',
+  spring: 'season',
+  summer: 'season',
+  autumn: 'season',
+  winter: 'season',
+}

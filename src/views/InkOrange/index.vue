@@ -23,7 +23,7 @@
         v-for="tool in TOOLS"
         :key="tool.id"
         class="ink-tool"
-        :class="{ 'is-on': activeTool === tool.id }"
+        :class="{ 'is-on': toolOn[tool.id] }"
         type="button"
         @click="onToolClick(tool.id)"
       >
@@ -50,26 +50,34 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import * as THREE from 'three'
 import TWEEN from 'three/examples/jsm/libs/tween.module'
 import { Water } from 'three/examples/jsm/objects/Water.js'
 import SceneView from '@/components/SceneView/index.js'
-import { TOOLS, TOOL_HANDLERS } from './inkTools.js'
+import { TOOLS, TOOL_HANDLERS, TOOL_GROUP } from './inkTools.js'
 import { inkColorU, INK_COLOR_GLSL, createColorize } from './colorize.js'
 
 const { t } = useI18n()
 
 const container = ref(null)
 const loading = ref(true)
-const activeTool = ref('')
+const toolOn = reactive(Object.fromEntries(TOOLS.map((t) => [t.id, false])))
 
-// 工具条点击：具体效果由各模块注册到 TOOL_HANDLERS，本步只切换选中态
+// 工具条点击：设色独立，四季互斥，可同时生效
 const onToolClick = (id) => {
-  activeTool.value = activeTool.value === id ? '' : id
-  const fn = TOOL_HANDLERS[id]
-  if (fn) fn(activeTool.value === id)
+  const next = !toolOn[id]
+  toolOn[id] = next
+  if (next && TOOL_GROUP[id] === 'season') {
+    TOOLS.forEach((t) => {
+      if (t.id !== id && TOOL_GROUP[t.id] === 'season' && toolOn[t.id]) {
+        toolOn[t.id] = false
+        TOOL_HANDLERS[t.id]?.(false)
+      }
+    })
+  }
+  TOOL_HANDLERS[id]?.(next)
 }
 
 const PAPER = 0xf0efea
@@ -917,6 +925,7 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
 
 
 
