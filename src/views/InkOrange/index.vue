@@ -155,14 +155,12 @@ const diveOn = ref(false)
 // 上船：每条船头上挂一个 3ds 文字的「上船」小签，点了就跟船走
 const aboard = ref(false)
 const boatsReady = ref(false)
-let boatsRef = null
 let followBoat = null
-let boardedIdx = -1
 const lastBoatPos = new THREE.Vector3()
 const followDelta = new THREE.Vector3()
 const projV = new THREE.Vector3()
-// 具体实现要拿相机与控制器，等 SceneView 初始化后挂进来
-const boardHooks = { board: null, leave: null }
+// 相机与控制器要等 SceneView 初始化才拿得到，先留一个下船的口子
+const boardHooks = { leave: null }
 const leaveBoat = () => { if (boardHooks.leave) boardHooks.leave() }
 // 汉字按竖排逐字显影；拉丁文换横排
 const isCJK = computed(() => /[\u4e00-\u9fa5]/.test(t('inkOrange.credit1')))
@@ -632,7 +630,7 @@ onMounted(() => {
   }
 
   const addBoats = () => {
-    boats = BOATS.map((b, i) => {
+    boats = BOATS.map((b) => {
       const g = makeBoat(b.s)
       g.position.set(b.x, -2.1, b.z)
       // 船身长轴沿江（z 向），船头指向行进方向
@@ -644,7 +642,6 @@ onMounted(() => {
       const el = document.createElement('div')
       el.className = 'ink-board'
       el.textContent = t('inkOrange.boardBoat')
-      el.addEventListener('click', (e) => { e.stopPropagation(); boardTo(i) })
       const btn = sceneView.createText({
         element: el,
         type: '3ds',
@@ -655,15 +652,13 @@ onMounted(() => {
       sceneView.scene.add(btn)
       return { g, b, t: Math.random() * Math.PI * 2, ph: Math.random() * Math.PI * 2, btn }
     })
-    boatsRef = boats
   }
 
-  // 上船：镜头贴到船后上方，之后每帧跟着船平移；只能转视角，不能平移
+  // 上船：镜头落到船头略高处，之后每帧跟着船平移；只能转视角
   const boardTo = (i) => {
     const o = boats && boats[i]
     if (!o || !orthoCam || !controls || !boatsReady.value) return
     aboard.value = true
-    boardedIdx = i
     const dir = o.b.sp > 0 ? 1 : -1
     // 站到船头：机位抬高并略往后退，既能俯看船首又顺着航向看出去
     const toPos = {
@@ -689,7 +684,6 @@ onMounted(() => {
   const leaveTo = () => {
     if (!orthoCam || !controls) return
     aboard.value = false
-    boardedIdx = -1
     followBoat = null
     // 距离上下限必须赶在补间前恢复：飞行结束那一下 controls.update() 会按当前
     // 上下限夹半径，还留着上船时的 60 就会被硬拽回来
@@ -702,8 +696,10 @@ onMounted(() => {
     sceneView.flyTo(orthoCam.position, { x: HOME.x, y: HOME.y, z: HOME.z }, 1700, null,
       TWEEN.Easing.Cubic.InOut)
   }
-  boardHooks.board = boardTo
   boardHooks.leave = leaveTo
+
+  // 小签定点在船头上方：摆放与点击拾取都用这一个点
+  const tipAt = (o) => projV.set(o.g.position.x, o.g.position.y + 4.6 * o.b.s, o.g.position.z)
 
   // 3ds 小签挂在 CSS3D 层上，命中被画布挡着，改成按投影位置在画布上拾取
   const pickBoat = (ev) => {
@@ -716,11 +712,10 @@ onMounted(() => {
     let bestD = 46
     boats.forEach((o, i) => {
       if (!o.btn || !o.btn.visible) return
-      projV.set(o.g.position.x, o.g.position.y + 4.6 * o.b.s, o.g.position.z).project(cam)
+      tipAt(o).project(cam)
       if (projV.z > 1) return
-      const x = (projV.x * 0.5 + 0.5) * rect.width
-      const y = (-projV.y * 0.5 + 0.5) * rect.height
-      const d = Math.hypot(x - px, y - py)
+      const d = Math.hypot((projV.x * 0.5 + 0.5) * rect.width - px,
+        (-projV.y * 0.5 + 0.5) * rect.height - py)
       if (d < bestD) { bestD = d; best = i }
     })
     if (best >= 0) boardTo(best)
@@ -733,7 +728,7 @@ onMounted(() => {
     const camPos = sceneView.camera.position
     boats.forEach((o) => {
       if (!o.btn) return
-      o.btn.position.set(o.g.position.x, o.g.position.y + 4.6 * o.b.s, o.g.position.z)
+      o.btn.position.copy(tipAt(o))
       const dist = o.g.position.distanceTo(camPos)
       o.btn.visible = boatsReady.value && !aboard.value && dist > 120 && dist < 950
     })
