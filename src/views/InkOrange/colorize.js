@@ -77,6 +77,7 @@ export function createColorize({ scene, terrain, onDone }) {
   let flow = 0
   let started = false
   let done = false
+  let hm = null
 
   const clear = () => {
     drops.length = 0
@@ -88,11 +89,63 @@ export function createColorize({ scene, terrain, onDone }) {
     inkColorU.uDrops.value.forEach((v) => v.set(0, 0, 0, 0))
   }
 
+  // 地形高程栅格：射线打不到（分块、透明材质）时会落到半空，用顶点自己算最大高程
+  const buildHeight = (N = 128) => {
+    const box = new THREE.Box3().setFromObject(terrain)
+    const pad = 20
+    const x0 = box.min.x - pad
+    const z0 = box.min.z - pad
+    const cell = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / N
+    const cols = Math.ceil((box.max.x - box.min.x + pad * 2) / cell) + 1
+    const rows = Math.ceil((box.max.z - box.min.z + pad * 2) / cell) + 1
+    const data = new Float32Array(cols * rows).fill(NaN)
+    const v = new THREE.Vector3()
+    terrain.updateMatrixWorld(true)
+    terrain.traverse((o) => {
+      const pos = o.geometry?.attributes?.position
+      if (!pos) return
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld)
+        const cx = Math.round((v.x - x0) / cell)
+        const cz = Math.round((v.z - z0) / cell)
+        if (cx < 0 || cz < 0 || cx >= cols || cz >= rows) continue
+        const k = cz * cols + cx
+        if (!Number.isFinite(data[k]) || v.y > data[k]) data[k] = v.y
+      }
+    })
+    hm = { x0, z0, cell, cols, rows, data }
+  }
+
   const groundAt = (x, z) => {
+    if (!hm && terrain) buildHeight()
+    if (hm) {
+      // 双线性插值，别用邻域最大值，否则斜坡上的墨滴会停在半空
+      const fx = (x - hm.x0) / hm.cell
+      const fz = (z - hm.z0) / hm.cell
+      const ix = Math.floor(fx)
+      const iz = Math.floor(fz)
+      const tx = fx - ix
+      const tz = fz - iz
+      let sum = 0
+      let wsum = 0
+      for (let dz = 0; dz <= 1; dz++) {
+        for (let dx = 0; dx <= 1; dx++) {
+          const nx = ix + dx
+          const nz = iz + dz
+          if (nx < 0 || nz < 0 || nx >= hm.cols || nz >= hm.rows) continue
+          const y = hm.data[nz * hm.cols + nx]
+          if (!Number.isFinite(y)) continue
+          const w = (dx ? tx : 1 - tx) * (dz ? tz : 1 - tz)
+          sum += y * w
+          wsum += w
+        }
+      }
+      if (wsum > 0.0001) return sum / wsum
+    }
     if (!terrain) return 6
     ray.set(new THREE.Vector3(x, 400, z), down)
-    const hit = ray.intersectObject(terrain, false)[0]
-    return hit ? hit.point.y : 6
+    const hit = ray.intersectObject(terrain, true)[0]
+    return hit ? hit.point.y : 2
   }
 
   // 17 处落点：中心起笔，其余网格错开，每滴只化开一小片
