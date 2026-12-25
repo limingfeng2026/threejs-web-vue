@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>GPU 粒子水</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #04070c; overflow: hidden; touch-action: none;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  #app { position: fixed; inset: 0; }
+  .tip { position: fixed; left: 18px; top: 16px; color: #9fc4dd; font-size: 13px; line-height: 1.75; z-index: 5; }
+  .tip b { color: #e6f6ff; font-weight: 600; }
+  .stat { position: fixed; right: 18px; bottom: 16px; color: #7fa8c4; font-size: 12px; z-index: 5; }
+  .hud { position: fixed; left: 18px; bottom: 18px; display: flex; gap: 8px; z-index: 5; }
+  .hud button { padding: 7px 14px; font-size: 13px; border-radius: 8px; cursor: pointer;
+    color: #cfe6f7; background: rgba(18, 36, 54, .82); border: 1px solid rgba(110, 190, 240, .38); }
+  .hud button:hover { background: rgba(28, 58, 86, .9); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="tip"><b>GPU 粒子水</b><br />4 万粒子在显存里流动 · 密度合成水体 · 拖动旋转</div>
+<div class="hud"><button id="b-shake">晃一下</button><button id="b-wire">线框</button></div>
+<div class="stat" id="stat"></div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js'
+
+const Q = new URLSearchParams(location.search)
+const MOBILE = matchMedia('(pointer: coarse)').matches || innerWidth < 900
+const TEX = Q.get('tex') ? parseInt(Q.get('tex'), 10) : (MOBILE ? 152 : 208)
+const COUNT = TEX * TEX
+
+const BOX = { w: 3.6, h: 1.9, d: 3.6 }
+const BMIN = new THREE.Vector3(-BOX.w / 2 + 0.06, 0.06, -BOX.d / 2 + 0.06)
+const BMAX = new THREE.Vector3(BOX.w / 2 - 0.06, BOX.h - 0.06, BOX.d / 2 - 0.06)
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' })
+const DPR = Math.min(devicePixelRatio, 2)
+renderer.setPixelRatio(DPR)
+renderer.setSize(innerWidth, innerHeight)
+renderer.setClearColor(0x04070c, 1)
+document.getElementById('app').appendChild(renderer.domElement)
+
+const scene = new THREE.Scene()
+// 竖向渐变背景：透过水看到它，水体才有纵深
+const bgCanvas = document.createElement('canvas')
+bgCanvas.width = 2
+bgCanvas.height = 256
+const bgCtx = bgCanvas.getContext('2d')
+const bgGrad = bgCtx.createLinearGradient(0, 0, 0, 256)
+bgGrad.addColorStop(0, '#2b5a76')
+bgGrad.addColorStop(0.5, '#112c3d')
+bgGrad.addColorStop(1, '#060f16')
+bgCtx.fillStyle = bgGrad
+bgCtx.fillRect(0, 0, 2, 256)
+const bgTex = new THREE.CanvasTexture(bgCanvas)
+bgTex.colorSpace = THREE.SRGBColorSpace
+bgTex.needsUpdate = true
+scene.background = bgTex
+
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.05, 60)
+camera.position.set(3.7, 2.45, 4.1)
+
+const controls = new OrbitControls(camera, renderer.domElement)
+controls.target.set(0, 0.52, 0)
+controls.enableDamping = true
+controls.dampingFactor = 0.08
+controls.maxPolarAngle = Math.PI / 2.03
+controls.minDistance = 2.4
+controls.maxDistance = 14
+
+scene.add(new THREE.AmbientLight(0x2a3d4f, 1.0))
+const key = new THREE.DirectionalLight(0xa8d4f0, 1.6)
+key.position.set(4, 6, 3)
+scene.add(key)
+
+// 玻璃箱
+const edges = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.BoxGeometry(BOX.w, BOX.h, BOX.d)),
+  new THREE.LineBasicMaterial({ color: 0x3b7fa8, transparent: true, opacity: 0.5 })
+)
+edges.position.y = BOX.h / 2
+scene.add(edges)
+
+const tileCanvas = document.createElement('canvas')
+tileCanvas.width = 256
+tileCanvas.height = 256
+const tileCtx = tileCanvas.getContext('2d')
+tileCtx.fillStyle = '#4f96b4'
+tileCtx.fillRect(0, 0, 256, 256)
+tileCtx.fillStyle = '#6fb6d2'
+tileCtx.fillRect(4, 4, 120, 120)
+tileCtx.fillRect(132, 132, 120, 120)
+tileCtx.strokeStyle = '#2b6d88'
+tileCtx.lineWidth = 3
+tileCtx.strokeRect(0, 0, 256, 256)
+tileCtx.strokeRect(128, 0, 128, 256)
+tileCtx.strokeRect(0, 128, 256, 128)
+const tileTex = new THREE.CanvasTexture(tileCanvas)
+tileTex.colorSpace = THREE.SRGBColorSpace
+tileTex.wrapS = tileTex.wrapT = THREE.RepeatWrapping
+tileTex.repeat.set(3, 3)
+tileTex.anisotropy = 4
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(BOX.w, BOX.d),
+  new THREE.MeshStandardMaterial({ map: tileTex, roughness: 0.55, metalness: 0.1 })
+)
+floor.rotation.x = -Math.PI / 2
+floor.position.y = 0.001
+scene.add(floor)
+
+/* ================= GPGPU 粒子模拟 ================= */
+const gpu = new GPUComputationRenderer(TEX, TEX, renderer)
+
+const WATER_H = 1.02
+
+const anchorTex = gpu.createTexture()
+const an = anchorTex.image.data
+let i4 = 0
+for (let i = 0; i < COUNT; i++) {
+  // 均匀铺满整块水体，粒子密度处处一致，水面才不会起丝起斑
+  an[i4++] = BMIN.x + Math.random() * (BMAX.x - BMIN.x)
+  an[i4++] = BMIN.y + Math.random() * WATER_H
+  an[i4++] = BMIN.z + Math.random() * (BMAX.z - BMIN.z)
+  an[i4++] = Math.random()
+}
+anchorTex.needsUpdate = true
+
+const posTex = gpu.createTexture()
+const pa = posTex.image.data
+pa.set(an)
+
+const velTex = gpu.createTexture()
+const va = velTex.image.data
+for (let i = 0; i < va.length; i++) va[i] = 0
+
+const posShader = /* glsl */`
+  uniform float dt;
+  uniform vec3 bmin;
+  uniform vec3 bmax;
+
+  void main() {
+    vec2 uv = gl_FragCoord.xy / resolution.xy;
+    vec4 pos = texture2D(texturePosition, uv);
+    vec4 vel = texture2D(textureVelocity, uv);
+
+    pos.xyz += vel.xyz * dt;
+    pos.xyz = clamp(pos.xyz, bmin, bmax);
+    gl_FragColor = pos;
+  }
+`
+
+const velShader = /* glsl */`
+  uniform float dt;
+  uniform float time;
+  uniform vec3 bmin;
+  uniform vec3 bmax;
+  uniform float shake;
+  uniform float level;
+  uniform sampler2D textureAnchor;   // 目标液面高度：把粒子往上托，形成有厚度的水体
+
+  // 三组正弦叠的旋涡场，水一直在缓慢翻
+  vec3 flow(vec3 p) {
+    float t = time * 0.3;
+    return vec3(
+      sin(p.y * 2.1 + t) * cos(p.z * 1.6 - t * 0.7),
+      sin(p.z * 1.9 + t * 1.2) * cos(p.x * 1.7 + t),
+      sin(p.x * 2.3 - t * 0.9) * cos(p.y * 1.4 + t * 1.1)
+    );
+  }
+
+  void main() {
+    vec2 uv = gl_FragCoord.xy / resolution.xy;
+    vec4 pos = texture2D(texturePosition, uv);
+    vec4 vel = texture2D(textureVelocity, uv);
+    vec4 anc = texture2D(textureAnchor, uv);
+
+    vec3 p = pos.xyz;
+    vec3 v = vel.xyz;
+    vec3 a = anc.xyz;
+
+    // 液面起伏：越靠近水面动得越明显，水面才有波光
+    float topW = smoothstep(level - 0.30, level + 0.05, a.y);
+    a.y += (sin(a.x * 2.1 + time * 1.5) * 0.032 + sin(a.z * 2.7 - time * 1.15) * 0.026) * topW;
+
+    // 弹簧回到锚点：靠它维持体积，粒子不会塌成一薄层也不会飘散
+    v += (a - p) * 34.0 * dt;
+
+    // 水体内部的缓慢对流，让密度场一直在动
+    v += flow(p * 2.4) * (0.35 + topW * 0.9) * dt;
+
+    // 晃一下：横向冲击，水整体摇摆
+    v.x += shake * sin(p.y * 3.0 + time * 6.0) * 2.2 * dt;
+    v.z += shake * cos(p.x * 2.6 - time * 5.0) * 2.2 * dt;
+
+    v *= 0.93;
+
+    // 硬边界，避免个别粒子被弹簧甩出箱外
+    if (p.x <= bmin.x + 0.02 && v.x < 0.0) v.x = -v.x * 0.3;
+    if (p.x >= bmax.x - 0.02 && v.x > 0.0) v.x = -v.x * 0.3;
+    if (p.z <= bmin.z + 0.02 && v.z < 0.0) v.z = -v.z * 0.3;
+    if (p.z >= bmax.z - 0.02 && v.z > 0.0) v.z = -v.z * 0.3;
+    if (p.y <= bmin.y + 0.02 && v.y < 0.0) v.y = -v.y * 0.3;
+    if (p.y >= bmax.y - 0.02 && v.y > 0.0) v.y = -v.y * 0.3;
+
+    gl_FragColor = vec4(v, 1.0);
+  }
+`
+
+const posVar = gpu.addVariable('texturePosition', posShader, posTex)
+const velVar = gpu.addVariable('textureVelocity', velShader, velTex)
+gpu.setVariableDependencies(posVar, [posVar, velVar])
+gpu.setVariableDependencies(velVar, [posVar, velVar])
+
+posVar.material.uniforms.dt = { value: 1 / 60 }
+posVar.material.uniforms.bmin = { value: BMIN }
+posVar.material.uniforms.bmax = { value: BMAX }
+
+velVar.material.uniforms.dt = { value: 1 / 60 }
+velVar.material.uniforms.time = { value: 0 }
+velVar.material.uniforms.bmin = { value: BMIN }
+velVar.material.uniforms.bmax = { value: BMAX }
+velVar.material.uniforms.textureAnchor = { value: anchorTex }
+velVar.material.uniforms.shake = { value: 0 }
+velVar.material.uniforms.level = { value: BMIN.y + WATER_H }
+
+const gpuErr = gpu.init()
+if (gpuErr !== null) console.error(gpuErr)
+
+/* ================= 粒子 → 密度图 ================= */
+const pGeo = new THREE.BufferGeometry()
+const uvs = new Float32Array(COUNT * 2)
+let k = 0
+for (let ty = 0; ty < TEX; ty++) {
+  for (let tx = 0; tx < TEX; tx++) {
+    uvs[k++] = (tx + 0.5) / TEX
+    uvs[k++] = (ty + 0.5) / TEX
+  }
+}
+pGeo.setAttribute('uv2', new THREE.BufferAttribute(uvs, 2))
+pGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(COUNT * 3), 3))
+pGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, BOX.h / 2, 0), BOX.w)
+
+const pMat = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  depthTest: false,
+  blending: THREE.AdditiveBlending,
+  uniforms: {
+    uPos: { value: null },
+    uSize: { value: 7.5 },
+  },
+  vertexShader: /* glsl */`
+    uniform sampler2D uPos;
+    uniform float uSize;
+    attribute vec2 uv2;
+
+    void main() {
+      vec4 p = texture2D(uPos, uv2);
+      vec4 mv = modelViewMatrix * vec4(p.xyz, 1.0);
+      gl_Position = projectionMatrix * mv;
+      gl_PointSize = clamp(uSize * 6.0 / max(-mv.z, 0.5), 2.5, 30.0);
+    }
+  `,
+  fragmentShader: /* glsl */`
+    void main() {
+      vec2 c = gl_PointCoord * 2.0 - 1.0;
+      float r2 = dot(c, c);
+      if (r2 > 1.0) discard;
+      // 高斯衰减，叠加后密度连续，不出现颗粒轮廓
+      gl_FragColor = vec4(vec3(exp(-r2 * 2.6)), 1.0);
+    }
+  `,
+})
+const points = new THREE.Points(pGeo, pMat)
+points.frustumCulled = false
+
+const pScene = new THREE.Scene()
+pScene.add(points)
+
+/* ================= 缓冲与后处理 ================= */
+const densScale = 0.42
+let densW = Math.max(2, Math.floor(innerWidth * DPR * densScale))
+let densH = Math.max(2, Math.floor(innerHeight * DPR * densScale))
+
+const mkRT = (w, h, depth) => new THREE.WebGLRenderTarget(w, h, {
+  type: THREE.HalfFloatType,
+  depthBuffer: !!depth,
+  stencilBuffer: false,
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+})
+
+const bgRT = new THREE.WebGLRenderTarget(innerWidth * DPR, innerHeight * DPR, {
+  type: THREE.UnsignedByteType,
+  depthBuffer: true,
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+})
+const densRT = mkRT(densW, densH, true)
+const blurA = mkRT(densW, densH, false)
+const blurB = mkRT(densW, densH, false)
+
+const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+const quadScene = new THREE.Scene()
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), null)
+quadScene.add(quad)
+
+const blurMat = new THREE.ShaderMaterial({
+  depthTest: false,
+  depthWrite: false,
+  uniforms: {
+    uTex: { value: null },
+    uDir: { value: new THREE.Vector2(1, 0) },
+    uTexel: { value: new THREE.Vector2(1 / densW, 1 / densH) },
+    uStep: { value: 2.4 },
+  },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+  `,
+  fragmentShader: /* glsl */`
+    uniform sampler2D uTex;
+    uniform vec2 uDir;
+    uniform vec2 uTexel;
+    uniform float uStep;
+    varying vec2 vUv;
+
+    void main() {
+      // 9 抽样高斯，横竖各一次，水面才不会一颗颗
+      float w[5];
+      w[0] = 0.227027; w[1] = 0.194594; w[2] = 0.121621; w[3] = 0.054054; w[4] = 0.016216;
+      vec2 off = uDir * uTexel * uStep;
+      float s = texture2D(uTex, vUv).r * w[0];
+      for (int i = 1; i < 5; i++) {
+        s += texture2D(uTex, vUv + off * float(i)).r * w[i];
+        s += texture2D(uTex, vUv - off * float(i)).r * w[i];
+      }
+      gl_FragColor = vec4(vec3(s), 1.0);
+    }
+  `,
+})
+
+const compMat = new THREE.ShaderMaterial({
+  depthTest: false,
+  depthWrite: false,
+  uniforms: {
+    uBg: { value: null },
+    uDens: { value: null },
+    uTexel: { value: new THREE.Vector2(1 / densW, 1 / densH) },
+    uTime: { value: 0 },
+    uWire: { value: 0 },
+  },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+  `,
+  fragmentShader: /* glsl */`
+    uniform sampler2D uBg;
+    uniform sampler2D uDens;
+    uniform vec2 uTexel;
+    uniform float uTime;
+    uniform float uWire;
+    varying vec2 vUv;
+
+    float hash21(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+
+    // 平滑噪声，多倍频叠起来就是水面的风纹
+    float vnoise(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      float a = hash21(i);
+      float b = hash21(i + vec2(1.0, 0.0));
+      float c = hash21(i + vec2(0.0, 1.0));
+      float d = hash21(i + vec2(1.0, 1.0));
+      return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    }
+
+    float fbm(vec2 p) {
+      float sum = 0.0, amp = 0.5;
+      for (int i = 0; i < ${MOBILE ? 2 : 4}; i++) {
+        sum += vnoise(p) * amp;
+        p *= 2.03;
+        amp *= 0.5;
+      }
+      return sum;
+    }
+
+    // 程序化天光：水面反射的就是它，不是随便涂一层环境色
+    vec3 skyColor(vec3 d) {
+      float t = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 horizon = vec3(0.34, 0.54, 0.70);
+      vec3 zenith = vec3(0.06, 0.18, 0.34);
+      vec3 ground = vec3(0.015, 0.035, 0.055);
+      vec3 c = d.y > 0.0 ? mix(horizon, zenith, pow(t, 0.8)) : mix(horizon, ground, min(1.0, -d.y * 3.0));
+      vec3 sunDir = normalize(vec3(0.40, 0.62, 0.55));
+      float sd = max(dot(d, sunDir), 0.0);
+      c += vec3(1.0, 0.96, 0.88) * pow(sd, 380.0) * 6.0;
+      c += vec3(0.90, 0.95, 1.0) * pow(sd, 9.0) * 0.10;
+      return c;
+    }
+
+    void main() {
+      float d = texture2D(uDens, vUv).r;
+      // 水与空气的界面
+      float thick = smoothstep(0.24, 0.40, d);
+      // 水体轮廓带
+      float band = smoothstep(0.16, 0.30, d) * (1.0 - smoothstep(0.30, 0.52, d));
+
+      // 密度梯度：大尺度起伏（水团的形状）
+      float dx = texture2D(uDens, vUv + vec2(uTexel.x * 2.0, 0.0)).r
+               - texture2D(uDens, vUv - vec2(uTexel.x * 2.0, 0.0)).r;
+      float dy = texture2D(uDens, vUv + vec2(0.0, uTexel.y * 2.0)).r
+               - texture2D(uDens, vUv - vec2(0.0, uTexel.y * 2.0)).r;
+
+      // 小尺度风纹：fbm 相位差分求梯度，取代原来的正弦条纹
+      vec2 fp = vUv * vec2(26.0, 18.0);
+      float ft = uTime * 0.5;
+      float e = 0.04;
+      float hC = fbm(fp + vec2(0.0, ft));
+      float hX = fbm(fp + vec2(e, ft));
+      float hY = fbm(fp + vec2(0.0, ft + e));
+      vec2 grad = vec2(hX - hC, hY - hC) / e;
+
+      vec3 N = normalize(vec3(-dx * 0.55 - grad.x * 0.022, -dy * 0.55 - grad.y * 0.022, 1.0));
+
+      // 屏幕空间视线，俯视时接近竖直
+      vec3 V = normalize(vec3((vUv - 0.5) * vec2(1.15, 0.85), 1.0));
+      float NdV = max(dot(N, V), 0.0);
+      // 真实菲涅尔：掠射角几乎全反射，正视几乎全透
+      float F = 0.02 + 0.98 * pow(1.0 - NdV, 5.0);
+
+      // 斜俯视时水面在屏幕上部，用它给反射和高光定位
+      float topMask = smoothstep(0.30, 0.88, vUv.y);
+
+      vec3 R = reflect(-V, N);
+      vec3 refl = skyColor(normalize(R));
+
+      // 折射：水下背景被法线推开
+      vec3 bg = texture2D(uBg, vUv + N.xy * 0.035 * thick).rgb;
+
+      // 分波长吸收：红光先被吃掉，深处自然发青蓝
+      float pathLen = clamp(d / 0.55, 0.0, 1.0);
+      vec3 absorb = exp(-vec3(1.7, 0.60, 0.34) * pathLen * 0.72);
+      vec3 seen = bg * absorb;
+      vec3 scatter = vec3(0.04, 0.26, 0.36) * (1.0 - absorb.g) * 0.75;
+
+      vec3 col = seen + scatter;
+
+      // 焦散：水下墙面被水面聚出来的亮网，是泳池感的关键
+      // 网格状光斑：正弦网被噪声推歪，就是池底那种焦散
+      vec2 cp = vUv * vec2(6.0, 4.4);
+      cp += vec2(fbm(cp * 1.2 + uTime * 0.08), fbm(cp * 1.35 - uTime * 0.06)) * 0.85;
+      float cw = sin(cp.x * 5.2 + sin(cp.y * 4.1)) * sin(cp.y * 4.8 + sin(cp.x * 3.6));
+      float caustic = pow(abs(cw), 7.0);
+      // 只落在池底那半边，亮网跟着水面在池底游走
+      float depthMask = smoothstep(0.78, 0.22, vUv.y) * thick;
+      col += vec3(0.52, 0.78, 0.86) * caustic * depthMask * 0.85;
+      // 天光反射压在表面
+      col = mix(col, refl, F * 0.9 * (0.30 + 0.70 * topMask));
+
+      // 太阳镜面高光 + 一点闪烁碎光
+      vec3 L = normalize(vec3(0.40, 0.62, 0.55));
+      vec3 H = normalize(L + V);
+      float spec = pow(max(dot(N, H), 0.0), 64.0);
+      float glint = smoothstep(0.60, 0.74, fbm(fp * 2.4 + ft * 1.6));
+      col += vec3(1.0, 0.97, 0.90) * spec * (0.85 + glint * 1.1) * topMask;
+
+      // 水体边缘的白色泡沫
+      float foam = smoothstep(0.20, 0.32, d) * (1.0 - smoothstep(0.32, 0.42, d));
+      foam *= smoothstep(0.46, 0.78, fbm(vUv * vec2(80.0, 58.0) + ft * 2.2));
+      col += vec3(0.80, 0.91, 0.97) * foam * 1.25;
+
+      // 轮廓亮带
+      col += band * vec3(0.10, 0.40, 0.52);
+
+      // 线框模式：密度等高线 + 轮廓描边
+      if (uWire > 0.5) {
+        float inside = smoothstep(0.10, 0.20, d);
+        float l = abs(fract(d * 16.0) - 0.5);
+        float line = 1.0 - smoothstep(0.02, 0.11, l);
+        vec3 wire = vec3(0.28, 0.84, 1.0);
+        vec3 o = bg * 0.30;
+        o += wire * line * inside * (0.28 + 0.55 * (1.0 - clamp(d / 0.6, 0.0, 1.0)));
+        o += wire * band * 1.15;
+        o += vec3(0.65, 0.95, 1.0) * spec * inside * 0.6;
+        gl_FragColor = vec4(o, 1.0);
+        return;
+      }
+
+      // 屏幕越靠下越深，水体才有纵向厚度
+      col *= mix(0.74, 1.10, smoothstep(0.05, 0.85, vUv.y));
+      gl_FragColor = vec4(mix(bg, col, clamp(thick * 0.96 + band * 0.16, 0.0, 1.0)), 1.0);
+    }
+  `,
+})
+
+/* ================= 循环 ================= */
+const clock = new THREE.Clock()
+const statEl = document.getElementById('stat')
+let acc = 0, frames = 0, time = 0, shake = 0
+
+function compute() {
+  gpu.compute()
+  pMat.uniforms.uPos.value = gpu.getCurrentRenderTarget(posVar).texture
+}
+
+function draw() {
+  // 1) 场景（不含粒子）
+  renderer.setRenderTarget(bgRT)
+  renderer.clear()
+  renderer.render(scene, camera)
+
+  // 2) 粒子累加成密度图
+  renderer.setRenderTarget(densRT)
+  renderer.setClearColor(0x000000, 0)
+  renderer.clear()
+  renderer.render(pScene, camera)
+  renderer.setClearColor(0x04070c, 1)
+
+  // 3) 横竖两次模糊
+  quad.material = blurMat
+  blurMat.uniforms.uTex.value = densRT.texture
+  blurMat.uniforms.uDir.value.set(1, 0)
+  renderer.setRenderTarget(blurA)
+  renderer.render(quadScene, quadCam)
+
+  blurMat.uniforms.uTex.value = blurA.texture
+  blurMat.uniforms.uDir.value.set(0, 1)
+  renderer.setRenderTarget(blurB)
+  renderer.render(quadScene, quadCam)
+
+  // 4) 合成水
+  quad.material = compMat
+  compMat.uniforms.uBg.value = bgRT.texture
+  compMat.uniforms.uDens.value = blurB.texture
+  compMat.uniforms.uTime.value = time
+  renderer.setRenderTarget(null)
+  renderer.render(quadScene, quadCam)
+}
+
+function loop() {
+  requestAnimationFrame(loop)
+  const dt = Math.min(Math.max(clock.getDelta(), 1 / 240), 1 / 40)
+  time += dt
+  shake *= 0.92
+
+  posVar.material.uniforms.dt.value = dt
+  velVar.material.uniforms.dt.value = dt
+  velVar.material.uniforms.time.value = time
+  velVar.material.uniforms.shake.value = shake
+
+  compute()
+  controls.update()
+  draw()
+
+  frames++
+  acc += dt
+  if (acc > 0.5) {
+    statEl.textContent = COUNT.toLocaleString() + ' 粒子 · ' + Math.round(frames / acc) + ' FPS'
+    frames = 0
+    acc = 0
+  }
+}
+
+document.getElementById('b-shake').onclick = () => { shake = 1 }
+
+const wireBtn = document.getElementById('b-wire')
+wireBtn.onclick = () => {
+  const on = compMat.uniforms.uWire.value < 0.5
+  compMat.uniforms.uWire.value = on ? 1 : 0
+  wireBtn.textContent = on ? '实体' : '线框'
+  edges.material.opacity = on ? 0.85 : 0.5
+}
+
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight
+  camera.updateProjectionMatrix()
+  renderer.setSize(innerWidth, innerHeight)
+  bgRT.setSize(innerWidth * DPR, innerHeight * DPR)
+  densW = Math.max(2, Math.floor(innerWidth * DPR * densScale))
+  densH = Math.max(2, Math.floor(innerHeight * DPR * densScale))
+  densRT.setSize(densW, densH)
+  blurA.setSize(densW, densH)
+  blurB.setSize(densW, densH)
+  blurMat.uniforms.uTexel.value.set(1 / densW, 1 / densH)
+  compMat.uniforms.uTexel.value.set(1 / densW, 1 / densH)
+})
+
+// 打开就是摊平的一池水
+const warm = Q.get('warm') ? parseInt(Q.get('warm'), 10) : 150
+for (let s = 0; s < warm; s++) {
+  posVar.material.uniforms.dt.value = 1 / 60
+  velVar.material.uniforms.dt.value = 1 / 60
+  velVar.material.uniforms.time.value = s / 60
+  compute()
+}
+loop()
+</script>
+</body>
+</html>

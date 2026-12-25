@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>沙 · 水 · 粒子沙盒</title>
+<style>
+  html, body { margin: 0; height: 100%; touch-action: none; background: #05080d; overflow: hidden;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  #app { position: fixed; inset: 0; }
+  .hud { position: fixed; left: 18px; bottom: 18px; display: flex; gap: 8px; z-index: 5; }
+  .hud button { padding: 7px 14px; font-size: 13px; border-radius: 8px; cursor: pointer;
+    color: #cfe6f7; background: rgba(18, 36, 54, .82); border: 1px solid rgba(110, 190, 240, .38); }
+  .hud button.on { background: rgba(40, 110, 160, .9); color: #fff; }
+  .tip { position: fixed; left: 18px; top: 16px; color: #9fc4dd; font-size: 13px; line-height: 1.7; z-index: 5; }
+  .tip b { color: #e6f6ff; font-weight: 600; }
+  .stat { position: fixed; right: 18px; bottom: 18px; color: #7fa8c4; font-size: 12px; z-index: 5; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="tip"><b>沙 · 水 · 粒子沙盒</b><br />拖拽旋转 · 滚轮缩放 · 按住画布在上方倒料</div>
+<div class="hud">
+  <button id="b-sand" class="on">倒沙</button>
+  <button id="b-water">倒水</button>
+  <button id="b-clear">清空</button>
+</div>
+<div class="stat" id="stat"></div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+
+const BOX = { w: 4.4, h: 3.2, d: 4.4 }
+const R = 0.062
+const D2 = R * 2
+const CELL = D2 * 1.05
+const HALF_W = BOX.w / 2 - R
+const HALF_D = BOX.d / 2 - R
+
+const renderer = new THREE.WebGLRenderer({ antialias: true })
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+renderer.setSize(innerWidth, innerHeight)
+renderer.toneMapping = THREE.ACESFilmicToneMapping
+document.getElementById('app').appendChild(renderer.domElement)
+
+const scene = new THREE.Scene()
+scene.background = new THREE.Color(0x05080d)
+scene.fog = new THREE.Fog(0x05080d, 10, 20)
+
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100)
+camera.position.set(5.6, 4.2, 6.6)
+
+const controls = new OrbitControls(camera, renderer.domElement)
+controls.target.set(0, 0.85, 0)
+controls.enableDamping = true
+controls.dampingFactor = 0.08
+controls.maxPolarAngle = Math.PI / 2.05
+controls.minDistance = 4
+controls.maxDistance = 22
+
+scene.add(new THREE.HemisphereLight(0x9fc7ff, 0x101820, 1.15))
+const key = new THREE.DirectionalLight(0xffffff, 2.3)
+key.position.set(5, 9, 6)
+scene.add(key)
+const fill = new THREE.DirectionalLight(0x6fb6ff, 0.9)
+fill.position.set(-6, 4, -5)
+scene.add(fill)
+
+const edge = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.BoxGeometry(BOX.w, BOX.h, BOX.d)),
+  new THREE.LineBasicMaterial({ color: 0x3d7ea6, transparent: true, opacity: 0.5 })
+)
+edge.position.y = BOX.h / 2
+scene.add(edge)
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(BOX.w, BOX.d),
+  new THREE.MeshStandardMaterial({ color: 0x0d1a26, roughness: 0.9, metalness: 0.1 })
+)
+floor.rotation.x = -Math.PI / 2
+floor.position.y = 0.001
+scene.add(floor)
+
+const LITE = new URLSearchParams(location.search).has('lite')
+const MOBILE = matchMedia('(pointer: coarse)').matches || innerWidth < 900
+const SAND_N = MOBILE ? 2600 : 5200
+const WATER_N = MOBILE ? 1600 : 3200
+const ITERS = LITE ? 2 : (MOBILE ? 2 : 4)
+const MAX = 10000
+const px = new Float32Array(MAX), py = new Float32Array(MAX), pz = new Float32Array(MAX)
+const ox = new Float32Array(MAX), oy = new Float32Array(MAX), oz = new Float32Array(MAX)
+const vx = new Float32Array(MAX), vy = new Float32Array(MAX), vz = new Float32Array(MAX)
+const kind = new Uint8Array(MAX)
+const colR = new Float32Array(MAX), colG = new Float32Array(MAX), colB = new Float32Array(MAX)
+let n = 0
+
+// 沙：落地即粘，堆出休止角；水：几乎不留摩擦，会流动
+const MAT = {
+  0: { friction: 0.55, restitution: 0.02 },
+  1: { friction: 0.985, restitution: 0.04 },
+}
+
+const sandMesh = new THREE.InstancedMesh(
+  new THREE.IcosahedronGeometry(R * 0.98, 1),
+  new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0.02, flatShading: true }),
+  MAX / 2
+)
+sandMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+sandMesh.count = 0
+sandMesh.frustumCulled = false
+scene.add(sandMesh)
+
+const waterMesh = new THREE.InstancedMesh(
+  new THREE.IcosahedronGeometry(R * 1.05, 1),
+  new THREE.MeshPhysicalMaterial({
+    color: 0x3f9ff0, roughness: 0.12, metalness: 0, transparent: true, opacity: 0.6,
+    clearcoat: 1, clearcoatRoughness: 0.15,
+  }),
+  MAX / 2
+)
+waterMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+waterMesh.count = 0
+waterMesh.frustumCulled = false
+scene.add(waterMesh)
+
+const dummy = new THREE.Object3D()
+const sandColor = new THREE.Color()
+const grid = new Map()
+
+function addParticle(x, y, z, k) {
+  if (n >= MAX) return
+  px[n] = x; py[n] = y; pz[n] = z
+  vx[n] = 0; vy[n] = 0; vz[n] = 0
+  kind[n] = k
+  if (k === 0) {
+    sandColor.setHSL(0.085, 0.42 + Math.random() * 0.12, 0.40 + Math.random() * 0.10)
+    colR[n] = sandColor.r; colG[n] = sandColor.g; colB[n] = sandColor.b
+  }
+  n++
+}
+
+function rebuildGrid() {
+  grid.clear()
+  for (let i = 0; i < n; i++) {
+    const key = Math.floor(px[i] / CELL) + ',' + Math.floor(py[i] / CELL) + ',' + Math.floor(pz[i] / CELL)
+    const arr = grid.get(key)
+    if (arr) arr.push(i)
+    else grid.set(key, [i])
+  }
+}
+
+function step(dt) {
+  for (let i = 0; i < n; i++) {
+    ox[i] = px[i]; oy[i] = py[i]; oz[i] = pz[i]
+    vy[i] -= 9.8 * dt
+    px[i] += vx[i] * dt
+    py[i] += vy[i] * dt
+    pz[i] += vz[i] * dt
+  }
+
+  rebuildGrid()
+
+  for (let iter = 0; iter < ITERS; iter++) {
+    for (let i = 0; i < n; i++) {
+      const cx = Math.floor(px[i] / CELL)
+      const cy = Math.floor(py[i] / CELL)
+      const cz = Math.floor(pz[i] / CELL)
+      for (let a = -1; a <= 1; a++) {
+        for (let b = -1; b <= 1; b++) {
+          for (let c = -1; c <= 1; c++) {
+            const arr = grid.get((cx + a) + ',' + (cy + b) + ',' + (cz + c))
+            if (!arr) continue
+            for (let t = 0; t < arr.length; t++) {
+              const j = arr[t]
+              if (j <= i) continue
+              const dx = px[j] - px[i], dy = py[j] - py[i], dz = pz[j] - pz[i]
+              const d2 = dx * dx + dy * dy + dz * dz
+              if (d2 >= D2 * D2 || d2 < 1e-9) continue
+              const d = Math.sqrt(d2)
+              const both = kind[i] === 1 && kind[j] === 1
+              const rest = D2 * (both ? 0.92 : 0.99)
+              if (d >= rest) continue
+              const push = (rest - d) * 0.5
+              const nx = dx / d, ny = dy / d, nz = dz / d
+              px[i] -= nx * push; py[i] -= ny * push; pz[i] -= nz * push
+              px[j] += nx * push; py[j] += ny * push; pz[j] += nz * push
+            }
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < n; i++) {
+      const m = MAT[kind[i]]
+      if (py[i] < R) { py[i] = R; if (vy[i] < 0) vy[i] = -vy[i] * m.restitution }
+      if (py[i] > BOX.h - R) { py[i] = BOX.h - R; if (vy[i] > 0) vy[i] = -vy[i] * m.restitution }
+      if (px[i] < -HALF_W) { px[i] = -HALF_W; if (vx[i] < 0) vx[i] = -vx[i] * m.restitution }
+      if (px[i] > HALF_W) { px[i] = HALF_W; if (vx[i] > 0) vx[i] = -vx[i] * m.restitution }
+      if (pz[i] < -HALF_D) { pz[i] = -HALF_D; if (vz[i] < 0) vz[i] = -vz[i] * m.restitution }
+      if (pz[i] > HALF_D) { pz[i] = HALF_D; if (vz[i] > 0) vz[i] = -vz[i] * m.restitution }
+    }
+  }
+
+  const inv = 1 / dt
+  for (let i = 0; i < n; i++) {
+    vx[i] = (px[i] - ox[i]) * inv
+    vy[i] = (py[i] - oy[i]) * inv
+    vz[i] = (pz[i] - oz[i]) * inv
+    if (kind[i] === 0) {
+      const grounded = py[i] < R + 0.02
+      const f = grounded ? MAT[0].friction : 0.995
+      vx[i] *= f
+      vz[i] *= f
+    } else {
+      vx[i] *= MAT[1].friction
+      vz[i] *= MAT[1].friction
+    }
+  }
+}
+
+function draw() {
+  let s = 0, w = 0
+  for (let i = 0; i < n; i++) {
+    if (kind[i] === 0) {
+      if (s >= MAX / 2) continue
+      dummy.position.set(px[i], py[i], pz[i])
+      dummy.rotation.set(px[i] * 7.1, py[i] * 5.3, pz[i] * 6.7)
+      dummy.updateMatrix()
+      sandMesh.setMatrixAt(s, dummy.matrix)
+      sandColor.setRGB(colR[i], colG[i], colB[i])
+      sandMesh.setColorAt(s, sandColor)
+      s++
+    } else {
+      if (w >= MAX / 2) continue
+      dummy.position.set(px[i], py[i], pz[i])
+      dummy.rotation.set(0, 0, 0)
+      dummy.updateMatrix()
+      waterMesh.setMatrixAt(w++, dummy.matrix)
+    }
+  }
+  sandMesh.count = s
+  waterMesh.count = w
+  sandMesh.instanceMatrix.needsUpdate = true
+  waterMesh.instanceMatrix.needsUpdate = true
+  if (sandMesh.instanceColor) sandMesh.instanceColor.needsUpdate = true
+}
+
+let current = 0
+let pouring = false
+const raycaster = new THREE.Raycaster()
+const ndc = new THREE.Vector2()
+const catchPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BOX.h * 0.8)
+
+function pourAt(ev) {
+  const rect = renderer.domElement.getBoundingClientRect()
+  ndc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1
+  ndc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1
+  raycaster.setFromCamera(ndc, camera)
+  const hit = new THREE.Vector3()
+  if (!raycaster.ray.intersectPlane(catchPlane, hit)) return
+  const cx = THREE.MathUtils.clamp(hit.x, -HALF_W + 0.2, HALF_W - 0.2)
+  const cz = THREE.MathUtils.clamp(hit.z, -HALF_D + 0.2, HALF_D - 0.2)
+  const cnt = current === 0 ? 4 : 3
+  for (let t = 0; t < cnt; t++) {
+    addParticle(
+      cx + (Math.random() - 0.5) * 0.3,
+      BOX.h * 0.8 + (Math.random() - 0.5) * 0.2,
+      cz + (Math.random() - 0.5) * 0.3,
+      current
+    )
+  }
+}
+
+const canvas = renderer.domElement
+canvas.addEventListener('pointerdown', (ev) => {
+  if (ev.button !== 0) return
+  pouring = true
+  pourAt(ev)
+})
+canvas.addEventListener('pointermove', (ev) => { if (pouring) pourAt(ev) })
+canvas.addEventListener('pointerup', () => { pouring = false })
+canvas.addEventListener('pointerleave', () => { pouring = false })
+
+const bSand = document.getElementById('b-sand')
+const bWater = document.getElementById('b-water')
+const bClear = document.getElementById('b-clear')
+function setMode(m) {
+  current = m
+  bSand.classList.toggle('on', m === 0)
+  bWater.classList.toggle('on', m === 1)
+}
+bSand.onclick = () => setMode(0)
+bWater.onclick = () => setMode(1)
+bClear.onclick = () => {
+  n = 0
+  sandMesh.count = 0
+  waterMesh.count = 0
+}
+
+const clock = new THREE.Clock()
+const statEl = document.getElementById('stat')
+let acc = 0, frames = 0
+
+function loop() {
+  requestAnimationFrame(loop)
+  // 夹住步长：dt 为 0 时位置会算出 NaN，粒子整片消失
+  const dt = Math.min(Math.max(clock.getDelta(), 1 / 240), 1 / 45)
+  step(dt)
+  draw()
+  controls.update()
+  renderer.render(scene, camera)
+  frames++
+  acc += dt
+  if (acc > 0.5) {
+    statEl.textContent = n + ' 粒子 · ' + Math.round(frames / acc) + ' FPS'
+    frames = 0
+    acc = 0
+  }
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight
+  camera.updateProjectionMatrix()
+  renderer.setSize(innerWidth, innerHeight)
+})
+
+for (let i = 0; i < (LITE ? 1600 : SAND_N); i++) {
+  addParticle((Math.random() - 0.5) * 2.2, 1.5 + Math.random() * 1.6, (Math.random() - 0.5) * 2.2, 0)
+}
+for (let i = 0; i < (LITE ? 900 : WATER_N); i++) {
+  addParticle(1.1 + (Math.random() - 0.5) * 1.6, 2.1 + Math.random() * 1.1, (Math.random() - 0.5) * 1.6, 1)
+}
+for (let i = 0; i < (LITE ? 110 : (MOBILE ? 140 : 200)); i++) step(1 / 60)
+draw()
+console.log('spawned', n, 'sand', sandMesh.count, 'water', waterMesh.count)
+loop()
+</script>
+</body>
+</html>
