@@ -49,12 +49,12 @@ def ground_z(x, y):
 
 
 LIGHT = Vector((-0.45, -0.72, 0.52))
-C_TRUNK = s2l((0.12, 0.12, 0.12))
-C_LEAF = s2l((0.15, 0.15, 0.15))
-C_LEAF2 = s2l((0.25, 0.25, 0.25))
-C_AUT = s2l((0.42, 0.42, 0.42))
-C_AUT2 = s2l((0.58, 0.58, 0.58))
-C_WILLOW = s2l((0.26, 0.26, 0.26))
+C_TRUNK = s2l((0.15, 0.145, 0.14))
+C_LEAF = s2l((0.19, 0.21, 0.20))
+C_LEAF2 = s2l((0.27, 0.29, 0.27))
+C_AUT = s2l((0.56, 0.23, 0.10))
+C_AUT2 = s2l((0.70, 0.40, 0.15))
+C_WILLOW = s2l((0.30, 0.34, 0.28))
 MAT = bpy.data.materials['MAT_ink']
 rng = np.random.default_rng(31)
 
@@ -353,6 +353,7 @@ sc.render.resolution_y = 1080
 sc.render.filepath = r'C:\Users\yx-user\AppData\Local\Temp\ink\or13.png'
 # 渲染交给 cam 脚本，这里只建树
 print('LIFE_OK isle=%d west=%d east=%d willow=%d verts=%d' % (isle_ct, bank_w, bank_e, wl, len(tob.data.vertices)))
+
 
 
 

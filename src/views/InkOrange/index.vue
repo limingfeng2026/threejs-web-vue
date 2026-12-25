@@ -57,6 +57,7 @@ import TWEEN from 'three/examples/jsm/libs/tween.module'
 import { Water } from 'three/examples/jsm/objects/Water.js'
 import SceneView from '@/components/SceneView/index.js'
 import { TOOLS, TOOL_HANDLERS } from './inkTools.js'
+import { inkColorU, INK_COLOR_GLSL, createColorize } from './colorize.js'
 
 const { t } = useI18n()
 
@@ -256,6 +257,7 @@ onMounted(() => {
   // 水面：官方 Water 接管江面，四周边缘被陆地压住，只留水色与细波
   let water = null
   let terrainMesh = null
+  let colorize = null
   const wetGrid = new Set()   // 河道掩膜格子，key = ix|iz
   const addWater = () => {
     const tex = new THREE.TextureLoader().load(WATER_NORMAL_URL)
@@ -276,8 +278,9 @@ onMounted(() => {
     water.material.uniforms.size.value = 14.0
 
     water.material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, inkColorU)
       // Water 自带顶点着色器已输出 worldPosition，直接复用，不再自造 varying
-      shader.fragmentShader = shader.fragmentShader.replace(
+      shader.fragmentShader = INK_COLOR_GLSL + '\n' + shader.fragmentShader.replace(
         'gl_FragColor = vec4( outgoingLight, alpha );',
         [
           '// 江面也走黑白：先收成墨灰，再铺一层纸上的淡墨',
@@ -285,6 +288,7 @@ onMounted(() => {
           '{',
           '\tfloat wl = dot( outgoingLight, vec3( 0.299, 0.587, 0.114 ) );',
           '\toutgoingLight = vec3( mix( wl, 0.90, 0.34 ) );',
+          '\toutgoingLight = inkReveal( outgoingLight, vec3( 0.42, 0.50, 0.48 ), worldPosition.xz );',
           '}',
           '// 江面四边一起化开：首尾方向 + 两岸方向，都不留矩形硬边',
           'float wFar = 1.0 - smoothstep( -505.0, -400.0, worldPosition.z );', // 远端
@@ -514,13 +518,14 @@ onMounted(() => {
           color: 0xffffff,
         })
         mat.onBeforeCompile = (shader) => {
-          Object.assign(shader.uniforms, edgeU)
+          Object.assign(shader.uniforms, edgeU, inkColorU)
           shader.vertexShader = 'varying vec3 vWP;\n' + shader.vertexShader.replace(
             '#include <project_vertex>',
             '#include <project_vertex>\n\tvWP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;',
           )
           shader.fragmentShader = 'varying vec3 vWP;\n'
             + 'uniform vec2 uBMin;\nuniform vec2 uBMax;\nuniform float uEdge;\n'
+            + INK_COLOR_GLSL + '\n'
             + shader.fragmentShader.replace(
               '#include <color_fragment>',
               [
@@ -531,7 +536,7 @@ onMounted(() => {
                 '\tl = pow( l, 0.62 );',        // 提亮，抵掉顶点色偏暗
                 '\tl = mix( l, 1.0, 0.06 );',   // 纸上留白
                 '\tl = pow( l, 1.40 );',        // 收对比，浓处见墨
-                '\tdiffuseColor.rgb = vec3( l );', // 全黑白墨
+                '\tdiffuseColor.rgb = inkReveal( vec3( l ), c, vWP.xz );', // 墨底，设色后落点回原本的色相
                 '}',
               ].join('\n'),
             ).replace(
@@ -556,6 +561,8 @@ onMounted(() => {
       addWater()
       addBoats()
       addBirds()
+      colorize = createColorize({ scene: sceneView.scene, terrain: terrainMesh })
+      TOOL_HANDLERS.color = (on) => colorize.toggle(on)
       loading.value = false
       clearTimeout(loadGuard)
       startFlyIn()
@@ -571,6 +578,7 @@ onMounted(() => {
     const elapsed = clock.getElapsedTime()
     uTime.value = elapsed
     updateBirds(elapsed)
+    if (colorize) colorize.update(delta)
     if (water) water.material.uniforms.time.value += delta * 0.22
     if (boats) {
       boats.forEach((o) => {
@@ -909,6 +917,13 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
+
+
+
+
+
 
 
 
