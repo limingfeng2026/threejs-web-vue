@@ -39,6 +39,15 @@
           <feDisplacementMap in="SourceGraphic" in2="noise" scale="42" xChannelSelector="R" yChannelSelector="G" />
           <feGaussianBlur stdDeviation="1.4" />
         </filter>
+        <!-- 标注底色：一笔竖涂，边缘毛糙 + 飞白 -->
+        <filter id="annoBrush" x="-30%" y="-18%" width="160%" height="136%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.018 0.075" numOctaves="4" seed="23" result="n1" />
+          <feDisplacementMap in="SourceGraphic" in2="n1" scale="14" xChannelSelector="R" yChannelSelector="G" result="edge" />
+          <feTurbulence type="fractalNoise" baseFrequency="0.22 0.9" numOctaves="2" seed="7" result="n2" />
+          <feColorMatrix in="n2" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -1.2 1.05" result="grain" />
+          <feComposite in="edge" in2="grain" operator="in" result="dry" />
+          <feGaussianBlur in="dry" stdDeviation="0.35" />
+        </filter>
       </svg>
       <div class="ink-blot blot-a"></div>
       <div class="ink-blot blot-b"></div>
@@ -265,16 +274,14 @@ onMounted(() => {
     ANNO_LIST.forEach((item) => {
       const el = document.createElement('div')
       el.className = 'ink-anno-item'
+      // 底色单独一层，铺一张毛笔竖涂素材
+      const paint = document.createElement('i')
+      paint.className = 'ink-anno-paint'
+      el.appendChild(paint)
       const label = document.createElement('span')
       label.className = 'ink-anno-label'
       label.textContent = t(`inkOrange.${item.label}`)
       el.appendChild(label)
-      if (item.sub) {
-        const sub = document.createElement('span')
-        sub.className = 'ink-anno-sub'
-        sub.textContent = t(`inkOrange.${item.sub}`)
-        el.appendChild(sub)
-      }
       const obj = sceneView.createText({
         element: el,
         type: '3ds',
@@ -1028,35 +1035,36 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: row-reverse;
   align-items: center;
-  gap: 6px;
-  padding: 10px 7px;
-  background: #b0392c;
-  border-radius: 2px;
-  box-shadow: inset 0 0 0 1px rgba(255, 244, 230, 0.5), 0 2px 10px rgba(96, 34, 24, 0.22);
+  gap: 8px;
+  padding: 16px 12px;
   white-space: nowrap;
-  opacity: 0.94;
+  opacity: 0.95;
   pointer-events: none;
 }
+/* 底色：直接铺一张毛笔竖涂素材，一笔到底 */
+.ink-anno-paint {
+  position: absolute;
+  inset: -20px -26px;
+  z-index: 0;
+  background: url('/images/ink-orange/brush-red.png') center / 100% 100% no-repeat;
+}
 .ink-anno-label {
+  position: relative;
+  z-index: 1;
   writing-mode: vertical-rl;
   font-family: 'STXingkai', '华文行楷', 'KaiTi', '楷体', serif;
-  font-size: 26px;
+  font-size: 44px;
   font-weight: 600;
-  letter-spacing: 0.18em;
-  color: rgba(255, 248, 240, 0.97);
-}
-.ink-anno-sub {
-  writing-mode: vertical-rl;
-  font-family: 'KaiTi', '楷体', serif;
-  font-size: 11px;
-  letter-spacing: 0.16em;
-  color: rgba(255, 240, 228, 0.78);
+  letter-spacing: 0.14em;
+  color: rgba(255, 250, 244, 0.98);
+  text-shadow: 0 1px 2px rgba(96, 26, 18, 0.28);
 }
 @media (max-width: 1100px) {
-  .ink-anno-label { font-size: 17px; }
-  .ink-anno-sub { font-size: 9px; }
+  .ink-anno-label { font-size: 28px; }
 }
 </style>
+
+
 
 
 
