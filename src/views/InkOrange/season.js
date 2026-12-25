@@ -10,7 +10,7 @@ export const SEASON_GLSL = [
   'uniform float uSpring;',
   'uniform float uLeaf;',
   'vec3 seasonDye( vec3 col, vec3 dye, vec3 hue, float l, float lr ) {',
-  '  float leafness = smoothstep( 0.155, 0.205, lr );', // 枝干更暗，不进绿
+  '  float leafness = smoothstep( 0.022, 0.030, lr );', // 顶点色是线性值：枝干更暗，不进绿
   '  float k = clamp( uSpring, 0.0, 1.0 ) * uLeaf * leafness;',
   '  if ( k <= 0.001 ) return col;',
   '  vec3 base = mix( col, dye, k * 0.62 );',

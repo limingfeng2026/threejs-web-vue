@@ -82,6 +82,8 @@ const onToolClick = (id) => {
 }
 
 const PAPER = 0xe8e3d4
+// 四季底色：宣纸随节气换色（春淡青绿、夏暖黄、秋赭黄、冬冷灰）
+const PAPER_SPRING = 0xdfe7cf
 const MODEL_URL = `${import.meta.env.BASE_URL}models/ink-orange/orange-isle-v1.glb`
 const WATER_NORMAL_URL = `${import.meta.env.BASE_URL}3d/textures/waternormals.png`
 
@@ -132,7 +134,19 @@ const options = {
 
 let sceneView = null
 let alive = true
+let paperTex = null
 let onResize = null
+
+// 换底色：重画宣纸纹、雾色与清屏色一起换，远处仍融进纸里
+const applyPaper = (hex) => {
+  if (!sceneView) return
+  const next = makePaper('#' + hex.toString(16).padStart(6, '0'))
+  if (paperTex) paperTex.dispose()
+  paperTex = next
+  sceneView.scene.background = next
+  if (sceneView.scene.fog) sceneView.scene.fog.color.setHex(hex)
+  sceneView.renderer.setClearColor(hex, 1)
+}
 
 // 透视相机：站在江上高处俯看两岸，机位与 Blender 正交图同角度
 const FOV = 34
@@ -141,13 +155,13 @@ const TARGET = new THREE.Vector3(-96, 9, -160)
 let orthoCam = null
 
 // 宣纸底：暖白纤维噪点 + 折痕晕染，作场景背景
-const makePaper = () => {
+const makePaper = ( base = '#e8e3d4' ) => {
   const S = 1024
   const cv = document.createElement('canvas')
   cv.width = S
   cv.height = S
   const g = cv.getContext('2d')
-  g.fillStyle = '#e8e3d4'
+  g.fillStyle = base
   g.fillRect(0, 0, S, S)
   // 大块晕染
   for (let i = 0; i < 90; i++) {
@@ -198,7 +212,7 @@ onMounted(() => {
   sceneView = new SceneView(container.value, options)
   const { renderer, controls } = sceneView
 
-  sceneView.scene.background = makePaper()
+  paperTex = makePaper(); sceneView.scene.background = paperTex
   sceneView.scene.backgroundIntensity = 1
 
   renderer.toneMapping = THREE.NoToneMapping
@@ -580,7 +594,7 @@ onMounted(() => {
       colorize = createColorize({ scene: sceneView.scene, terrain: terrainMesh })
       TOOL_HANDLERS.color = (on) => colorize.toggle(on)
       season = createSeason({ scene: sceneView.scene })
-      TOOL_HANDLERS.spring = (on) => season.setSpring(on)
+      TOOL_HANDLERS.spring = (on) => { season.setSpring(on); applyPaper(on ? PAPER_SPRING : PAPER) }
       loading.value = false
       clearTimeout(loadGuard)
       startFlyIn()
@@ -936,6 +950,9 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
+
 
 
 
