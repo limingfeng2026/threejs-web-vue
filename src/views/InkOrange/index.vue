@@ -32,6 +32,20 @@
       </button>
     </div>
 
+    <!-- 设色时的开篇字幕 -->
+    <div class="ink-credits" :class="{ 'is-on': creditsOn }">
+      <p v-for="(c, i) in CREDITS" :key="c" :class="['ink-credit', 'line-' + (i + 1)]">
+        {{ t(`inkOrange.${c}`) }}
+      </p>
+    </div>
+
+    <!-- 入画邀请 -->
+    <div class="ink-enter" :class="{ 'is-on': enterOn }">
+      <span>{{ t('inkOrange.enterPainting') }}</span>
+    </div>
+    <!-- 入画时墨滴砸在纸上的一下 -->
+    <div class="ink-dive" :class="{ 'is-on': diveOn }"></div>
+
     <div class="ink-loading" :class="{ 'is-done': !loading }">
       <svg class="ink-filter" aria-hidden="true">
         <filter id="inkBlot">
@@ -122,6 +136,11 @@ const finishLoading = (after) => {
 }
 // 设色未完成前，页脚工具条先不露脸
 const toolsReady = ref(false)
+// 设色时的开篇字幕 / 设色完成后的入画邀请
+const CREDITS = ['credit1', 'credit2', 'credit3', 'credit4']
+const creditsOn = ref(false)
+const enterOn = ref(false)
+const diveOn = ref(false)
 const toolOn = reactive(Object.fromEntries(TOOLS.map((t) => [t.id, false])))
 
 // 工具条点击：设色独立，四季互斥，可同时生效
@@ -315,6 +334,21 @@ onMounted(() => {
         setTimeout(applyOrtho, 0)
         if (typeof onArrive === 'function') onArrive()
       })
+  }
+
+  // 入画：请阁下入画之后，镜头顺着墨滴砸下的一下俯冲进画面
+  const DIVE_MS = 3200
+  const DIVE_POS = { x: -92, y: 44, z: 262 }
+  const DIVE_TARGET = { x: -96, y: 7, z: -70 }
+  const startDive = () => {
+    if (!orthoCam) return
+    // 先把视点挪到洲头，墨滴闪一下盖住这一下跳变
+    if (controls) controls.target.set(DIVE_TARGET.x, DIVE_TARGET.y, DIVE_TARGET.z)
+    diveOn.value = true
+    setTimeout(() => { diveOn.value = false }, 1500)
+    sceneView.flyTo(orthoCam.position, DIVE_POS, DIVE_MS, null, TWEEN.Easing.Quartic.InOut).then(() => {
+      setTimeout(applyOrtho, 0)
+    })
   }
 
   // 分区标注走 SceneView 文本层，投影由组件每帧结算
@@ -728,11 +762,23 @@ onMounted(() => {
         terrain: terrainMesh,
         onDone: () => {
           if (!alive) return
-          if (controls) controls.enabled = true
+          creditsOn.value = false
           toolsReady.value = true
+          // 设色既成：请阁下入画 → 稍停一拍 → 顺着墨滴俯冲入画
+          enterOn.value = true
+          setTimeout(() => {
+            if (!alive) return
+            startDive()
+            setTimeout(() => { enterOn.value = false }, 650)
+          }, 2200)
         },
       })
-      finishLoading(() => { if (alive && colorize) startFlyIn(() => colorize.toggle(true)) })
+      // 设色起手的同时上开篇字幕
+      const openColorize = () => {
+        creditsOn.value = true
+        colorize.toggle(true)
+      }
+      finishLoading(() => { if (alive && colorize) startFlyIn(openColorize) })
       season = createSeason({ scene: sceneView.scene, terrain: terrainMesh, getCamera: () => sceneView.camera })
       // 预热一帧：着色器编译、贴图上传、相机跳到高空首帧，全都压在遮罩背后做完
       if (orthoCam) {
@@ -968,6 +1014,108 @@ onBeforeUnmount(() => {
 }
 .ink-tool.is-on .ink-tool-dot {
   box-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
+}
+
+/* 设色时的开篇字幕：一行一句，淡入淡出 */
+.ink-credits {
+  position: absolute;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+.ink-credits.is-on {
+  opacity: 1;
+}
+.ink-credits::before {
+  content: '';
+  position: absolute;
+  inset: 26% 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, rgba(240, 234, 219, 0.92) 0%, rgba(240, 234, 219, 0.66) 34%, rgba(240, 234, 219, 0) 70%);
+}
+.ink-credit {
+  position: absolute;
+  margin: 0;
+  font-family: 'KaiTi', '楷体', serif;
+  font-size: clamp(20px, 2.3vw, 34px);
+  letter-spacing: 0.34em;
+  text-indent: 0.34em;
+  white-space: nowrap;
+  color: rgba(26, 30, 24, 0.95);
+  text-shadow: 0 0 26px rgba(246, 240, 228, 0.96), 0 0 8px rgba(246, 240, 228, 0.9);
+  opacity: 0;
+}
+.ink-credits.is-on .ink-credit {
+  animation: creditLine 2.2s ease both;
+}
+.ink-credits.is-on .line-1 { animation-delay: 0.2s; }
+.ink-credits.is-on .line-2 { animation-delay: 2.4s; }
+.ink-credits.is-on .line-3 { animation-delay: 4.6s; }
+.ink-credits.is-on .line-4 { animation-delay: 6.8s; }
+@keyframes creditLine {
+  0% { opacity: 0; transform: translateY(12px); filter: blur(5px); }
+  20% { opacity: 1; transform: translateY(0); filter: blur(0); }
+  74% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-10px); filter: blur(4px); }
+}
+/* 入画邀请 */
+.ink-enter {
+  position: absolute;
+  inset: 0;
+  z-index: 310;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+.ink-enter span {
+  font-family: 'STXingkai', '华文行楷', 'KaiTi', '楷体', serif;
+  font-size: clamp(30px, 4vw, 62px);
+  letter-spacing: 0.2em;
+  text-indent: 0.2em;
+  color: rgba(26, 30, 24, 0.92);
+  text-shadow: 0 0 34px rgba(246, 240, 228, 0.96), 0 0 10px rgba(246, 240, 228, 0.9);
+  transform: scale(0.93);
+  transition: transform 1.1s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.ink-enter.is-on {
+  opacity: 1;
+}
+.ink-enter::before {
+  content: '';
+  position: absolute;
+  width: min(76vw, 720px);
+  height: min(42vh, 300px);
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, rgba(240, 234, 219, 0.94) 0%, rgba(240, 234, 219, 0.62) 40%, rgba(240, 234, 219, 0) 72%);
+}
+.ink-enter.is-on span {
+  transform: scale(1);
+}
+/* 入画时墨滴砸在纸上的一下 */
+.ink-dive {
+  position: absolute;
+  inset: 0;
+  z-index: 320;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 50%, rgba(20, 24, 20, 0.9) 0%, rgba(20, 24, 20, 0.5) 26%, rgba(20, 24, 20, 0) 60%);
+}
+.ink-dive.is-on {
+  animation: diveInk 1.5s ease-out both;
+}
+@keyframes diveInk {
+  0% { opacity: 0; transform: scale(0.18); }
+  26% { opacity: 0.62; }
+  55% { opacity: 0.34; transform: scale(1.05); }
+  100% { opacity: 0; transform: scale(1.7); }
 }
 
 .ink-loading {
@@ -1218,6 +1366,7 @@ onBeforeUnmount(() => {
   .ink-anno-label { font-size: 28px; }
 }
 </style>
+
 
 
 

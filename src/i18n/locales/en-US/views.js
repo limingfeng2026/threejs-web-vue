@@ -331,6 +331,11 @@ export default {
     toolWinter: 'Winter',
     annoBridge: 'Orange Isle Bridge',
     loading: 'Laying down ink',
+    credit1: 'A drop of ink, and the hills awake',
+    credit2: 'Five shades of black, and mist rises from paper',
+    credit3: 'The river runs east, the isle stands alone',
+    credit4: 'Colour laid down, the whole world breathes',
+    enterPainting: 'Step into the painting',
   },
   modelLibrary: {
     title: 'Model Library',
@@ -434,5 +439,7 @@ export default {
     }
   }
 }
+
+
 
 

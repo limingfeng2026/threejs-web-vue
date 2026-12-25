@@ -326,6 +326,11 @@ export default {
     toolWinter: '冬',
     annoBridge: '橘子洲大桥',
     loading: '正在落墨',
+    credit1: '一滴落墨，山川未醒',
+    credit2: '墨分五色，纸上生烟',
+    credit3: '江流东去，洲头自立',
+    credit4: '设色既成，天地皆活',
+    enterPainting: '请阁下入画',
   },
   modelLibrary: {
     title: '模型库',
@@ -429,5 +434,7 @@ export default {
     }
   }
 }
+
+
 
 
