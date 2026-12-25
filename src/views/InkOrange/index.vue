@@ -68,7 +68,6 @@
       <!-- 工序走马灯 + 墨线进度 -->
       <div class="ink-load-meta">
         <em>{{ t('inkOrange.loading') }}</em>
-        <span class="ink-load-step">{{ t(`inkOrange.${LOAD_STEPS[loadStep]}`) }}</span>
         <div class="ink-load-line"><i :style="{ width: loadPct + '%' }"></i></div>
         <span class="ink-load-pct">{{ Math.round(loadPct) }}%</span>
       </div>
@@ -91,16 +90,13 @@ const { t } = useI18n()
 
 const container = ref(null)
 const loading = ref(true)
-// 加载页的工序走马灯与墨线进度
-const LOAD_STEPS = ['loadingStep1', 'loadingStep2', 'loadingStep3', 'loadingStep4']
-const loadStep = ref(0)
+// 加载页的墨线进度
 const loadPct = ref(8)
 let loadTimer = null
 const startLoadShow = () => {
   loadTimer = setInterval(() => {
-    loadStep.value = (loadStep.value + 1) % LOAD_STEPS.length
-    loadPct.value = Math.min(94, loadPct.value + 1.5 + Math.random() * 3)
-  }, 1100)
+    loadPct.value = Math.min(94, loadPct.value + (94 - loadPct.value) * 0.18)
+  }, 260)
 }
 const stopLoadShow = () => {
   if (loadTimer) clearInterval(loadTimer)
@@ -116,9 +112,12 @@ const finishLoading = (after) => {
   loadFinished = true
   const wait = Math.max(0, LOAD_MIN_MS - (Date.now() - loadStartAt))
   setTimeout(() => {
+    // 先把墨线走满到 100%，留一拍看清，再撤遮罩
     stopLoadShow()
-    loading.value = false
-    if (typeof after === 'function') setTimeout(after, 120)
+    setTimeout(() => {
+      loading.value = false
+      if (typeof after === 'function') setTimeout(after, 120)
+    }, 460)
   }, wait)
 }
 // 设色未完成前，页脚工具条先不露脸
@@ -1147,13 +1146,6 @@ onBeforeUnmount(() => {
   opacity: 0;
   animation: loadFadeIn 1.4s ease 0.5s forwards;
 }
-.ink-load-step {
-  font-family: 'KaiTi', '楷体', serif;
-  font-size: 14px;
-  letter-spacing: 0.42em;
-  color: rgba(58, 62, 54, 0.82);
-  animation: inkBreath 3.4s ease-in-out infinite;
-}
 .ink-load-line {
   position: relative;
   width: 148px;
@@ -1170,7 +1162,7 @@ onBeforeUnmount(() => {
   display: block;
   background: linear-gradient(90deg, rgba(58, 62, 54, 0.34), rgba(30, 34, 28, 0.92));
   box-shadow: 0 0 8px rgba(30, 34, 28, 0.35);
-  transition: width 0.9s ease;
+  transition: width 0.42s ease;
 }
 .ink-load-pct {
   font-family: 'KaiTi', '楷体', serif;
@@ -1218,6 +1210,8 @@ onBeforeUnmount(() => {
   .ink-anno-label { font-size: 28px; }
 }
 </style>
+
+
 
 
 

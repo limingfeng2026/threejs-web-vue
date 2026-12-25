@@ -331,10 +331,6 @@ export default {
     toolWinter: 'Winter',
     annoBridge: 'Orange Isle Bridge',
     loading: 'Laying down ink',
-    loadingStep1: 'Paper',
-    loadingStep2: 'Grinding ink',
-    loadingStep3: 'First stroke',
-    loadingStep4: 'Colouring',
   },
   modelLibrary: {
     title: 'Model Library',
@@ -438,4 +434,5 @@ export default {
     }
   }
 }
+
 
