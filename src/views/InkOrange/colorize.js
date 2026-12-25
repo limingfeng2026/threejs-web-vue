@@ -5,30 +5,33 @@ const MAX_DROPS = 8
 // 彩墨滴本身的颜色（只是天上落下的那几滴，落地显色由模型原色决定）
 const PALETTE = [0x5c8663, 0x4d7a94, 0xa8754e, 0xc9a955, 0xa8483b, 0x4a5f8a, 0x6f9a6a]
 
-// 地形、水面共用：每滴墨的落点 xz、扩散半径、强度
+// 地形、水面共用：每滴墨的落点 xz、扩散半径、强度；uAll 是全场景化开的进度
 export const inkColorU = {
   uDrops: { value: Array.from({ length: MAX_DROPS }, () => new THREE.Vector4(0, 0, 0, 0)) },
+  uAll: { value: 0 },
 }
 
 // 落点扩散：墨的明暗不动，色相回到模型原有颜色，纸上留白处不吃色
 export const INK_COLOR_GLSL = [
   `uniform vec4 uDrops[${MAX_DROPS}];`,
+  'uniform float uAll;',
   'vec3 inkReveal( vec3 ink, vec3 orig, vec2 p ) {',
   '  float l = ink.r;',
   '  // 原色归一化成纯色相，避免整块发黑',
   '  vec3 hue = orig / max( dot( orig, vec3( 0.299, 0.587, 0.114 ) ), 0.06 );',
   '  hue = mix( vec3( 1.0 ), hue, 0.88 );',
   '  vec3 paper = vec3( l );',
-  '  vec3 outCol = paper;',
+  '  vec3 dye = clamp( vec3( l ) * hue * 1.12, 0.0, 1.0 );',
+  '  dye = mix( dye, paper, smoothstep( 0.86, 0.99, l ) * 0.92 );',
+  '  // 墨沿水脉漫开，最后化到全场景',
+  '  vec3 outCol = mix( paper, dye, clamp( uAll, 0.0, 1.0 ) );',
   `  for ( int i = 0; i < ${MAX_DROPS}; i++ ) {`,
   '    vec4 d = uDrops[ i ];',
   '    if ( d.z <= 0.01 || d.w <= 0.001 ) continue;',
   '    float dist = distance( p, d.xy );',
   '    float m = 1.0 - smoothstep( d.z * 0.55, d.z, dist );',
   '    m *= 0.84 + 0.16 * sin( dist * 0.42 + d.x * 0.7 );',
-  '    vec3 col = vec3( l ) * hue * 1.12;',
-  '    col = mix( col, paper, smoothstep( 0.86, 0.99, l ) * 0.92 );',
-  '    outCol = mix( outCol, clamp( col, 0.0, 1.0 ), clamp( m, 0.0, 1.0 ) * d.w );',
+  '    outCol = mix( outCol, dye, clamp( m, 0.0, 1.0 ) * d.w );',
   '  }',
   '  return outCol;',
   '}',
@@ -45,6 +48,7 @@ export function createColorize({ scene, terrain }) {
   const drops = []
   let on = false
   let fade = 0
+  let flow = 0
   let started = false
 
   const clear = () => {
@@ -64,12 +68,14 @@ export function createColorize({ scene, terrain }) {
     return hit ? hit.point.y : 6
   }
 
-  // 七滴彩墨：位置散在洲与两岸，各自错开落时
+  // 七滴彩墨：铺满整幅，落点错开，扩散到最后漫遍全场景
   const spawn = () => {
     clear()
+    flow = 0
+    inkColorU.uAll.value = 0
     for (let i = 0; i < 7; i++) {
-      const x = -178 + Math.random() * 200
-      const z = -250 + Math.random() * 520
+      const x = -400 + Math.random() * 440
+      const z = -430 + Math.random() * 830
       const gz = groundAt(x, z)
       const color = PALETTE[i % PALETTE.length]
       const mesh = new THREE.Mesh(
@@ -93,7 +99,7 @@ export function createColorize({ scene, terrain }) {
       drops.push({
         mesh, ring, x, z, gz,
         vy: 0, delay: i * 0.34, t: 0, landed: false, spread: 0,
-        radius: 190 + Math.random() * 110,
+        radius: 480 + Math.random() * 160,
       })
     }
     started = true
@@ -130,6 +136,10 @@ export function createColorize({ scene, terrain }) {
       d.spread = d.radius * easeOut(sp)
       inkColorU.uDrops.value[i].set(d.x, d.z, d.spread, 0.95 * fade)
     })
+
+    // 头几滴落地后，整幅慢慢化开，最后不留墨块
+    if (drops.length && drops.every((d) => d.landed)) flow = Math.min(1, flow + dt / 3.2)
+    inkColorU.uAll.value = flow * fade
   }
 
   const toggle = (next) => {
