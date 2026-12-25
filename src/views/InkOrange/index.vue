@@ -2,9 +2,6 @@
   <div class="ink-stage">
     <div ref="container" class="ink-canvas"></div>
 
-    <!-- 纸纹与暗角：国画纸质感，纯 DOM 叠加 -->
-    <div class="paper-grain"></div>
-    <div class="paper-vignette"></div>
     <div class="mist-top"></div>
 
     <!-- 题款与朱印 -->
@@ -72,19 +69,19 @@ const options = {
   hemiLight: { enabled: false },
   dirLight: { enabled: false },
   // 用 SceneView 自带雾：颜色与宣纸底同色，近处无雾、远处融进纸里
-  fog: { enabled: true, type: 'Fog', color: PAPER, near: 680, far: 1780 },
+  fog: { enabled: false, type: 'Fog', color: PAPER, near: 680, far: 1780 },
   control: {
     enabled: true,
     enableDamping: true,
     dampingFactor: 0.1,
     enablePan: true,
     enableZoom: true,
-    minDistance: 260,
-    maxDistance: 2600,
+    minDistance: 320,
+    maxDistance: 3000,
     minPolarAngle: 0.06,
     maxPolarAngle: Math.PI * 0.5,
     // 拖动范围夹在江景内，拖不到地块外面的空白
-    panLimit: { enabled: true, min: { x: -340, z: -300 }, max: { x: 140, z: 300 } },
+    panLimit: { enabled: true, min: { x: -380, z: -340 }, max: { x: 180, z: 340 } },
   },
   postProcessing: {
     enabled: true,
@@ -104,9 +101,9 @@ let alive = true
 let onResize = null
 
 // 透视相机：站在江上高处俯看两岸，机位与 Blender 正交图同角度
-const FOV = 38
-const HOME = new THREE.Vector3(-60, 250, 760)
-const TARGET = new THREE.Vector3(-60, 52, 20)
+const FOV = 34
+const HOME = new THREE.Vector3(-98, 13, 210)
+const TARGET = new THREE.Vector3(-96, 9, -160)
 let orthoCam = null
 
 // 宣纸底：暖白纤维噪点 + 折痕晕染，作场景背景
@@ -199,7 +196,7 @@ onMounted(() => {
 
   // 进场：从俯瞰江面的高空缓缓落到平视长卷
   const FLY_MS = 4200
-  const FLY_FROM = new THREE.Vector3(-60, 1180, 150)
+  const FLY_FROM = new THREE.Vector3(-60, 1420, 120)
   const startFlyIn = () => {
     if (!orthoCam) return
     orthoCam.position.copy(FLY_FROM)
@@ -234,6 +231,8 @@ onMounted(() => {
 
   // 水面：官方 Water 接管江面，四周边缘被陆地压住，只留水色与细波
   let water = null
+  let terrainMesh = null
+  const wetGrid = new Set()   // 河道掩膜格子，key = ix|iz
   const addWater = () => {
     const tex = new THREE.TextureLoader().load(WATER_NORMAL_URL)
     tex.wrapS = THREE.RepeatWrapping
@@ -333,12 +332,53 @@ onMounted(() => {
     return g
   }
 
+  // 河道掩膜：直接读地形顶点，标出低于水面的格子（8 单位一格），供小船避岸
+  const CELL = 8
+  const buildRiverMap = () => {
+    if (!terrainMesh) return
+    terrainMesh.updateWorldMatrix(true, false)
+    const pos = terrainMesh.geometry.attributes.position
+    const m = terrainMesh.matrixWorld
+    const v = new THREE.Vector3()
+    for (let i = 0; i < pos.count; i += 3) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(m)
+      if (v.y > -2.4) continue
+      wetGrid.add(Math.round(v.x / CELL) + '|' + Math.round(v.z / CELL))
+    }
+  }
+
+  // 查某条 z 上最宽的一段水面：返回中心 x 与半宽
+  const channelAt = (z) => {
+    const iz = Math.round(z / CELL)
+    for (let off = 0; off <= 4; off++) {
+      for (const zz of off === 0 ? [iz] : [iz + off, iz - off]) {
+        let best = null
+        let start = null
+        for (let ix = -46; ix <= 12; ix++) {
+          const wet = wetGrid.has(ix + '|' + zz)
+          if (wet && start === null) start = ix
+          if ((!wet || ix === 12) && start !== null) {
+            const end = wet ? ix : ix - 1
+            if (!best || end - start > best[1] - best[0]) best = [start, end]
+            start = null
+          }
+        }
+        if (best && best[1] - best[0] >= 2) {
+          return { c: ((best[0] + best[1]) / 2) * CELL, h: ((best[1] - best[0]) / 2) * CELL }
+        }
+      }
+    }
+    return null
+  }
+
   const addBoats = () => {
     boats = BOATS.map((b) => {
       const g = makeBoat(b.s)
       g.position.set(b.x, -2.1, b.z)
       // 船身长轴沿江（z 向），船头指向行进方向
       g.rotation.y = b.sp > 0 ? -Math.PI / 2 : Math.PI / 2
+      const ch = channelAt(b.z)
+      if (ch) g.position.x = ch.c
       sceneView.scene.add(g)
       return { g, b, t: Math.random() * Math.PI * 2 }
     })
@@ -438,6 +478,7 @@ onMounted(() => {
       }
       root.traverse((obj) => {
         if (!obj.isMesh) return
+        if (/terrain/i.test(obj.name || '')) terrainMesh = obj
         obj.castShadow = false
         obj.receiveShadow = false
         // 顶点色直读偏暗，做一次提蒙（近似 Blender 色调映射）后交回着色
@@ -486,6 +527,7 @@ onMounted(() => {
         obj.material = mat
       })
       sceneView.scene.add(root)
+      buildRiverMap()
       addAnnotations()
       addWater()
       addBoats()
@@ -512,8 +554,13 @@ onMounted(() => {
         o.g.position.z += o.b.sp * delta
         if (o.g.position.z > 460) o.g.position.z = -460
         if (o.g.position.z < -460) o.g.position.z = 460
-        // 顺着江心缓弯横移，不贴岸
-        o.g.position.x = o.b.x + Math.sin(o.g.position.z * 0.012 + o.t * 0.2) * 3.2
+        // 跟着河道中心走，只在半宽内缓摆，不压岸
+        const ch = channelAt(o.g.position.z)
+        if (ch) {
+          const swing = Math.min(3.2, ch.h * 0.45)
+          const want = ch.c + Math.sin(o.g.position.z * 0.012 + o.t * 0.2) * swing
+          o.g.position.x += (want - o.g.position.x) * Math.min(1, delta * 1.5)
+        }
         o.g.position.y = -2.1 + Math.sin(o.t * 1.3) * 0.32
         // 船艏随流向微摆
         o.g.rotation.y = (o.b.sp > 0 ? -Math.PI / 2 : Math.PI / 2) + Math.sin(o.t * 0.7) * 0.03
@@ -551,23 +598,6 @@ onBeforeUnmount(() => {
   inset: 0;
 }
 
-/* 宣纸纤维颗粒 */
-.paper-grain {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.42;
-  mix-blend-mode: multiply;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='260' height='260' filter='url(%23g)' opacity='0.5'/></svg>");
-}
-.paper-vignette {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(120% 96% at 50% 46%, rgba(240, 239, 234, 0) 52%, rgba(104, 104, 100, 0.14) 100%),
-    linear-gradient(180deg, rgba(150, 150, 146, 0.12), rgba(240, 239, 234, 0) 22%);
-}
 /* 上缘雾：远处江天化入纸白 */
 .mist-top {
   position: absolute;
@@ -799,6 +829,21 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
