@@ -403,28 +403,58 @@ onMounted(() => {
     }
   }
 
-  // 查某条 z 上最宽的一段水面：返回中心 x 与半宽
-  const channelAt = (z) => {
-    const iz = Math.round(z / CELL)
-    for (let off = 0; off <= 4; off++) {
-      for (const zz of off === 0 ? [iz] : [iz + off, iz - off]) {
-        let best = null
-        let start = null
-        for (let ix = -46; ix <= 12; ix++) {
-          const wet = wetGrid.has(ix + '|' + zz)
-          if (wet && start === null) start = ix
-          if ((!wet || ix === 12) && start !== null) {
-            const end = wet ? ix : ix - 1
-            if (!best || end - start > best[1] - best[0]) best = [start, end]
-            start = null
-          }
-        }
-        if (best && best[1] - best[0] >= 2) {
-          return { c: ((best[0] + best[1]) / 2) * CELL, h: ((best[1] - best[0]) / 2) * CELL }
-        }
+  // 河道中心线：逐 z 取样，只接"离上一段最近"的水面，再多次平滑，免得在主江与汊港之间来回跳
+  const RZ0 = -470
+  const RZ1 = 470
+  let riverPath = null
+  const segsAt = (zz) => {
+    const out = []
+    let start = null
+    for (let ix = -46; ix <= 12; ix++) {
+      const wet = wetGrid.has(ix + '|' + zz)
+      if (wet && start === null) start = ix
+      if ((!wet || ix === 12) && start !== null) {
+        const end = wet ? ix : ix - 1
+        if (end - start >= 2) out.push([((start + end) / 2) * CELL, ((end - start) / 2) * CELL])
+        start = null
       }
     }
-    return null
+    return out
+  }
+  const buildRiverPath = () => {
+    const arr = []
+    let prev = null
+    for (let z = RZ0; z <= RZ1; z += CELL) {
+      const segs = segsAt(Math.round(z / CELL))
+      let pick = null
+      if (segs.length) {
+        pick = prev === null
+          ? segs.reduce((a, b) => (b[1] > a[1] ? b : a))
+          : segs.reduce((a, b) => (Math.abs(b[0] - prev) < Math.abs(a[0] - prev) ? b : a))
+      }
+      const node = pick ? { c: pick[0], h: pick[1] } : prev === null ? null : { c: prev, h: 6 }
+      arr.push(node)
+      if (node) prev = node.c
+    }
+    // 三次滑动平均，把台阶抹成缓弯
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 1; i < arr.length - 1; i++) {
+        if (!arr[i] || !arr[i - 1] || !arr[i + 1]) continue
+        arr[i] = { c: (arr[i - 1].c + arr[i].c * 2 + arr[i + 1].c) / 4, h: arr[i].h }
+      }
+    }
+    riverPath = arr
+  }
+  // 按 z 线性插值取中心线与半宽
+  const pathAt = (z) => {
+    if (!riverPath) return null
+    const f = (z - RZ0) / CELL
+    const i = Math.max(0, Math.min(riverPath.length - 2, Math.floor(f)))
+    const k = Math.max(0, Math.min(1, f - i))
+    const a = riverPath[i]
+    const b = riverPath[i + 1]
+    if (!a || !b) return a || b
+    return { c: a.c + (b.c - a.c) * k, h: a.h + (b.h - a.h) * k }
   }
 
   const addBoats = () => {
@@ -433,10 +463,10 @@ onMounted(() => {
       g.position.set(b.x, -2.1, b.z)
       // 船身长轴沿江（z 向），船头指向行进方向
       g.rotation.y = b.sp > 0 ? -Math.PI / 2 : Math.PI / 2
-      const ch = channelAt(b.z)
+      const ch = pathAt(b.z)
       if (ch) g.position.x = ch.c
       sceneView.scene.add(g)
-      return { g, b, t: Math.random() * Math.PI * 2 }
+      return { g, b, t: Math.random() * Math.PI * 2, ph: Math.random() * Math.PI * 2 }
     })
   }
 
@@ -590,6 +620,7 @@ onMounted(() => {
       })
       sceneView.scene.add(root)
       buildRiverMap()
+      buildRiverPath()
       addAnnotations()
       addWater()
       addBoats()
@@ -626,12 +657,12 @@ onMounted(() => {
         o.g.position.z += o.b.sp * delta
         if (o.g.position.z > 460) o.g.position.z = -460
         if (o.g.position.z < -460) o.g.position.z = 460
-        // 跟着河道中心走，只在半宽内缓摆，不压岸
-        const ch = channelAt(o.g.position.z)
+        // 顺着平滑后的河道中心线走，只留极小的横向摆动，不再左右穿梭
+        const ch = pathAt(o.g.position.z)
         if (ch) {
-          const swing = Math.min(3.2, ch.h * 0.45)
-          const want = ch.c + Math.sin(o.g.position.z * 0.012 + o.t * 0.2) * swing
-          o.g.position.x += (want - o.g.position.x) * Math.min(1, delta * 1.5)
+          const swing = Math.min(1.3, ch.h * 0.22)
+          const want = ch.c + Math.sin(o.t * 0.35 + o.ph) * swing
+          o.g.position.x += (want - o.g.position.x) * Math.min(1, delta * 0.9)
         }
         o.g.position.y = -2.1 + Math.sin(o.t * 1.3) * 0.32
         // 船艏随流向微摆
@@ -957,6 +988,8 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
 
 
 
