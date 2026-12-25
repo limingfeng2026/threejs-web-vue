@@ -734,6 +734,14 @@ onMounted(() => {
       })
       finishLoading(() => { if (alive && colorize) startFlyIn(() => colorize.toggle(true)) })
       season = createSeason({ scene: sceneView.scene, terrain: terrainMesh, getCamera: () => sceneView.camera })
+      // 预热一帧：着色器编译、贴图上传、相机跳到高空首帧，全都压在遮罩背后做完
+      if (orthoCam) {
+        orthoCam.position.copy(FLY_FROM)
+        orthoCam.lookAt(TARGET)
+        sceneView.camera.updateMatrixWorld(true)
+        if (sceneView.renderer && sceneView.renderer.compile) sceneView.renderer.compile(sceneView.scene, sceneView.camera)
+        sceneView.renderer.render(sceneView.scene, sceneView.camera)
+      }
       TOOL_HANDLERS.spring = (on) => { season.setSpring(on); applyPaper(on ? SEASON_PAPER.spring : PAPER, on ? SEASON_FOG.spring : null) }
       TOOL_HANDLERS.summer = (on) => { season.setSummer(on); applyPaper(on ? SEASON_PAPER.summer : PAPER, on ? SEASON_FOG.summer : null) }
       TOOL_HANDLERS.autumn = (on) => { season.setAutumn(on); applyPaper(on ? SEASON_PAPER.autumn : PAPER, on ? SEASON_FOG.autumn : null) }
