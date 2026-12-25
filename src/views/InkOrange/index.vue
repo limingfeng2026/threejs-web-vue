@@ -691,16 +691,16 @@ onMounted(() => {
     aboard.value = false
     boardedIdx = -1
     followBoat = null
+    // 距离上下限必须赶在补间前恢复：飞行结束那一下 controls.update() 会按当前
+    // 上下限夹半径，还留着上船时的 60 就会被硬拽回来
+    controls.minDistance = 320
+    controls.maxDistance = 3000
+    controls.enablePan = true
+    controls.enableZoom = true
+    if (controls.panLimit) controls.panLimit.enabled = true
     tweenTarget({ x: TARGET.x, y: TARGET.y, z: TARGET.z }, 1600)
     sceneView.flyTo(orthoCam.position, { x: HOME.x, y: HOME.y, z: HOME.z }, 1700, null,
-      TWEEN.Easing.Cubic.InOut).then(() => {
-        if (!alive || !controls) return
-        controls.enablePan = true
-        controls.enableZoom = true
-        controls.minDistance = 320
-        controls.maxDistance = 3000
-        if (controls.panLimit) controls.panLimit.enabled = true
-      })
+      TWEEN.Easing.Cubic.InOut)
   }
   boardHooks.board = boardTo
   boardHooks.leave = leaveTo
@@ -951,7 +951,10 @@ onMounted(() => {
       const pad = aboard.value ? 0 : 9
       const floor = Math.max(heightAt(orthoCam.position.x, orthoCam.position.z) + pad, aboard.value ? -3 : 4)
       const d = orthoCam.position.distanceTo(controls.target)
-      if (d > 0.5) {
+      // 相机还在半空（比如刚下船落回全景机位）就别收窄俯仰：否则一越过阈值就被顶一下
+      if (orthoCam.position.y > floor + 2) {
+        controls.maxPolarAngle = Math.PI * 0.5
+      } else if (d > 0.5) {
         const cosMin = THREE.MathUtils.clamp((floor - controls.target.y) / d, -1, 1)
         controls.maxPolarAngle = Math.min(Math.PI * 0.495, Math.max(0.12, Math.acos(cosMin)))
       }
