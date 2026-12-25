@@ -597,7 +597,7 @@ onMounted(() => {
       colorize = createColorize({ scene: sceneView.scene, terrain: terrainMesh })
       // 设色改默认动画：进场落定后自动落墨上色
       setTimeout(() => { if (alive && colorize) colorize.toggle(true) }, 3600)
-      season = createSeason({ scene: sceneView.scene, terrain: terrainMesh })
+      season = createSeason({ scene: sceneView.scene, terrain: terrainMesh, getCamera: () => sceneView.camera })
       TOOL_HANDLERS.spring = (on) => { season.setSpring(on); applyPaper(on ? SEASON_PAPER.spring : PAPER) }
       TOOL_HANDLERS.summer = (on) => { season.setSummer(on); applyPaper(on ? SEASON_PAPER.summer : PAPER) }
       TOOL_HANDLERS.autumn = (on) => { season.setAutumn(on); applyPaper(on ? SEASON_PAPER.autumn : PAPER) }
@@ -957,6 +957,8 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
 
 
 

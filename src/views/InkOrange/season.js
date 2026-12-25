@@ -64,20 +64,21 @@ export const SEASON_GLSL = [
 
 // 春：雨滴贴图（细长渐变雨丝，近大远小交给点尺寸）
 const makeRainAtlas = () => {
-  const W = 16
-  const H = 96
+  const S = 64
   const c = document.createElement('canvas')
-  c.width = W
-  c.height = H
+  c.width = S
+  c.height = S
   const g = c.getContext('2d')
-  const grd = g.createLinearGradient(0, 0, 0, H)
+  // 方形贴图里画一根极细的雨丝：点精灵是方的，丝只占中间窄窄一条
+  const grd = g.createLinearGradient(0, 0, 0, S)
   grd.addColorStop(0, 'rgba(255,255,255,0)')
-  grd.addColorStop(0.28, 'rgba(255,255,255,0.75)')
-  grd.addColorStop(0.72, 'rgba(255,255,255,0.95)')
+  grd.addColorStop(0.2, 'rgba(255,255,255,0.5)')
+  grd.addColorStop(0.55, 'rgba(255,255,255,0.95)')
+  grd.addColorStop(0.95, 'rgba(255,255,255,0.55)')
   grd.addColorStop(1, 'rgba(255,255,255,0)')
   g.fillStyle = grd
   g.beginPath()
-  g.ellipse(W / 2, H / 2, 3.4, H / 2 - 1, 0, 0, Math.PI * 2)
+  g.ellipse(S / 2, S / 2, 1.15, S / 2 - 1, 0, 0, Math.PI * 2)
   g.fill()
   const tex = new THREE.CanvasTexture(c)
   tex.needsUpdate = true
@@ -230,12 +231,15 @@ const pointsMaterial = (map) => new THREE.ShaderMaterial({
     'varying float vRot;',
     'varying vec3 vColor;',
     'varying float vAlpha;',
+    'varying float vFade;',
     'void main() {',
     '  vRot = aRot;',
     '  vColor = aColor;',
     '  vAlpha = aAlpha;',
+    '  vFade = 1.0;',
     '  vec4 mv = modelViewMatrix * vec4( position, 1.0 );',
-    '  gl_PointSize = clamp( aSize * ( uSpread / max( 40.0, -mv.z ) ), 1.0, 42.0 );',
+    '  vFade = smoothstep( 22.0, 110.0, -mv.z );',
+    '  gl_PointSize = clamp( aSize * ( uSpread / max( 40.0, -mv.z ) ), 1.4, 58.0 );',
     '  gl_Position = projectionMatrix * mv;',
     '}',
   ].join('\n'),
@@ -245,17 +249,18 @@ const pointsMaterial = (map) => new THREE.ShaderMaterial({
     'varying float vRot;',
     'varying vec3 vColor;',
     'varying float vAlpha;',
+    'varying float vFade;',
     'void main() {',
     '  vec2 p = gl_PointCoord - 0.5;',
     '  float c = cos( vRot ), s = sin( vRot );',
     '  p = mat2( c, -s, s, c ) * p + 0.5;',
     '  float a = texture2D( uMap, p ).a;',
     '  if ( a < 0.04 ) discard;',
-    '  gl_FragColor = vec4( vColor, a * uOpacity * vAlpha );',
+    '  gl_FragColor = vec4( vColor, a * uOpacity * vAlpha * vFade );',
     '}',
   ].join('\n'),
   transparent: true,
-  depthWrite: false,
+  depthWrite: false
 })
 
 const LEAF_COLORS = [
@@ -293,10 +298,11 @@ const buildGround = (terrain) => {
   }
 }
 
-export function createSeason({ scene, terrain }) {
+export function createSeason({ scene, terrain, getCamera }) {
+  const rainDir = new THREE.Vector3()
   const groundAt = buildGround(terrain)
   // ---- 春：雨滴（点粒子，带近大远小） ----
-  const RAIN_N = 2400
+  const RAIN_N = 6000
   const rainPos = new Float32Array(RAIN_N * 3)
   const rainCol = new Float32Array(RAIN_N * 3)
   const rainSize = new Float32Array(RAIN_N)
@@ -304,17 +310,22 @@ export function createSeason({ scene, terrain }) {
   const rainAlpha = new Float32Array(RAIN_N)
   const rainSpd = new Float32Array(RAIN_N)
   const rainHold = new Float32Array(RAIN_N)
+  // 细雨：整片雨幕跟着相机走，只在眼前这一小方天里落，才看得清
+  const RX = 110
+  const RZ = 110
+  const RH = 120
+  const rainC = new THREE.Vector3()
   const rainSeed = (i, top) => {
-    rainPos[i * 3] = -420 + Math.random() * 560
-    rainPos[i * 3 + 1] = top ? 190 + Math.random() * 20 : Math.random() * 200
-    rainPos[i * 3 + 2] = -440 + Math.random() * 860
-    rainCol[i * 3] = 0.34
-    rainCol[i * 3 + 1] = 0.38
-    rainCol[i * 3 + 2] = 0.39
-    rainSize[i] = 3.4 + Math.random() * 4.2
+    rainPos[i * 3] = rainC.x - RX + Math.random() * RX * 2
+    rainPos[i * 3 + 1] = top ? rainC.y + RH * 0.35 : rainC.y - RH * 0.25 + Math.random() * RH * 0.6
+    rainPos[i * 3 + 2] = rainC.z - RZ + Math.random() * RZ * 2
+    rainCol[i * 3] = 0.30
+    rainCol[i * 3 + 1] = 0.34
+    rainCol[i * 3 + 2] = 0.37
+    rainSize[i] = 2.2 + Math.random() * 1.6
     rainRot[i] = -0.16 + (Math.random() - 0.5) * 0.06 // 统一风偏，像斜雨
-    rainAlpha[i] = 0.35 + Math.random() * 0.45
-    rainSpd[i] = 150 + Math.random() * 90
+    rainAlpha[i] = 0.55 + Math.random() * 0.3
+    rainSpd[i] = 86 + Math.random() * 46
     rainHold[i] = 0
   }
   for (let i = 0; i < RAIN_N; i++) rainSeed(i, false)
@@ -326,7 +337,7 @@ export function createSeason({ scene, terrain }) {
   rainGeo.setAttribute('aAlpha', new THREE.BufferAttribute(rainAlpha, 1))
   const rainTx = makeRainAtlas()
   const rainMat = pointsMaterial(rainTx)
-  rainMat.uniforms.uSpread.value = 150
+  rainMat.uniforms.uSpread.value = 1150
   const rain = new THREE.Points(rainGeo, rainMat)
   rain.frustumCulled = false
   rain.visible = false
@@ -493,6 +504,13 @@ export function createSeason({ scene, terrain }) {
     rainMat.uniforms.uOpacity.value = 0.85 * ps
     rain.visible = ps > 0.01
     if (rain.visible) {
+      const cam = typeof getCamera === 'function' ? getCamera() : null
+      if (cam) {
+        rainC.set(cam.position.x, cam.position.y, cam.position.z)
+        cam.getWorldDirection(rainDir)
+        rainC.x += rainDir.x * 70
+        rainC.z += rainDir.z * 70
+      }
       const arr = rainGeo.attributes.position.array
       const sz = rainGeo.attributes.aSize.array
       const al = rainGeo.attributes.aAlpha.array
@@ -501,8 +519,8 @@ export function createSeason({ scene, terrain }) {
         if (rainHold[i] > 0) {
           rainHold[i] -= d
           const k = Math.max(0, rainHold[i] / 0.5)
-          al[i] = 1.6 * k * k
-          sz[i] = 2.2 + (1 - k) * 5.6
+          al[i] = 1.1 * k * k
+          sz[i] = 1.6 + (1 - k) * 3.2
           if (rainHold[i] <= 0) rainSeed(i, false)
           continue
         }
@@ -511,11 +529,15 @@ export function createSeason({ scene, terrain }) {
         const g = Math.max(-2.2, groundAt(arr[o], arr[o + 2]))
         if (arr[o + 1] <= g + 0.35) {
           arr[o + 1] = g + 0.35
-          rainHold[i] = 0.5
-          sz[i] = 2.2
-          al[i] = 1.6
-        } else if (arr[o] > 150) {
-          rainSeed(i, false)
+          rainHold[i] = 0.42
+          sz[i] = 1.6
+          al[i] = 1.1
+        } else if (
+          arr[o] < rainC.x - RX || arr[o] > rainC.x + RX
+          || arr[o + 2] < rainC.z - RZ || arr[o + 2] > rainC.z + RZ
+          || arr[o + 1] < rainC.y - RH * 0.3
+        ) {
+          rainSeed(i, true)
         }
       }
       rainGeo.attributes.position.needsUpdate = true
@@ -636,6 +658,11 @@ export function createSeason({ scene, terrain }) {
     get on() { return state },
   }
 }
+
+
+
+
+
 
 
 
