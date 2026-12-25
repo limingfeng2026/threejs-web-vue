@@ -49,12 +49,12 @@ def ground_z(x, y):
 
 
 LIGHT = Vector((-0.45, -0.72, 0.52))
-C_TRUNK = s2l((0.15, 0.145, 0.14))
-C_LEAF = s2l((0.19, 0.21, 0.20))
-C_LEAF2 = s2l((0.27, 0.29, 0.27))
-C_AUT = s2l((0.56, 0.23, 0.10))
-C_AUT2 = s2l((0.70, 0.40, 0.15))
-C_WILLOW = s2l((0.30, 0.34, 0.28))
+C_TRUNK = s2l((0.12, 0.12, 0.12))
+C_LEAF = s2l((0.15, 0.15, 0.15))
+C_LEAF2 = s2l((0.25, 0.25, 0.25))
+C_AUT = s2l((0.42, 0.42, 0.42))
+C_AUT2 = s2l((0.58, 0.58, 0.58))
+C_WILLOW = s2l((0.26, 0.26, 0.26))
 MAT = bpy.data.materials['MAT_ink']
 rng = np.random.default_rng(31)
 
@@ -266,7 +266,7 @@ def near_bld(x, y, k=1.0):
 # ---------------------------------------------------------------- 种树
 isle_ct = bank_e = bank_w = 0
 tries = 0
-while tries < 90000 and (isle_ct < 380 or bank_e < 1100 or bank_w < 1300):
+while tries < 90000 and (isle_ct < 380 or bank_e < 640 or bank_w < 700):
     tries += 1
     x = rng.uniform(-WORLD * 0.5, WORLD * 0.5)
     y = rng.uniform(-WORLD * 0.45, WORLD * 0.48)
@@ -282,13 +282,14 @@ while tries < 90000 and (isle_ct < 380 or bank_e < 1100 or bank_w < 1300):
         fine_tree(x, y, ground_z(x, y) - 0.08, s)
         isle_ct += 1
     elif x < -60:
-        if bank_w >= 1300 or near_bld(x, y, 0.6):
+        # 只留水岸边一圈树，岸上内陆不再铺
+        if bank_w >= 700 or near_bld(x, y, 0.6) or dd > 26.0:
             continue
         s = rng.uniform(3.6, 7.0)
         fine_tree(x, y, ground_z(x, y) - 0.12, s)
         bank_w += 1
     else:
-        if bank_e >= 1100 or near_bld(x, y, 0.6):
+        if bank_e >= 640 or near_bld(x, y, 0.6) or dd > 26.0:
             continue
         s = rng.uniform(3.2, 6.0)
         fine_tree(x, y, ground_z(x, y) - 0.12, s)
@@ -335,25 +336,7 @@ while yi < 306.0:
         xx += 1.5
     yi += 1.7
 
-# 远坡林带：只留冠层的墨团，密而成片（坡上远看不散成一根根）
-far_ct = 0
-ft = 0
-while ft < 140000 and far_ct < 3200:
-    ft += 1
-    x = rng.uniform(-WORLD * 0.5, WORLD * 0.5)
-    y = rng.uniform(-WORLD * 0.48, WORLD * 0.48)
-    h, dd, w, isl = samp(x, y)
-    if w > 0.35 or isl > 0.5 or dd < 80 or near_bld(x, y, 0.7):
-        continue
-    s = rng.uniform(4.6, 8.4)
-    z = ground_z(x, y) - 0.12
-    col = tree_ink(rng.random() < 0.30)
-    limb(tree, (x, y, z), (x, y, z + s * 0.28), s * 0.026, s * 0.013, C_TRUNK)
-    ink_clump(tree, (x, y, z + s * 0.42), s * rng.uniform(0.40, 0.58), col, layers=2)
-    if rng.random() < 0.65:
-        ink_clump(tree, (x + rng.uniform(-0.18, 0.18) * s, y + rng.uniform(-0.18, 0.18) * s,
-                         z + s * rng.uniform(0.30, 0.40)), s * rng.uniform(0.24, 0.40), col, layers=2)
-    far_ct += 1
+# 远坡林带已按需求去掉：只保留水岸与洲上树木
 
 tob = tree.make()
 wob = willow.make()
@@ -368,8 +351,12 @@ sc.camera = cam
 sc.render.resolution_x = 1920
 sc.render.resolution_y = 1080
 sc.render.filepath = r'C:\Users\yx-user\AppData\Local\Temp\ink\or13.png'
-bpy.ops.render.render(write_still=True)
+# 渲染交给 cam 脚本，这里只建树
 print('LIFE_OK isle=%d west=%d east=%d willow=%d verts=%d' % (isle_ct, bank_w, bank_e, wl, len(tob.data.vertices)))
+
+
+
+
 
 
 

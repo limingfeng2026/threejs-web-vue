@@ -50,7 +50,7 @@ const { t } = useI18n()
 const container = ref(null)
 const loading = ref(true)
 
-const PAPER = 0xdfe0d3
+const PAPER = 0xf0efea
 const MODEL_URL = `${import.meta.env.BASE_URL}models/ink-orange/orange-isle-v1.glb`
 const WATER_NORMAL_URL = `${import.meta.env.BASE_URL}3d/textures/waternormals.png`
 
@@ -72,17 +72,19 @@ const options = {
   hemiLight: { enabled: false },
   dirLight: { enabled: false },
   // 用 SceneView 自带雾：颜色与宣纸底同色，近处无雾、远处融进纸里
-  fog: { enabled: true, type: 'Fog', color: 0xdfe0d3, near: 680, far: 1780 },
+  fog: { enabled: true, type: 'Fog', color: PAPER, near: 680, far: 1780 },
   control: {
     enabled: true,
     enableDamping: true,
     dampingFactor: 0.1,
     enablePan: true,
     enableZoom: true,
-    minDistance: 5,
-    maxDistance: 30,
+    minDistance: 260,
+    maxDistance: 2600,
     minPolarAngle: 0.06,
     maxPolarAngle: Math.PI * 0.5,
+    // 拖动范围夹在江景内，拖不到地块外面的空白
+    panLimit: { enabled: true, min: { x: -340, z: -300 }, max: { x: 140, z: 300 } },
   },
   postProcessing: {
     enabled: true,
@@ -114,7 +116,7 @@ const makePaper = () => {
   cv.width = S
   cv.height = S
   const g = cv.getContext('2d')
-  g.fillStyle = '#dfe0d3'
+  g.fillStyle = '#f0efea'
   g.fillRect(0, 0, S, S)
   // 大块晕染
   for (let i = 0; i < 90; i++) {
@@ -123,7 +125,7 @@ const makePaper = () => {
     const r = 40 + Math.random() * 180
     const grd = g.createRadialGradient(x, y, 0, x, y, r)
     const dark = Math.random() > 0.5
-    grd.addColorStop(0, dark ? 'rgba(158,166,148,0.06)' : 'rgba(247,248,238,0.075)')
+    grd.addColorStop(0, dark ? 'rgba(120,120,116,0.05)' : 'rgba(250,250,246,0.07)')
     grd.addColorStop(1, 'rgba(0,0,0,0)')
     g.fillStyle = grd
     g.beginPath()
@@ -137,8 +139,8 @@ const makePaper = () => {
     const len = 4 + Math.random() * 34
     const ang = Math.random() * Math.PI * 2
     g.strokeStyle = Math.random() > 0.4
-      ? `rgba(150,158,140,${0.03 + Math.random() * 0.05})`
-      : `rgba(248,249,240,${0.05 + Math.random() * 0.08})`
+      ? `rgba(126,126,122,${0.03 + Math.random() * 0.05})`
+      : `rgba(252,252,248,${0.05 + Math.random() * 0.08})`
     g.lineWidth = 0.5 + Math.random() * 0.9
     g.beginPath()
     g.moveTo(x, y)
@@ -151,7 +153,7 @@ const makePaper = () => {
   // 四边压暗一点，像纸的卷边
   const vg = g.createRadialGradient(S / 2, S / 2, S * 0.28, S / 2, S / 2, S * 0.78)
   vg.addColorStop(0, 'rgba(0,0,0,0)')
-  vg.addColorStop(1, 'rgba(120,128,112,0.16)')
+  vg.addColorStop(1, 'rgba(108,108,104,0.14)')
   g.fillStyle = vg
   g.fillRect(0, 0, S, S)
   const tex = new THREE.CanvasTexture(cv)
@@ -183,8 +185,6 @@ onMounted(() => {
       if (controls) {
         controls.object = orthoCam
         controls.target.copy(TARGET)
-        controls.minDistance = 80
-        controls.maxDistance = 3400
         controls.update()
       }
     }
@@ -245,8 +245,8 @@ onMounted(() => {
       textureHeight: 256,
       waterNormals: tex,
       sunDirection: new THREE.Vector3(0.1, 0.94, 0.32).normalize(),
-      sunColor: 0xa8b0aa,
-      waterColor: 0xa9b4ae,
+      sunColor: 0xb0b0ac,
+      waterColor: 0x9c9c98,
       distortionScale: 0.1,
       fog: true,
     })
@@ -257,11 +257,11 @@ onMounted(() => {
       shader.fragmentShader = shader.fragmentShader.replace(
         'gl_FragColor = vec4( outgoingLight, alpha );',
         [
-          '// 压掉反射带进来的灰绿，向纸上的水色靠拢',
-          'outgoingLight = mix( vec3( 0.404, 0.435, 0.435 ), outgoingLight, 0.24 );',
+          '// 江面也走黑白：先收成墨灰，再铺一层纸上的淡墨',
+          'outgoingLight = mix( vec3( 0.60 ), outgoingLight, 0.18 );',
           '{',
           '\tfloat wl = dot( outgoingLight, vec3( 0.299, 0.587, 0.114 ) );',
-          '\toutgoingLight = mix( vec3( wl ), outgoingLight, 0.45 );',
+          '\toutgoingLight = vec3( mix( wl, 0.90, 0.34 ) );',
           '}',
           '// 江面四边一起化开：首尾方向 + 两岸方向，都不留矩形硬边',
           'float wFar = 1.0 - smoothstep( -505.0, -400.0, worldPosition.z );', // 远端
@@ -312,20 +312,20 @@ onMounted(() => {
       else p.setY(i, p.getY(i) + t * t * H * 0.7)
     }
     hullGeo.computeVertexNormals()
-    const hull = new THREE.Mesh(hullGeo, new THREE.MeshBasicMaterial({ color: 0x3b423b }))
+    const hull = new THREE.Mesh(hullGeo, new THREE.MeshBasicMaterial({ color: 0x3b3b3b }))
     g.add(hull)
     // 乌篷：半圆筒
     const canopyGeo = new THREE.CylinderGeometry(W * 0.42, W * 0.42, L * 0.42, 10, 1, true, 0, Math.PI)
     canopyGeo.rotateZ(Math.PI / 2)
     const canopy = new THREE.Mesh(canopyGeo, new THREE.MeshBasicMaterial({
-      color: 0x1f2321, side: THREE.DoubleSide,
+      color: 0x1d1d1d, side: THREE.DoubleSide,
     }))
     canopy.position.set(-L * 0.04, H * 0.95, 0)
     g.add(canopy)
     // 竹篙
     const pole = new THREE.Mesh(
       new THREE.BoxGeometry(L * 0.62, 0.28 * s, 0.28 * s),
-      new THREE.MeshBasicMaterial({ color: 0x3a3630 }),
+      new THREE.MeshBasicMaterial({ color: 0x3a3a38 }),
     )
     pole.position.set(L * 0.34, H * 1.15, W * 0.24)
     pole.rotation.z = -0.22
@@ -463,11 +463,10 @@ onMounted(() => {
                 '{',
                 '\tvec3 c = diffuseColor.rgb;',
                 '\tfloat l = dot( c, vec3( 0.299, 0.587, 0.114 ) );',
-                '\tc = pow( c, vec3( 0.55 ) );',            // 提亮，抵掉顶点色偏暗
-                '\tc = mix( vec3( l ), c, 0.66 );',         // 降饱和，向墨色靠
-                '\tc = mix( c, vec3( 0.855, 0.867, 0.807 ), 0.08 );', // 纸上留白感
-                '\tc = pow( c, vec3( 1.16 ) );',            // 收对比，压住灰
-                '\tdiffuseColor.rgb = c;',
+                '\tl = pow( l, 0.62 );',        // 提亮，抵掉顶点色偏暗
+                '\tl = mix( l, 1.0, 0.06 );',   // 纸上留白
+                '\tl = pow( l, 1.40 );',        // 收对比，浓处见墨
+                '\tdiffuseColor.rgb = vec3( l );', // 全黑白墨
                 '}',
               ].join('\n'),
             ).replace(
@@ -545,7 +544,7 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100vh;
   overflow: hidden;
-  background: #dfe0d3;
+  background: #f0efea;
 }
 .ink-canvas {
   position: absolute;
@@ -566,8 +565,8 @@ onBeforeUnmount(() => {
   inset: 0;
   pointer-events: none;
   background:
-    radial-gradient(120% 96% at 50% 46%, rgba(223, 224, 211, 0) 52%, rgba(110, 118, 102, 0.16) 100%),
-    linear-gradient(180deg, rgba(176, 182, 164, 0.14), rgba(223, 224, 211, 0) 22%);
+    radial-gradient(120% 96% at 50% 46%, rgba(240, 239, 234, 0) 52%, rgba(104, 104, 100, 0.14) 100%),
+    linear-gradient(180deg, rgba(150, 150, 146, 0.12), rgba(240, 239, 234, 0) 22%);
 }
 /* 上缘雾：远处江天化入纸白 */
 .mist-top {
@@ -575,11 +574,11 @@ onBeforeUnmount(() => {
   inset: 0;
   pointer-events: none;
   background: linear-gradient(180deg,
-    rgba(223, 224, 211, 0.94) 0%,
-    rgba(223, 224, 211, 0.74) 8%,
-    rgba(223, 224, 211, 0.40) 16%,
-    rgba(223, 224, 211, 0.16) 26%,
-    rgba(223, 224, 211, 0) 38%);
+    rgba(240, 239, 234, 0.94) 0%,
+    rgba(240, 239, 234, 0.74) 8%,
+    rgba(240, 239, 234, 0.40) 16%,
+    rgba(240, 239, 234, 0.16) 26%,
+    rgba(240, 239, 234, 0) 38%);
 }
 
 /* 题款 */
@@ -662,7 +661,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: #dfe0d3;
+  background: #f0efea;
   color: rgba(78, 86, 72, 0.72);
   transition: opacity 0.75s ease, visibility 0.75s;
 }
@@ -800,6 +799,11 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
+
+
+
 
 
 
