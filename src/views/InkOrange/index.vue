@@ -85,7 +85,6 @@ const onToolClick = (id) => {
 
 const PAPER = 0xe8e3d4
 // 四季底色：宣纸随节气换色（春淡青绿、夏暖黄、秋赭黄、冬冷灰）
-const PAPER_SPRING = 0xdfe7cf
 const MODEL_URL = `${import.meta.env.BASE_URL}models/ink-orange/orange-isle-v1.glb`
 const WATER_NORMAL_URL = `${import.meta.env.BASE_URL}3d/textures/waternormals.png`
 
@@ -156,7 +155,7 @@ const applyPaper = (hex, fog) => {
 
 // 透视相机：站在江上高处俯看两岸，机位与 Blender 正交图同角度
 const FOV = 34
-const HOME = new THREE.Vector3(-98, 30, 310)
+const HOME = new THREE.Vector3(-68, 180, 410)
 const TARGET = new THREE.Vector3(-96, 9, -160)
 let orthoCam = null
 
@@ -1056,6 +1055,7 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
 
 
 

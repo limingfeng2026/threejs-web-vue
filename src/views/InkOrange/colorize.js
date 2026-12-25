@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 
-const MAX_DROPS = 8
+const MAX_DROPS = 24
 
 // 彩墨滴本身的颜色（只是天上落下的那几滴，落地显色由模型原色决定）
 const PALETTE = [0x5c8663, 0x4d7a94, 0xa8754e, 0xc9a955, 0xa8483b, 0x4a5f8a, 0x6f9a6a]
@@ -69,8 +69,6 @@ export function createColorize({ scene, terrain, onDone }) {
   const root = new THREE.Group()
   scene.add(root)
 
-  const ray = new THREE.Raycaster()
-  const down = new THREE.Vector3(0, -1, 0)
   const drops = []
   let on = false
   let fade = 0
@@ -142,10 +140,7 @@ export function createColorize({ scene, terrain, onDone }) {
       }
       if (wsum > 0.0001) return sum / wsum
     }
-    if (!terrain) return 6
-    ray.set(new THREE.Vector3(x, 400, z), down)
-    const hit = ray.intersectObject(terrain, true)[0]
-    return hit ? hit.point.y : 2
+    return 2
   }
 
   // 17 处落点：中心起笔，其余网格错开，每滴只化开一小片
@@ -166,7 +161,6 @@ export function createColorize({ scene, terrain, onDone }) {
     const SPOTS = buildSpots()
     const DROPS_N = SPOTS.length
     for (let i = 0; i < DROPS_N; i++) {
-      const last = i === DROPS_N - 1
       const spot = SPOTS[i]
       const x = spot.x + (Math.random() - 0.5) * 24
       const z = spot.z + (Math.random() - 0.5) * 24
@@ -193,7 +187,7 @@ export function createColorize({ scene, terrain, onDone }) {
       root.add(ring)
 
       drops.push({
-        mesh, ring, x, z, gz, last,
+        mesh, ring, x, z, gz,
         vy: 0, delay: i * 0.26, t: 0, landed: false, spread: 0,
         // 每滴只化开自己那一小片，多滴错开刚好铺满整幅
         radius: spot.r,
@@ -261,6 +255,8 @@ export function createColorize({ scene, terrain, onDone }) {
 
   return { toggle, update, dispose, get on() { return on } }
 }
+
+
 
 
 
