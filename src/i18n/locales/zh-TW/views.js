@@ -326,6 +326,10 @@ export default {
     toolWinter: '冬',
     annoBridge: '橘子洲大橋',
     loading: '正在落墨',
+    loadingStep1: '鋪紙',
+    loadingStep2: '研墨',
+    loadingStep3: '起筆',
+    loadingStep4: '設色',
   },
   modelLibrary: {
     title: '模型庫',
@@ -429,3 +433,4 @@ export default {
     }
   }
 }
+

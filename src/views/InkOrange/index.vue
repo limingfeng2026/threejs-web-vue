@@ -53,7 +53,25 @@
       <div class="ink-blot blot-b"></div>
       <div class="ink-blot blot-c"></div>
       <div class="ink-ridge-shadow"></div>
-      <em>{{ t('inkOrange.loading') }}</em>
+
+      <!-- 题款与朱印 -->
+      <div class="ink-load-inscription">
+        <span class="ink-load-title">{{ t('inkOrange.title') }}</span>
+        <span class="ink-load-seal">{{ t('inkOrange.seal') }}</span>
+      </div>
+
+      <!-- 几滴正在落的墨 -->
+      <i class="ink-load-drop drop-1"></i>
+      <i class="ink-load-drop drop-2"></i>
+      <i class="ink-load-drop drop-3"></i>
+
+      <!-- 工序走马灯 + 墨线进度 -->
+      <div class="ink-load-meta">
+        <em>{{ t('inkOrange.loading') }}</em>
+        <span class="ink-load-step">{{ t(`inkOrange.${LOAD_STEPS[loadStep]}`) }}</span>
+        <div class="ink-load-line"><i :style="{ width: loadPct + '%' }"></i></div>
+        <span class="ink-load-pct">{{ Math.round(loadPct) }}%</span>
+      </div>
     </div>
   </div>
 </template>
@@ -73,6 +91,36 @@ const { t } = useI18n()
 
 const container = ref(null)
 const loading = ref(true)
+// 加载页的工序走马灯与墨线进度
+const LOAD_STEPS = ['loadingStep1', 'loadingStep2', 'loadingStep3', 'loadingStep4']
+const loadStep = ref(0)
+const loadPct = ref(8)
+let loadTimer = null
+const startLoadShow = () => {
+  loadTimer = setInterval(() => {
+    loadStep.value = (loadStep.value + 1) % LOAD_STEPS.length
+    loadPct.value = Math.min(94, loadPct.value + 1.5 + Math.random() * 3)
+  }, 1100)
+}
+const stopLoadShow = () => {
+  if (loadTimer) clearInterval(loadTimer)
+  loadTimer = null
+  loadPct.value = 100
+}
+// 加载页至少亮 3s，别一闪而过；进场镜头等它退场后再走
+const LOAD_MIN_MS = 3000
+const loadStartAt = Date.now()
+let loadFinished = false
+const finishLoading = (after) => {
+  if (loadFinished) return
+  loadFinished = true
+  const wait = Math.max(0, LOAD_MIN_MS - (Date.now() - loadStartAt))
+  setTimeout(() => {
+    stopLoadShow()
+    loading.value = false
+    if (typeof after === 'function') setTimeout(after, 120)
+  }, wait)
+}
 // 设色未完成前，页脚工具条先不露脸
 const toolsReady = ref(false)
 const toolOn = reactive(Object.fromEntries(TOOLS.map((t) => [t.id, false])))
@@ -164,7 +212,7 @@ const applyPaper = (hex, fog) => {
 
 // 透视相机：站在江上高处俯看两岸，机位与 Blender 正交图同角度
 const FOV = 34
-const HOME = new THREE.Vector3(-68, 180, 410)
+const HOME = new THREE.Vector3(-78, 160, 600)
 const TARGET = new THREE.Vector3(-96, 9, -160)
 let orthoCam = null
 
@@ -223,6 +271,7 @@ const makePaper = ( base = '#e8e3d4' ) => {
 }
 
 onMounted(() => {
+  startLoadShow()
   sceneView = new SceneView(container.value, options)
   const { renderer, controls } = sceneView
 
@@ -594,7 +643,7 @@ onMounted(() => {
     birds.instanceMatrix.needsUpdate = true
   }
 
-  const loadGuard = setTimeout(() => { if (alive) loading.value = false }, 12000)
+  const loadGuard = setTimeout(() => { if (alive) finishLoading() }, 12000)
 
   sceneView.loadGLB(
     MODEL_URL,
@@ -684,18 +733,17 @@ onMounted(() => {
           toolsReady.value = true
         },
       })
-      startFlyIn(() => { if (alive && colorize) colorize.toggle(true) })
+      finishLoading(() => { if (alive && colorize) startFlyIn(() => colorize.toggle(true)) })
       season = createSeason({ scene: sceneView.scene, terrain: terrainMesh, getCamera: () => sceneView.camera })
       TOOL_HANDLERS.spring = (on) => { season.setSpring(on); applyPaper(on ? SEASON_PAPER.spring : PAPER, on ? SEASON_FOG.spring : null) }
       TOOL_HANDLERS.summer = (on) => { season.setSummer(on); applyPaper(on ? SEASON_PAPER.summer : PAPER, on ? SEASON_FOG.summer : null) }
       TOOL_HANDLERS.autumn = (on) => { season.setAutumn(on); applyPaper(on ? SEASON_PAPER.autumn : PAPER, on ? SEASON_FOG.autumn : null) }
       TOOL_HANDLERS.winter = (on) => { season.setWinter(on); applyPaper(on ? SEASON_PAPER.winter : PAPER, on ? SEASON_FOG.winter : null) }
-      loading.value = false
       clearTimeout(loadGuard)
     },
     undefined,
     () => {
-      if (alive) loading.value = false
+      if (alive) finishLoading()
       clearTimeout(loadGuard)
     },
   )
@@ -1018,13 +1066,120 @@ onBeforeUnmount(() => {
   font-size: 28px;
   letter-spacing: 12px;
   margin-right: -12px;
-  color: rgba(250, 247, 239, 0.94);
-  text-shadow: 0 0 22px rgba(16, 22, 18, 0.6);
+  color: rgba(40, 44, 38, 0.92);
+  text-shadow: 0 0 18px rgba(246, 240, 228, 0.95), 0 0 6px rgba(246, 240, 228, 0.8);
   animation: inkBreath 2.6s ease-in-out infinite;
 }
 @keyframes inkBreath {
   0%, 100% { opacity: 0.5; }
   50% { opacity: 1; }
+}
+
+/* 加载页题款：竖排小字 + 朱印 */
+.ink-load-inscription {
+  position: absolute;
+  top: 8%;
+  right: 7%;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  opacity: 0;
+  animation: loadFadeIn 1.2s ease 0.3s forwards;
+}
+.ink-load-title {
+  writing-mode: vertical-rl;
+  font-family: 'STXingkai', '华文行楷', 'KaiTi', '楷体', serif;
+  font-size: 26px;
+  letter-spacing: 0.16em;
+  color: rgba(58, 62, 54, 0.8);
+}
+.ink-load-seal {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  font-family: 'LiSu', '隶书', serif;
+  font-size: 15px;
+  color: rgba(255, 246, 236, 0.95);
+  background: #b0392c;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 244, 230, 0.5);
+  transform: rotate(-2deg);
+}
+
+/* 空中几滴墨：慢慢坠下、到中间化开 */
+.ink-load-drop {
+  position: absolute;
+  z-index: 1;
+  width: 7px;
+  height: 14px;
+  border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%;
+  background: radial-gradient(circle at 40% 30%, rgba(70, 84, 74, 0.95), rgba(26, 32, 28, 0.95));
+  opacity: 0;
+  filter: url(#inkBlot);
+}
+.drop-1 { left: 32%; animation: dropFall 5.2s ease-in 0.2s infinite; }
+.drop-2 { left: 63%; animation: dropFall 6.4s ease-in 1.6s infinite; }
+.drop-3 { left: 47%; animation: dropFall 7.1s ease-in 3.1s infinite; }
+@keyframes dropFall {
+  0% { transform: translateY(-38vh) scale(0.7); opacity: 0; }
+  12% { opacity: 0.9; }
+  62% { transform: translateY(6vh) scale(1); opacity: 0.85; }
+  74% { transform: translateY(9vh) scale(3.4); opacity: 0; }
+  100% { transform: translateY(9vh) scale(3.4); opacity: 0; }
+}
+
+/* 工序走马灯 + 墨线进度 */
+.ink-load-meta {
+  position: absolute;
+  left: 50%;
+  bottom: 13%;
+  transform: translateX(-50%);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  opacity: 0;
+  animation: loadFadeIn 1.4s ease 0.5s forwards;
+}
+.ink-load-step {
+  font-family: 'KaiTi', '楷体', serif;
+  font-size: 14px;
+  letter-spacing: 0.42em;
+  color: rgba(58, 62, 54, 0.82);
+  animation: inkBreath 3.4s ease-in-out infinite;
+}
+.ink-load-line {
+  position: relative;
+  width: 148px;
+  height: 2px;
+  background: rgba(58, 62, 54, 0.16);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.ink-load-line i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  display: block;
+  background: linear-gradient(90deg, rgba(58, 62, 54, 0.34), rgba(30, 34, 28, 0.92));
+  box-shadow: 0 0 8px rgba(30, 34, 28, 0.35);
+  transition: width 0.9s ease;
+}
+.ink-load-pct {
+  font-family: 'KaiTi', '楷体', serif;
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  color: rgba(58, 62, 54, 0.6);
+}
+@keyframes loadFadeIn {
+  to { opacity: 1; }
 }
 </style>
 
@@ -1063,6 +1218,10 @@ onBeforeUnmount(() => {
   .ink-anno-label { font-size: 28px; }
 }
 </style>
+
+
+
+
 
 
 
