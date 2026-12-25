@@ -58,7 +58,7 @@ import { Water } from 'three/examples/jsm/objects/Water.js'
 import SceneView from '@/components/SceneView/index.js'
 import { TOOLS, TOOL_HANDLERS, TOOL_GROUP } from './inkTools.js'
 import { inkColorU, INK_COLOR_GLSL, createColorize } from './colorize.js'
-import { seasonU, SEASON_GLSL, SEASON_PAPER, createSeason } from './season.js'
+import { seasonU, SEASON_GLSL, SEASON_PAPER, SEASON_FOG, createSeason } from './season.js'
 
 const { t } = useI18n()
 
@@ -140,13 +140,17 @@ let paperTex = null
 let onResize = null
 
 // 换底色：重画宣纸纹、雾色与清屏色一起换，远处仍融进纸里
-const applyPaper = (hex) => {
+const applyPaper = (hex, fog) => {
   if (!sceneView) return
   const next = makePaper('#' + hex.toString(16).padStart(6, '0'))
   if (paperTex) paperTex.dispose()
   paperTex = next
   sceneView.scene.background = next
-  if (sceneView.scene.fog) sceneView.scene.fog.color.setHex(hex)
+  if (sceneView.scene.fog) {
+    sceneView.scene.fog.color.setHex(hex)
+    sceneView.scene.fog.near = fog?.near ?? 680
+    sceneView.scene.fog.far = fog?.far ?? 1780
+  }
   sceneView.renderer.setClearColor(hex, 1)
 }
 
@@ -643,10 +647,10 @@ onMounted(() => {
       })
       startFlyIn(() => { if (alive && colorize) colorize.toggle(true) })
       season = createSeason({ scene: sceneView.scene, terrain: terrainMesh, getCamera: () => sceneView.camera })
-      TOOL_HANDLERS.spring = (on) => { season.setSpring(on); applyPaper(on ? SEASON_PAPER.spring : PAPER) }
-      TOOL_HANDLERS.summer = (on) => { season.setSummer(on); applyPaper(on ? SEASON_PAPER.summer : PAPER) }
-      TOOL_HANDLERS.autumn = (on) => { season.setAutumn(on); applyPaper(on ? SEASON_PAPER.autumn : PAPER) }
-      TOOL_HANDLERS.winter = (on) => { season.setWinter(on); applyPaper(on ? SEASON_PAPER.winter : PAPER) }
+      TOOL_HANDLERS.spring = (on) => { season.setSpring(on); applyPaper(on ? SEASON_PAPER.spring : PAPER, on ? SEASON_FOG.spring : null) }
+      TOOL_HANDLERS.summer = (on) => { season.setSummer(on); applyPaper(on ? SEASON_PAPER.summer : PAPER, on ? SEASON_FOG.summer : null) }
+      TOOL_HANDLERS.autumn = (on) => { season.setAutumn(on); applyPaper(on ? SEASON_PAPER.autumn : PAPER, on ? SEASON_FOG.autumn : null) }
+      TOOL_HANDLERS.winter = (on) => { season.setWinter(on); applyPaper(on ? SEASON_PAPER.winter : PAPER, on ? SEASON_FOG.winter : null) }
       loading.value = false
       clearTimeout(loadGuard)
     },
@@ -1009,6 +1013,7 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
 
 
 

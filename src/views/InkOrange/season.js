@@ -11,9 +11,17 @@ export const seasonU = {
 // 四季宣纸底色：纸、雾、清屏一起换
 export const SEASON_PAPER = {
   spring: 0xdfe7cf,
-  summer: 0xf3e8cd,
+  summer: 0xf6e6c6,
   autumn: 0xf0e1bd,
-  winter: 0xe9eef1,
+  winter: 0xf2f6fa,
+}
+
+// 雾的远近也跟着季节走：夏冬放宽，免得整幅糊成一片灰
+export const SEASON_FOG = {
+  spring: { near: 760, far: 2050 },
+  summer: { near: 900, far: 2600 },
+  autumn: { near: 780, far: 2100 },
+  winter: { near: 960, far: 2800 },
 }
 
 // 季节着色：叶色只落在叶片上（uLeaf 网格 + 顶点色亮度/偏绿度判叶），夏冬作用于全场景
@@ -40,8 +48,12 @@ export const SEASON_GLSL = [
   // 夏：烈阳把整幅压向橙黄
   '  if ( uSummer > 0.001 ) {',
   '    float k = clamp( uSummer, 0.0, 1.0 );',
-  '    vec3 lum = vec3( dot( col, vec3( 0.299, 0.587, 0.114 ) ) );',
-  '    col = mix( col, lum * vec3( 1.10, 1.00, 0.76 ) + vec3( 0.06, 0.035, 0.0 ), k * 0.62 );',
+  // 只在原色上偏暖，别把整幅洗成一层灰雾
+  '    vec3 warm = col * vec3( 1.07, 1.00, 0.78 );',
+  '    float wl = dot( warm, vec3( 0.299, 0.587, 0.114 ) );',
+  '    warm = mix( vec3( wl ), warm, 1.18 );',
+  '    warm = mix( warm, warm * warm * ( 3.0 - 2.0 * warm ), 0.32 );',
+  '    col = mix( col, warm, k * 0.62 );',
   '  }',
   // 秋：叶片转黄，且黄得透亮
   '  if ( uAutumn > 0.001 && leaf > 0.001 ) {',
@@ -54,9 +66,12 @@ export const SEASON_GLSL = [
   // 冬：铺一层雪，暗处留一点墨
   '  if ( uWinter > 0.001 ) {',
   '    float k = clamp( uWinter, 0.0, 1.0 );',
-  '    float cover = k * ( 0.56 + 0.28 * smoothstep( 0.05, 0.60, l ) );',
-  '    col = mix( col, vec3( 0.94, 0.95, 0.965 ), clamp( cover, 0.0, 0.90 ) );',
-  '    col = mix( col, vec3( 0.26 ), k * 0.20 * ( 1.0 - smoothstep( 0.05, 0.30, l ) ) );',
+  // 先去色再铺雪，不然树冠会是一片粉；雪别铺太厚，留墨线
+  '    col = mix( col, vec3( dot( col, vec3( 0.299, 0.587, 0.114 ) ) ), k * 0.88 );',
+  '    float cover = k * ( 0.42 + 0.28 * smoothstep( 0.10, 0.64, l ) );',
+  '    col = mix( col, vec3( 0.97, 0.975, 0.985 ), clamp( cover, 0.0, 0.72 ) );',
+  '    col = mix( col, vec3( 0.17 ), k * 0.26 * ( 1.0 - smoothstep( 0.04, 0.30, l ) ) );',
+  '    col = mix( col, col * col * ( 3.0 - 2.0 * col ), k * 0.22 );',
   '  }',
   '  return col;',
   '}',
@@ -340,6 +355,7 @@ export function createSeason({ scene, terrain, getCamera }) {
   rainMat.uniforms.uSpread.value = 1150
   const rain = new THREE.Points(rainGeo, rainMat)
   rain.frustumCulled = false
+  rain.renderOrder = 30   // 粒子不写深度，必须最后画，否则会被透明山体盖住
   rain.visible = false
   scene.add(rain)
 
@@ -375,6 +391,7 @@ export function createSeason({ scene, terrain, getCamera }) {
   ripMat.uniforms.uSpread.value = 420
   const ripples = new THREE.Points(ripGeo, ripMat)
   ripples.frustumCulled = false
+  ripples.renderOrder = 25
   ripples.visible = false
   scene.add(ripples)
 
@@ -391,6 +408,7 @@ export function createSeason({ scene, terrain, getCamera }) {
   const sun = new THREE.Sprite(sunMat)
   sun.scale.set(120, 120, 1)
   sun.position.set(-150, 0, -1450)
+  sun.renderOrder = 10
   sun.visible = false
   scene.add(sun)
 
@@ -431,6 +449,7 @@ export function createSeason({ scene, terrain, getCamera }) {
   const leafMat = pointsMaterial(leafTx)
   const leaves = new THREE.Points(leafGeo, leafMat)
   leaves.frustumCulled = false
+  leaves.renderOrder = 30
   leaves.visible = false
   scene.add(leaves)
 
@@ -472,6 +491,7 @@ export function createSeason({ scene, terrain, getCamera }) {
   snowMat.uniforms.uSpread.value = 240
   const snow = new THREE.Points(snowGeo, snowMat)
   snow.frustumCulled = false
+  snow.renderOrder = 30
   snow.visible = false
   scene.add(snow)
 
@@ -659,6 +679,12 @@ export function createSeason({ scene, terrain, getCamera }) {
     get on() { return state },
   }
 }
+
+
+
+
+
+
 
 
 
