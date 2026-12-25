@@ -397,6 +397,38 @@ onMounted(() => {
     return g
   }
 
+  // 地形高度：把地形顶点落成粗网格，供相机防止钻到地底
+  let heightGrid = null
+  const buildHeightMap = () => {
+    if (!terrainMesh) return
+    terrainMesh.updateWorldMatrix(true, false)
+    const pos = terrainMesh.geometry.attributes.position
+    const m = terrainMesh.matrixWorld
+    const N = 128
+    const minX = -560
+    const maxX = 240
+    const minZ = -560
+    const maxZ = 500
+    const cells = new Float32Array(N * N)
+    const v = new THREE.Vector3()
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(m)
+      const ix = Math.floor(((v.x - minX) / (maxX - minX)) * N)
+      const iz = Math.floor(((v.z - minZ) / (maxZ - minZ)) * N)
+      if (ix < 0 || ix >= N || iz < 0 || iz >= N) continue
+      const k = iz * N + ix
+      if (v.y > cells[k]) cells[k] = v.y
+    }
+    heightGrid = { N, minX, maxX, minZ, maxZ, cells }
+  }
+  const heightAt = (x, z) => {
+    if (!heightGrid) return 0
+    const { N, minX, maxX, minZ, maxZ, cells } = heightGrid
+    const ix = Math.min(N - 1, Math.max(0, Math.floor(((x - minX) / (maxX - minX)) * N)))
+    const iz = Math.min(N - 1, Math.max(0, Math.floor(((z - minZ) / (maxZ - minZ)) * N)))
+    return cells[iz * N + ix]
+  }
+
   // 河道掩膜：直接读地形顶点，标出低于水面的格子（8 单位一格），供小船避岸
   const CELL = 8
   const buildRiverMap = () => {
@@ -629,6 +661,7 @@ onMounted(() => {
       })
       sceneView.scene.add(root)
       buildRiverMap()
+      buildHeightMap()
       buildRiverPath()
       addAnnotations()
       addWater()
@@ -665,6 +698,14 @@ onMounted(() => {
     const elapsed = clock.getElapsedTime()
     uTime.value = elapsed
     updateBirds(elapsed)
+    // 相机别钻到地底：按脚下地形高度托住最低视点
+    if (orthoCam) {
+      const floor = Math.max(heightAt(orthoCam.position.x, orthoCam.position.z) + 9, 4)
+      if (orthoCam.position.y < floor) {
+        orthoCam.position.y = floor
+        if (controls) controls.update()
+      }
+    }
     if (colorize) colorize.update(delta)
     if (season) season.update(delta)
     if (water) water.material.uniforms.time.value += delta * 0.22
@@ -1013,6 +1054,7 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
 
 
 
