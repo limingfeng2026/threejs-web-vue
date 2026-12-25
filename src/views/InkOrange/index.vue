@@ -102,7 +102,7 @@ let onResize = null
 
 // 透视相机：站在江上高处俯看两岸，机位与 Blender 正交图同角度
 const FOV = 34
-const HOME = new THREE.Vector3(-98, 13, 210)
+const HOME = new THREE.Vector3(-98, 30, 310)
 const TARGET = new THREE.Vector3(-96, 9, -160)
 let orthoCam = null
 
@@ -624,7 +624,7 @@ onBeforeUnmount(() => {
 }
 .ink-title {
   writing-mode: vertical-rl;
-  font-family: 'KaiTi', 'STKaiti', 'STSong', serif;
+  font-family: 'STXingkai', '华文行楷', 'KaiTi', '楷体', serif;
   font-size: clamp(24px, 3.1vw, 50px);
   line-height: 1.06;
   letter-spacing: 0.10em;
@@ -645,7 +645,7 @@ onBeforeUnmount(() => {
 }
 .ink-seal span {
   writing-mode: vertical-rl;
-  font-family: 'KaiTi', 'STKaiti', serif;
+  font-family: 'LiSu', '隶书', 'STKaiti', serif;
   font-size: clamp(16px, 1.05vw, 22px);
   letter-spacing: 0.04em;
   color: rgba(255, 245, 232, 0.94);
@@ -669,7 +669,7 @@ onBeforeUnmount(() => {
   font-size: 19px;
   font-weight: 500;
   letter-spacing: 3px;
-  font-family: 'KaiTi', 'STKaiti', serif;
+  font-family: 'STXingkai', '华文行楷', 'KaiTi', '楷体', serif;
 }
 .ink-tip {
   position: absolute;
@@ -781,7 +781,7 @@ onBeforeUnmount(() => {
   position: relative;
   z-index: 1;
   font-style: normal;
-  font-family: 'KaiTi', 'STKaiti', serif;
+  font-family: 'STXingkai', '华文行楷', 'KaiTi', '楷体', serif;
   font-size: 28px;
   letter-spacing: 12px;
   margin-right: -12px;
@@ -808,7 +808,7 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 .ink-anno-label {
-  font-family: 'STSong', 'SimSun', 'Songti SC', serif;
+  font-family: 'STXingkai', '华文行楷', 'KaiTi', '楷体', serif;
   font-size: 28px;
   font-weight: 600;
   letter-spacing: 0.3em;
@@ -817,7 +817,7 @@ onBeforeUnmount(() => {
   text-shadow: 0 0 3px rgba(246, 240, 228, 0.9), 0 0 10px rgba(246, 240, 228, 0.7);
 }
 .ink-anno-sub {
-  font-family: 'STSong', 'SimSun', 'Songti SC', serif;
+  font-family: 'KaiTi', '楷体', serif;
   font-size: 12px;
   letter-spacing: 0.22em;
   margin-right: -0.22em;
@@ -829,6 +829,8 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
 
 
 
