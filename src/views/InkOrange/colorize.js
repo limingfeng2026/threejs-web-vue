@@ -125,6 +125,8 @@ export function createColorize({ scene, terrain, onDone }) {
       )
       mesh.scale.set(1, 2.3, 1)
       mesh.position.set(x, 320 + Math.random() * 120, z)
+      // 还没轮到它的时辰就先藏着，别悬在天上像颗钉住的墨点
+      mesh.visible = false
       root.add(mesh)
 
       const ring = new THREE.Mesh(
@@ -157,6 +159,7 @@ export function createColorize({ scene, terrain, onDone }) {
       d.t += dt
       if (d.t < d.delay) return
       if (!d.landed) {
+        if (!d.mesh.visible) d.mesh.visible = true
         // 自由落体，落到地面就开墨
         d.vy -= 300 * dt
         d.mesh.position.y += d.vy * dt
