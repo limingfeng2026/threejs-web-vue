@@ -247,11 +247,14 @@ onMounted(() => {
   // 进场：从俯瞰江面的高空缓缓落到平视长卷
   const FLY_MS = 4200
   const FLY_FROM = new THREE.Vector3(-60, 1420, 120)
-  const startFlyIn = () => {
+  const startFlyIn = (onArrive) => {
     if (!orthoCam) return
     orthoCam.position.copy(FLY_FROM)
     sceneView.flyTo(orthoCam.position, { x: HOME.x, y: HOME.y, z: HOME.z }, FLY_MS, null,
-      TWEEN.Easing.Cubic.InOut).then(() => setTimeout(applyOrtho, 0))
+      TWEEN.Easing.Cubic.InOut).then(() => {
+        setTimeout(applyOrtho, 0)
+        if (typeof onArrive === 'function') onArrive()
+      })
   }
 
   // 分区标注走 SceneView 文本层，投影由组件每帧结算
@@ -627,12 +630,8 @@ onMounted(() => {
       addWater()
       addBoats()
       addBirds()
-      // 设色先来：镜头先停在高空，锁住操作、藏起工具条，墨化开后再放开并进场
+      // 先走进场镜头，落定后再落墨设色；设色期间锁住操作、藏起工具条
       if (controls) controls.enabled = false
-      if (orthoCam) {
-        orthoCam.position.copy(FLY_FROM)
-        if (controls) { controls.target.copy(TARGET); controls.update() }
-      }
       colorize = createColorize({
         scene: sceneView.scene,
         terrain: terrainMesh,
@@ -640,10 +639,9 @@ onMounted(() => {
           if (!alive) return
           if (controls) controls.enabled = true
           toolsReady.value = true
-          startFlyIn()
         },
       })
-      setTimeout(() => { if (alive && colorize) colorize.toggle(true) }, 240)
+      startFlyIn(() => { if (alive && colorize) colorize.toggle(true) })
       season = createSeason({ scene: sceneView.scene, terrain: terrainMesh, getCamera: () => sceneView.camera })
       TOOL_HANDLERS.spring = (on) => { season.setSpring(on); applyPaper(on ? SEASON_PAPER.spring : PAPER) }
       TOOL_HANDLERS.summer = (on) => { season.setSummer(on); applyPaper(on ? SEASON_PAPER.summer : PAPER) }
@@ -1011,6 +1009,7 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
 
 
 
