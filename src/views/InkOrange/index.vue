@@ -18,7 +18,7 @@
     <p class="ink-tip">{{ t('inkOrange.hint') }}</p>
 
     <!-- 页脚水墨工具条：设色 + 四季 -->
-    <div class="ink-tools">
+    <div class="ink-tools" :class="{ 'is-hold': !toolsReady }">
       <button
         v-for="tool in TOOLS"
         :key="tool.id"
@@ -64,6 +64,8 @@ const { t } = useI18n()
 
 const container = ref(null)
 const loading = ref(true)
+// 设色未完成前，页脚工具条先不露脸
+const toolsReady = ref(false)
 const toolOn = reactive(Object.fromEntries(TOOLS.map((t) => [t.id, false])))
 
 // 工具条点击：设色独立，四季互斥，可同时生效
@@ -625,9 +627,23 @@ onMounted(() => {
       addWater()
       addBoats()
       addBirds()
-      colorize = createColorize({ scene: sceneView.scene, terrain: terrainMesh })
-      // 设色改默认动画：进场落定后自动落墨上色
-      setTimeout(() => { if (alive && colorize) colorize.toggle(true) }, 3600)
+      // 设色先来：镜头先停在高空，锁住操作、藏起工具条，墨化开后再放开并进场
+      if (controls) controls.enabled = false
+      if (orthoCam) {
+        orthoCam.position.copy(FLY_FROM)
+        if (controls) { controls.target.copy(TARGET); controls.update() }
+      }
+      colorize = createColorize({
+        scene: sceneView.scene,
+        terrain: terrainMesh,
+        onDone: () => {
+          if (!alive) return
+          if (controls) controls.enabled = true
+          toolsReady.value = true
+          startFlyIn()
+        },
+      })
+      setTimeout(() => { if (alive && colorize) colorize.toggle(true) }, 240)
       season = createSeason({ scene: sceneView.scene, terrain: terrainMesh, getCamera: () => sceneView.camera })
       TOOL_HANDLERS.spring = (on) => { season.setSpring(on); applyPaper(on ? SEASON_PAPER.spring : PAPER) }
       TOOL_HANDLERS.summer = (on) => { season.setSummer(on); applyPaper(on ? SEASON_PAPER.summer : PAPER) }
@@ -635,7 +651,6 @@ onMounted(() => {
       TOOL_HANDLERS.winter = (on) => { season.setWinter(on); applyPaper(on ? SEASON_PAPER.winter : PAPER) }
       loading.value = false
       clearTimeout(loadGuard)
-      startFlyIn()
     },
     undefined,
     () => {
@@ -799,6 +814,14 @@ onBeforeUnmount(() => {
   box-shadow: 0 2px 18px rgba(70, 66, 58, 0.12), inset 0 0 0 1px rgba(120, 112, 96, 0.22);
   backdrop-filter: blur(3px);
   z-index: 30;
+  opacity: 1;
+  transition: opacity 0.6s ease 0.2s, transform 0.6s ease 0.2s;
+}
+/* 设色没化开之前，工具条先不出现 */
+.ink-tools.is-hold {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(10px);
 }
 .ink-tool {
   display: inline-flex;
@@ -988,6 +1011,8 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
+
 
 
 

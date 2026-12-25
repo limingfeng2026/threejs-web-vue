@@ -11,28 +11,52 @@ export const inkColorU = {
   uAll: { value: 0 },
 }
 
-// 落点扩散：墨的明暗不动，色相回到模型原有颜色，纸上留白处不吃色
+// 墨的色相、提亮、显色：地形、水面、四季共用同一套换算
 export const INK_COLOR_GLSL = [
   `uniform vec4 uDrops[${MAX_DROPS}];`,
   'uniform float uAll;',
-  'vec3 inkReveal( vec3 ink, vec3 orig, vec2 p ) {',
-  '  float l = ink.r;',
-  '  // 原色归一化成纯色相，避免整块发黑',
-  '  vec3 hue = orig / max( dot( orig, vec3( 0.299, 0.587, 0.114 ) ), 0.06 );',
-  '  hue = mix( vec3( 1.0 ), hue, 0.88 );',
-  '  vec3 paper = vec3( l );',
-  '  // 只抬深层墨色（山体），中高调保持，别把整幅洗淡',
-  '  float dl = l + 0.24 * ( 1.0 - smoothstep( 0.0, 0.55, l ) );',
-  '  vec3 dye = clamp( vec3( dl ) * hue, 0.0, 1.0 );',
-  '  dye = mix( dye, paper, smoothstep( 0.86, 0.99, l ) * 0.92 );',
-  '  // 墨沿水脉漫开，最后化到全场景',
+  'vec3 inkHue( vec3 orig ) {',
+  '  vec3 h = orig / max( dot( orig, vec3( 0.299, 0.587, 0.114 ) ), 0.06 );',
+  '  return mix( vec3( 1.0 ), h, 0.88 );',
+  '}',
+  // 只抬深层墨色（山体），中高调保持，别把整幅洗淡
+  'float inkLift( float l ) {',
+  '  return l + 0.24 * ( 1.0 - smoothstep( 0.0, 0.55, l ) );',
+  '}',
+  'vec3 inkDye( vec3 hue, float l ) {',
+  '  vec3 d = clamp( vec3( inkLift( l ) ) * hue, 0.0, 1.0 );',
+  '  return mix( d, vec3( l ), smoothstep( 0.86, 0.99, l ) * 0.92 );',
+  '}',
+  // 二维值噪声：给墨边做出不规则的洇痕，避免同心圆"水波"感
+  'float inkHash( vec2 p ) {',
+  '  return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 );',
+  '}',
+  'float inkNoise( vec2 p ) {',
+  '  vec2 i = floor( p );',
+  '  vec2 f = fract( p );',
+  '  f = f * f * ( 3.0 - 2.0 * f );',
+  '  return mix( mix( inkHash( i ), inkHash( i + vec2( 1.0, 0.0 ) ), f.x ),',
+  '              mix( inkHash( i + vec2( 0.0, 1.0 ) ), inkHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );',
+  '}',
+  'vec3 inkReveal( vec3 paper, vec3 dye, vec2 p ) {',
   '  vec3 outCol = mix( paper, dye, clamp( uAll, 0.0, 1.0 ) );',
   `  for ( int i = 0; i < ${MAX_DROPS}; i++ ) {`,
   '    vec4 d = uDrops[ i ];',
   '    if ( d.z <= 0.01 || d.w <= 0.001 ) continue;',
-  '    float dist = distance( p, d.xy );',
-  '    float m = 1.0 - smoothstep( d.z * 0.55, d.z, dist );',
-  '    m *= 0.84 + 0.16 * sin( dist * 0.42 + d.x * 0.7 );',
+  '    vec2 q = p - d.xy;',
+  '    float dist = length( q );',
+  '    float ang = atan( q.y, q.x );',
+  '    float r = d.z;',
+  // 轮廓按角度起伏 + 细碎洇点，像宣纸上化开的墨
+  '    float wob = 0.80 + 0.34 * inkNoise( vec2( ang * 1.9 + d.x * 0.03, r * 0.012 + d.y * 0.03 ) )',
+  '               + 0.12 * inkNoise( q * 0.035 + d.xy * 0.01 );',
+  '    float rad = r * wob;',
+  '    float soft = r * 0.42;',
+  '    float m = 1.0 - smoothstep( rad - soft, rad, dist );',
+  // 外圈淡墨晕，慢慢化进纸里
+  '    m += 0.22 * ( 1.0 - smoothstep( rad, rad * 1.32, dist ) ) * inkNoise( q * 0.02 );',
+  // 内部深浅不匀，避免一片死色
+  '    m *= 0.80 + 0.20 * inkNoise( p * 0.055 + d.xy * 0.004 );',
   '    outCol = mix( outCol, dye, clamp( m, 0.0, 1.0 ) * d.w );',
   '  }',
   '  return outCol;',
@@ -41,7 +65,7 @@ export const INK_COLOR_GLSL = [
 
 const easeOut = (t) => 1 - Math.pow(1 - t, 3)
 
-export function createColorize({ scene, terrain }) {
+export function createColorize({ scene, terrain, onDone }) {
   const root = new THREE.Group()
   scene.add(root)
 
@@ -52,6 +76,7 @@ export function createColorize({ scene, terrain }) {
   let fade = 0
   let flow = 0
   let started = false
+  let done = false
 
   const clear = () => {
     drops.length = 0
@@ -100,7 +125,7 @@ export function createColorize({ scene, terrain }) {
 
       drops.push({
         mesh, ring, x, z, gz,
-        vy: 0, delay: i * 0.34, t: 0, landed: false, spread: 0,
+        vy: 0, delay: i * 0.26, t: 0, landed: false, spread: 0,
         radius: 480 + Math.random() * 160,
       })
     }
@@ -134,14 +159,18 @@ export function createColorize({ scene, terrain }) {
       const s = 3 + 26 * easeOut(k)
       d.ring.scale.set(s, s, s)
 
-      const sp = Math.min(1, d.t0 / 2.6)
+      const sp = Math.min(1, d.t0 / 2.2)
       d.spread = d.radius * easeOut(sp)
       inkColorU.uDrops.value[i].set(d.x, d.z, d.spread, 0.95 * fade)
     })
 
     // 头几滴落地后，整幅慢慢化开，最后不留墨块
-    if (drops.length && drops.every((d) => d.landed)) flow = Math.min(1, flow + dt / 3.2)
+    if (drops.length && drops.every((d) => d.landed)) flow = Math.min(1, flow + dt / 2.4)
     inkColorU.uAll.value = flow * fade
+    if (!done && flow >= 0.999) {
+      done = true
+      if (typeof onDone === 'function') onDone()
+    }
   }
 
   const toggle = (next) => {
@@ -157,3 +186,5 @@ export function createColorize({ scene, terrain }) {
 
   return { toggle, update, dispose, get on() { return on } }
 }
+
+
