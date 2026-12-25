@@ -100,7 +100,7 @@ const WATER_NORMAL_URL = `${import.meta.env.BASE_URL}3d/textures/waternormals.pn
 // Blender 导出转 Y-up：世界坐标 (x, z, -y)
 const ANNO_LIST = [
   { pos: [-82, 10, -30], label: 'annoIsle', sub: 'annoIsleSub' },
-  { pos: [-150, 1.5, 250], label: 'annoRiver', sub: 'annoRiverSub' },
+  { pos: [-110, 1.5, 250], label: 'annoRiver', sub: 'annoRiverSub' },
   { pos: [-250, 52, -40], label: 'annoMount', sub: 'annoMountSub' },
 ]
 
