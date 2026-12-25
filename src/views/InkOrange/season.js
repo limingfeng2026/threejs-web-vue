@@ -63,6 +63,16 @@ export const SEASON_GLSL = [
   '    gold = mix( gold, vec3( l ), smoothstep( 0.88, 0.99, l ) * 0.90 );',
   '    col = mix( base, gold, clamp( k * 0.95, 0.0, 1.0 ) );',
   '  }',
+  // 秋：山丘与地面跟着压向土黄；叶子已单独上色，这里少染一点免得发糊
+  '  if ( uAutumn > 0.001 ) {',
+  '    float k = clamp( uAutumn, 0.0, 1.0 ) * ( 1.0 - leaf * 0.82 );',
+  '    vec3 warm = col * vec3( 1.30, 0.96, 0.36 );',
+  // 再往黄褐方向压一点，但不抽灰度，保住山体的浓淡层次
+  '    float wl = dot( warm, vec3( 0.299, 0.587, 0.114 ) );',
+  '    warm = mix( warm, mix( vec3( wl ), warm, 1.24 ), 0.64 );',
+  '    warm = mix( warm, vec3( wl ) * vec3( 1.18, 1.00, 0.44 ), 0.34 );',
+  '    col = mix( col, clamp( warm, 0.0, 1.0 ), k * 0.95 );',
+  '  }',
   // 冬：铺一层雪，暗处留一点墨
   '  if ( uWinter > 0.001 ) {',
   '    float k = clamp( uWinter, 0.0, 1.0 );',
