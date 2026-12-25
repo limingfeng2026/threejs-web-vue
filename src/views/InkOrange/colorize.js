@@ -95,14 +95,28 @@ export function createColorize({ scene, terrain, onDone }) {
     return hit ? hit.point.y : 6
   }
 
-  // 七滴彩墨：铺满整幅，落点错开，扩散到最后漫遍全场景
+  // 17 处落点：中心起笔，其余网格错开，每滴只化开一小片
+  const buildSpots = () => {
+    const list = []
+    const xs = [-420, -200, 20, 190]
+    const zs = [-430, -190, 50, 300]
+    zs.forEach((z) => xs.forEach((x) => list.push({ x, z, r: 165 })))
+    list.sort((a, b) => Math.hypot(a.x + 96, a.z + 120) - Math.hypot(b.x + 96, b.z + 120))
+    list.unshift({ x: -96, z: -120, r: 160 })
+    return list
+  }
+
   const spawn = () => {
     clear()
     flow = 0
     inkColorU.uAll.value = 0
-    for (let i = 0; i < 7; i++) {
-      const x = -400 + Math.random() * 440
-      const z = -430 + Math.random() * 830
+    const SPOTS = buildSpots()
+    const DROPS_N = SPOTS.length
+    for (let i = 0; i < DROPS_N; i++) {
+      const last = i === DROPS_N - 1
+      const spot = SPOTS[i]
+      const x = spot.x + (Math.random() - 0.5) * 24
+      const z = spot.z + (Math.random() - 0.5) * 24
       const gz = groundAt(x, z)
       const color = PALETTE[i % PALETTE.length]
       const mesh = new THREE.Mesh(
@@ -124,9 +138,11 @@ export function createColorize({ scene, terrain, onDone }) {
       root.add(ring)
 
       drops.push({
-        mesh, ring, x, z, gz,
+        mesh, ring, x, z, gz, last,
         vy: 0, delay: i * 0.26, t: 0, landed: false, spread: 0,
-        radius: 480 + Math.random() * 160,
+        // 每滴只化开自己那一小片，多滴错开刚好铺满整幅
+        radius: spot.r,
+        dur: 4.4,
       })
     }
     started = true
@@ -159,13 +175,16 @@ export function createColorize({ scene, terrain, onDone }) {
       const s = 3 + 26 * easeOut(k)
       d.ring.scale.set(s, s, s)
 
-      const sp = Math.min(1, d.t0 / 2.2)
-      d.spread = d.radius * easeOut(sp)
+      const sp = Math.min(1, d.t0 / d.dur)
+      // 最后一滴用 S 曲线，先慢后快再收，不会一落地就铺满
+      const e = sp * sp * ( 3 - 2 * sp )
+      d.spread = d.radius * e
       inkColorU.uDrops.value[i].set(d.x, d.z, d.spread, 0.95 * fade)
     })
 
-    // 头几滴落地后，整幅慢慢化开，最后不留墨块
-    if (drops.length && drops.every((d) => d.landed)) flow = Math.min(1, flow + dt / 2.4)
+    // 全部墨滴化开后补齐整幅，不留空白
+    const allSpread = drops.every((d) => d.landed && d.t0 > d.dur * 0.65)
+    if (allSpread) flow = Math.min(1, flow + dt / 1.4)
     inkColorU.uAll.value = flow * fade
     if (!done && flow >= 0.999) {
       done = true
@@ -186,5 +205,9 @@ export function createColorize({ scene, terrain, onDone }) {
 
   return { toggle, update, dispose, get on() { return on } }
 }
+
+
+
+
 
 
