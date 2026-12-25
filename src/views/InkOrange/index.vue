@@ -595,8 +595,9 @@ onMounted(() => {
       addBoats()
       addBirds()
       colorize = createColorize({ scene: sceneView.scene, terrain: terrainMesh })
-      TOOL_HANDLERS.color = (on) => colorize.toggle(on)
-      season = createSeason({ scene: sceneView.scene })
+      // 设色改默认动画：进场落定后自动落墨上色
+      setTimeout(() => { if (alive && colorize) colorize.toggle(true) }, 3600)
+      season = createSeason({ scene: sceneView.scene, terrain: terrainMesh })
       TOOL_HANDLERS.spring = (on) => { season.setSpring(on); applyPaper(on ? SEASON_PAPER.spring : PAPER) }
       TOOL_HANDLERS.summer = (on) => { season.setSummer(on); applyPaper(on ? SEASON_PAPER.summer : PAPER) }
       TOOL_HANDLERS.autumn = (on) => { season.setAutumn(on); applyPaper(on ? SEASON_PAPER.autumn : PAPER) }
@@ -956,6 +957,7 @@ onBeforeUnmount(() => {
   .ink-anno-sub { font-size: 9px; }
 }
 </style>
+
 
 
 
